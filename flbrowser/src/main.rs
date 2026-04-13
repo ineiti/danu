@@ -176,18 +176,21 @@ impl WebState {
                 }
             }
             StateEnum::UpdateDHT => {
-                if let Some(rv) = self.webn.rv_root.as_ref() {
-                    self.status_box.push(LI::new("Loading finished"));
-                    self.web
-                        .get_element::<HtmlButtonElement>("loading-info-button")
-                        .click();
-                    self.web
-                        .get_element::<HtmlElement>("status-section")
-                        .set_hidden(true);
-                    self.web
-                        .get_element::<HtmlElement>("home_page")
-                        .set_hidden(false);
-                    self.set_state(StateEnum::ShowPage(rv.clone())).await;
+                if let Some(root_id) = self.webn.rv_root.clone() {
+                    if let Some(Some(rv)) = self.webn.realm_views.remove(&root_id) {
+                        self.webn.rv_root = None;
+                        self.status_box.push(LI::new("Loading finished"));
+                        self.web
+                            .get_element::<HtmlButtonElement>("loading-info-button")
+                            .click();
+                        self.web
+                            .get_element::<HtmlElement>("status-section")
+                            .set_hidden(true);
+                        self.web
+                            .get_element::<HtmlElement>("home_page")
+                            .set_hidden(false);
+                        self.set_state(StateEnum::ShowPage(rv)).await;
+                    }
                 }
             }
             StateEnum::ShowPage(_) => {
@@ -198,58 +201,61 @@ impl WebState {
     }
 
     async fn set_state(&mut self, new_state: StateEnum) {
-        match &new_state {
-            StateEnum::Init => {}
-            StateEnum::ConnectingSignalling => {
-                self.status_box = UL::default();
-                self.status_box
-                    .push(LI::new("Connecting to signalling server"));
-            }
-            StateEnum::ConnectingNodes => {
-                for div in ["node-stats", "global-stats"].iter() {
-                    self.web
-                        .get_element::<HtmlElement>(div)
-                        .class_list()
-                        .add_1("show")
-                        .expect("add show");
+        if let StateEnum::ShowPage(rv) = new_state {
+            let verifier = FloVerifier::new(
+                rv.realm.realm_id(),
+                self.webn.node.crypto_storage.get_signer().verifier(),
+            );
+            self.webn
+                .dht_storage
+                .store_flo(verifier.into())
+                .expect("Storing verifier");
+            self.web.unhide("menu-page-edit");
+            Pages::new(
+                rv,
+                self.tx.subscribe(),
+                self.webn.node.crypto_storage.get_signer(),
+            )
+            .await
+            .expect("Initializing Pages");
+            self.state = StateEnum::Idle;
+        } else {
+            match &new_state {
+                StateEnum::Init => {}
+                StateEnum::ConnectingSignalling => {
+                    self.status_box = UL::default();
+                    self.status_box
+                        .push(LI::new("Connecting to signalling server"));
                 }
-                self.status_box.push(LI::new("Connecting to other nodes"))
+                StateEnum::ConnectingNodes => {
+                    for div in ["node-stats", "global-stats"].iter() {
+                        self.web
+                            .get_element::<HtmlElement>(div)
+                            .class_list()
+                            .add_1("show")
+                            .expect("add show");
+                    }
+                    self.status_box.push(LI::new("Connecting to other nodes"))
+                }
+                StateEnum::UpdateDHT => {
+                    self.web.unhide("menu-chat");
+                    self.web.unhide("menu-proxy");
+                    self.status_box.push(LI::new("Updating pages"));
+                    Chat::new(self.webn.gossip.clone(), self.tx.subscribe())
+                        .await
+                        .expect("Creating Chat");
+                    Proxy::new(
+                        self.webn.node.webproxy.as_ref().unwrap().clone(),
+                        self.webn.node.stat.as_ref().unwrap().clone(),
+                        self.tx.subscribe(),
+                    )
+                    .expect("Creating Proxy");
+                }
+                StateEnum::ShowPage(_) => {}
+                StateEnum::Idle => {}
             }
-            StateEnum::UpdateDHT => {
-                self.web.unhide("menu-chat");
-                self.web.unhide("menu-proxy");
-                self.status_box.push(LI::new("Updating pages"));
-                Chat::new(self.webn.gossip.clone(), self.tx.subscribe())
-                    .await
-                    .expect("Creating Chat");
-                Proxy::new(
-                    self.webn.node.webproxy.as_ref().unwrap().clone(),
-                    self.webn.node.stat.as_ref().unwrap().clone(),
-                    self.tx.subscribe(),
-                )
-                .expect("Creating Proxy");
-            }
-            StateEnum::ShowPage(rv) => {
-                let verifier = FloVerifier::new(
-                    rv.realm.realm_id(),
-                    self.webn.node.crypto_storage.get_signer().verifier(),
-                );
-                self.webn
-                    .dht_storage
-                    .store_flo(verifier.into())
-                    .expect("Storing verifier");
-                self.web.unhide("menu-page-edit");
-                Pages::new(
-                    rv.clone(),
-                    self.tx.subscribe(),
-                    self.webn.node.crypto_storage.get_signer(),
-                )
-                .await
-                .expect("Initializing Pages");
-            }
-            StateEnum::Idle => {}
+            self.state = new_state;
         }
-        self.state = new_state;
         self.web
             .get_element::<HtmlDivElement>("status-steps")
             .set_inner_html(&self.status_box.to_string());
@@ -278,7 +284,7 @@ pub struct WebNode {
     node: Node,
     _dht_storage_stats: watch::Receiver<dht_storage::intern::Stats>,
     realm_views: HashMap<RealmID, Option<RealmView>>,
-    rv_root: Option<RealmView>,
+    rv_root: Option<RealmID>,
     dht_storage: DHTStorage,
     dht_router: DHTRouter,
     gossip: Gossip,
@@ -332,7 +338,7 @@ impl WebNode {
                     if self.rv_root.is_none()
                         && rv.realm.cache().get_services().contains_key("http")
                     {
-                        self.rv_root = Some(rv.clone());
+                        self.rv_root = Some(realm.clone());
                     }
                     self.realm_views.insert(realm, Some(rv));
                 } else {
