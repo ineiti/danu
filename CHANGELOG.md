@@ -15,6 +15,12 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - added ReadableStream 'taps'
 - flarch
   - IndexedDB storage
+- forgejo
+  - Added workflows file for forgejo. Don't forget to add the following to the runner:
+```yaml
+  labels:                                                                                                                                                            
+    - ubuntu-latest:docker://ghcr.io/catthehacker/ubuntu:act-22.04                                                                                                   
+```
 
 ### Fixed
 - cli/fledger

@@ -1,0 +1,21 @@
+name: Cargo Publish
+
+on:
+  push:
+    tags:
+      - '*'
+  workflow_dispatch: {}
+
+jobs:
+  publish_crate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install devbox
+        run: curl -fsSL https://get.jetify.com/devbox | bash
+
+      - name: Publish new crates, if any
+        run: devbox run -- make publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
