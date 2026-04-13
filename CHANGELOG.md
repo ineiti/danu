@@ -21,13 +21,17 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   labels:                                                                                                                                                            
     - ubuntu-latest:docker://ghcr.io/catthehacker/ubuntu:act-22.04                                                                                                   
 ```
+- package
+  - clean npm package for front-end development
+  - use BroadcastChannel to allow for multiple tabs
+- frontend
+  - using @danu/danu for a clean frontend
 
 ### Fixed
 - cli/fledger
   - better following of updates and display of realms
 
 ### Changed
-
 - dht_storage
   - sends a 'sync' when the # of connected nodes goes from 0 to >0
   - sends DHTStorage::RealmIDs when a new realm gets created
