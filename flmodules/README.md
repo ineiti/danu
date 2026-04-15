@@ -17,7 +17,8 @@ The following modules are available:
 - [dht_storage](./src/dht_storage/README.md) allows to store blobs of data on the nodes, which can be
   updated and read by all other nodes.
 - [flo](./src/flo/README.md) defines different data types and how to handle authorization
-  to create and update
+  to create and update, including encryption via `FloEncryptionBox`, `FloEncrypted`,
+  and `FlAccount`
 - [gossip_events](./src/gossip_events/README.md) exchanges events emitted by the nodes and updates the list. It
 works both in active mode - sending new messages to neighbours - as in passive
 mode - requesting list of available events from other nodes.

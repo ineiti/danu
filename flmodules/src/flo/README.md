@@ -17,6 +17,11 @@ The `FloWrapper`s defined are:
   - `FloBadge` is a [crypto::Condition], an AND/OR combination of `Verifier`s
     to validate something
   - `FloACE` implements an access control system based on rules
+- [encryption](./encryption.rs)
+  - `FloEncryptionBox` holds the encrypted symmetric keys (one per authorized `Encryptor`)
+  - `FloEncrypted` is an encrypted `Flo` that points to a `FloEncryptionBox`
+  - `FlAccount` has a clear-text `alias` and additional fields encrypted with an
+    Argon2id password-derived symmetric key; used to store a user's `FloEncryptor`s
 - [realm](./realm.rs)
   - `FloRealm` for a realm which holds a DHT configuration
 - [blob](./blob.rs)

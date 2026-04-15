@@ -1,5 +1,10 @@
 use flarch::data_storage::DataStorage;
-use flcrypto::{signer::Signer, signer_ed25519::SignerEd25519};
+use flcrypto::{
+    encryptor::Decryptor,
+    encryptor_x25519::DecryptorX25519,
+    signer::Signer,
+    signer_ed25519::SignerEd25519,
+};
 use serde::{Deserialize, Serialize};
 
 use super::realm::RealmID;
@@ -10,6 +15,7 @@ pub struct CryptoStorage {
     ds: Option<Box<dyn DataStorage + Send>>,
     realm_id: RealmID,
     pub signers: Vec<Signer>,
+    pub decryptors: Vec<Decryptor>,
 }
 
 const STORAGE_NAME: &str = "CryptoStorage";
@@ -36,8 +42,62 @@ impl CryptoStorage {
         self.get_signer()
     }
 
+    pub fn get_decryptor(&mut self) -> Decryptor {
+        if let Some(dec) = self.decryptors.first() {
+            return dec.clone();
+        }
+        self.add_decryptor()
+    }
+
+    pub fn add_decryptor(&mut self) -> Decryptor {
+        let dec = DecryptorX25519::new();
+        self.decryptors.push(dec.clone());
+        self.store();
+        dec
+    }
+
     pub fn store(&mut self) {
         let ser = serde_yaml::to_string(&self).unwrap_or("".to_string());
         self.ds.as_mut().map(|ds| ds.set(STORAGE_NAME, &ser));
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use flarch::data_storage::DataStorageTemp;
+    use flcrypto::encryptor::DecryptorTrait;
+
+    fn make_storage() -> CryptoStorage {
+        CryptoStorage::new(Box::new(DataStorageTemp::new()))
+    }
+
+    #[test]
+    fn get_or_create_decryptor() {
+        let mut cs = make_storage();
+        let dec1 = cs.get_decryptor();
+        let dec2 = cs.get_decryptor();
+        assert_eq!(dec1.get_id(), dec2.get_id());
+    }
+
+    #[test]
+    fn add_decryptor_creates_new() {
+        let mut cs = make_storage();
+        let dec1 = cs.get_decryptor();
+        let dec2 = cs.add_decryptor();
+        assert_ne!(dec1.get_id(), dec2.get_id());
+        assert_eq!(cs.decryptors.len(), 2);
+    }
+
+    #[test]
+    fn persist_decryptor() {
+        // Create storage, get decryptor ID, serialize, reload from YAML
+        let mut cs = make_storage();
+        let id = cs.get_decryptor().get_id();
+
+        // Simulate persistence: serialize and deserialize
+        let yaml = serde_yaml::to_string(&cs).unwrap();
+        let mut cs2: CryptoStorage = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(cs2.get_decryptor().get_id(), id);
     }
 }

@@ -21,8 +21,12 @@ anyhow = {version = "1", features = ["backtrace"]}
 async-recursion = "1"
 base64 = "0.22"
 bytes = { version = "1", features = ["serde"] }
+aes-gcm = "0.10"
+argon2 = "0.5"
 ed25519-dalek = { version="2", features = ["serde", "rand_core"] }
 enum_dispatch = "0.3"
+hkdf = "0.12"
+x25519-dalek = { version = "2", features = ["serde", "static_secrets"] }
 futures = "0.3"
 log = "0.4"
 # pqcrypto-mldsa = { version = "0.1", features = ["serialization"] }

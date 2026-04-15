@@ -21,6 +21,24 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   labels:                                                                                                                                                            
     - ubuntu-latest:docker://ghcr.io/catthehacker/ubuntu:act-22.04                                                                                                   
 ```
+- flcrypto
+  - `Encryptor` / `Decryptor` with X25519 ECDH and AES256-GCM encryption
+  - `EncryptorArgon` / `DecryptorArgon` — password-recoverable key pair derived via Argon2id
+  - `EncryptorID` — dedicated identity type for encryptors, distinct from `KeyPairID`
+  - `EncryptorSlots` — newtype struct over `HashMap<EncryptorID, Bytes>` with `encrypt`,
+    `decrypt`, `contains`, `add_encryptor`, `remove` methods
+  - `Argon2KdfParams` with `testing()` helper for fast tests
+- flmodules::flo
+  - `EncryptedData` / `FloEncrypted` — AES256-GCM encrypted Flo with one slot per
+    authorized decryptor, unencrypted `clear` field, and nonce-prepended `ciphertext`
+  - `Account` / `FloAccount` — account Flo with public key material in clear and private
+    keys encrypted in `EncryptedData`; supports `secret_add/rm`, `signer_add/rm`,
+    `update_secrets`, and password-based decryption via Argon2id
+
+### Removed
+- flmodules::flo
+  - `FloEncryptionBox` / `EncryptionBox` (slots now inline in `FloEncrypted`)
+  - `FlAccount` / old `FloAccount` (replaced by `Account` + new `FloAccount`)
 - package
   - clean npm package for front-end development
   - use BroadcastChannel to allow for multiple tabs

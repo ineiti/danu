@@ -28,8 +28,9 @@ pub enum ConditionLink {
     Badge(VersionSpec<BadgeID>),
     NofT(u32, Vec<ConditionLink>),
     /// TODO: re-enable this enum only for "testing"
-    /// The Pass condition is always true, but only available during testing.
+    /// The Fail condition is always false, but only available during testing.
     Fail,
+    /// The Pass condition is always true, but only available during testing.
     Pass,
 }
 

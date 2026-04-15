@@ -35,3 +35,16 @@ Currently there is an implementation for:
 ## Condition
 
 ## Badge
+
+## Encryptor and Decryptor
+
+Asymmetric encryption support, analogous to `Signer` / `Verifier`:
+
+- `Encryptor` / `Decryptor` using ElGamal Ed25519-encrypted AES256 symmetric keys
+- `EncryptorLink` / `EncryptorCondition` — similar to `ConditionLink` for signing,
+  allowing OR-based (NofT with N=1) combinations of encryptors
+
+All `FloEncrypted` data is encrypted with a single symmetric key.
+That symmetric key is stored (encrypted per-recipient) in a `FloEncryptionBox`.
+Adding a new recipient requires an existing `Decryptor` to unwrap the symmetric key
+and re-encrypt it for the new `Encryptor`.

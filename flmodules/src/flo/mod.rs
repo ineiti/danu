@@ -1,5 +1,7 @@
+pub mod account;
 pub mod blob;
 pub mod crypto;
+pub mod encryption;
 pub mod flo;
 pub mod realm;
 

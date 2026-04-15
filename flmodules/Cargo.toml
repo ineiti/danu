@@ -18,7 +18,9 @@ flarch = { path = "../flarch", version = "0.10" }
 flcrypto = { path = "../flcrypto", version = "0.10" }
 flmacro = { path = "../flmacro", version = "0.10" }
 
+aes-gcm = "0.10"
 anyhow = { version = "1", features = ["backtrace"] }
+argon2 = "0.5"
 async-recursion = "1"
 bimap = "0.6"
 bitflags = { version = "2", features = ["serde"] }

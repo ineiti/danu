@@ -13,15 +13,15 @@
           "./test/signal-fledger/Cargo.toml",
           "./examples/ping/Cargo.toml",
           "./examples/ping-pong/*",
-          "./package/Cargo.toml"
+          "./package/Cargo.toml",
         ],
-	"check": {
-          "allTargets": true
+        "check": {
+          "allTargets": true,
         },
         "cargo": {
-          "allTargets": true
-        }
-      }
-    }
-  }
+          "allTargets": true,
+        },
+      },
+    },
+  },
 }
