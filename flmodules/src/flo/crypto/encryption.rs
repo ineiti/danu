@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use flcrypto::access::Condition;
 
-use super::{flo::FloWrapper, realm::RealmID};
+use super::super::{flo::FloWrapper, realm::RealmID};
 
 /// Self-contained encrypted Flo.
 ///

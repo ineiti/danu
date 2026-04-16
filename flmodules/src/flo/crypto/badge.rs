@@ -4,7 +4,7 @@ use flcrypto::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{flo::FloWrapper, realm::RealmID};
+use super::super::{flo::FloWrapper, realm::RealmID};
 
 /// A Verifier is a public key which can verify a signature from a private key.
 pub type FloVerifier = FloWrapper<Verifier>;

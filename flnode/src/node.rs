@@ -14,7 +14,7 @@ use flarch::{
 use flmodules::{
     dht_router::{broker::DHTRouter, kademlia},
     dht_storage::{self, broker::DHTStorage, core::DHTConfig},
-    flo::storage::CryptoStorage,
+    flo::crypto::storage::CryptoStorage,
     gossip_events::{
         broker::Gossip,
         core::{self, Category},

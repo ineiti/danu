@@ -7,7 +7,7 @@ use flcrypto::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::realm::RealmID;
+use super::super::realm::RealmID;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct CryptoStorage {

@@ -8,7 +8,10 @@ use flcrypto::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{encryption::EncryptedData, flo::FloWrapper, realm::RealmID};
+use super::{
+    encryption::EncryptedData,
+    super::{flo::FloWrapper, realm::RealmID},
+};
 
 /// The data stored in a `FloAccount` Flo — public fields plus the encrypted secrets.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
