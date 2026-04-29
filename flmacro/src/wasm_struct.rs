@@ -74,7 +74,7 @@ pub fn expand(_attr: TokenStream, item: ItemStruct) -> TokenStream {
             #[cfg(target_family = "wasm")]
             impl flarch::broker::WasmWrappable for #name {
                 fn into_js_wrapped(self) -> wasm_bindgen::JsValue {
-                    #wrapper_name::from(self).into()
+                    <#wrapper_name as From<#name>>::from(self).into()
                 }
             }
         })

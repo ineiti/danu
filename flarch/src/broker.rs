@@ -69,6 +69,39 @@ pub trait WasmWrappable: Sized {
     fn into_js_wrapped(self) -> wasm_bindgen::JsValue;
 }
 
+/// A typed wrapper around `web_sys::ReadableStream` that carries the element type
+/// at the Rust level. Use this as a return type in `#[wasm_struct_impl]` /
+/// `#[wasm_enum_impl]` methods — the macro will emit `ReadableStream<T>` in the
+/// TypeScript declarations automatically.
+///
+/// ```rust,ignore
+/// pub async fn get_stream(&mut self) -> WasmReadableStream<MyMsg> {
+///     self.broker.get_async_iterable_out().await.unwrap().0.into()
+/// }
+/// ```
+#[cfg(target_family = "wasm")]
+pub struct WasmReadableStream<T> {
+    inner: web_sys::ReadableStream,
+    _marker: std::marker::PhantomData<T>,
+}
+
+#[cfg(target_family = "wasm")]
+impl<T> From<web_sys::ReadableStream> for WasmReadableStream<T> {
+    fn from(inner: web_sys::ReadableStream) -> Self {
+        Self {
+            inner,
+            _marker: std::marker::PhantomData,
+        }
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl<T> From<WasmReadableStream<T>> for web_sys::ReadableStream {
+    fn from(w: WasmReadableStream<T>) -> Self {
+        w.inner
+    }
+}
+
 #[derive(Debug, Error)]
 /// The only error that can happen is that sending to another broker fails.
 /// This is mostly due to the fact that the other broker doesn't exist anymore.

@@ -1,43 +1,8 @@
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote, ToTokens};
+use quote::{format_ident, quote};
 use syn::{FnArg, ImplItem, ItemImpl, ReturnType, Pat};
 
-use crate::wasm_common::{is_wasm_native, gen_serde_from_js, gen_serde_to_js};
-
-/// Parse `#[wasm_passthrough]` or `#[wasm_passthrough(ts_type = "ReadableStream<Test>")]`.
-/// Returns `Some(Option<ts_type_string>)` if the attribute is present.
-fn parse_wasm_passthrough(method: &syn::ImplItemFn) -> Option<Option<String>> {
-    for attr in &method.attrs {
-        if !attr.path().is_ident("wasm_passthrough") {
-            continue;
-        }
-        // Try to parse arguments
-        if let syn::Meta::List(ref list) = attr.meta {
-            if let Ok(nv) = syn::parse2::<syn::MetaNameValue>(list.tokens.clone()) {
-                if nv.path.is_ident("ts_type") {
-                    if let syn::Expr::Lit(lit) = &nv.value {
-                        if let syn::Lit::Str(s) = &lit.lit {
-                            return Some(Some(s.value()));
-                        }
-                    }
-                }
-            }
-        }
-        // Bare #[wasm_passthrough] with no args
-        return Some(None);
-    }
-    None
-}
-
-/// Remove `#[wasm_passthrough]` from a method's attributes so it doesn't
-/// appear in the emitted original impl.
-fn strip_wasm_passthrough(item: &mut ItemImpl) {
-    for impl_item in &mut item.items {
-        if let ImplItem::Fn(method) = impl_item {
-            method.attrs.retain(|attr| !attr.path().is_ident("wasm_passthrough"));
-        }
-    }
-}
+use crate::wasm_common::{is_wasm_native, gen_serde_from_js, gen_serde_to_js, unwrap_wasm_readable_stream, rust_type_to_ts};
 
 /// Check if a type refers to Self or the given type name.
 fn is_self_type(ty: &syn::Type, type_name: &syn::Ident) -> bool {
@@ -56,7 +21,7 @@ fn is_self_type(ty: &syn::Type, type_name: &syn::Ident) -> bool {
 /// Shared logic for wasm_struct_impl and wasm_enum_impl.
 /// Generates a `#[wasm_bindgen] impl WasmTypeName { ... }` block
 /// that wraps each public method from the original impl.
-pub fn expand_impl(mut item: ItemImpl) -> TokenStream {
+pub fn expand_impl(item: ItemImpl) -> TokenStream {
     let self_ty = &item.self_ty;
 
     // Extract the type name from the self type
@@ -80,85 +45,6 @@ pub fn expand_impl(mut item: ItemImpl) -> TokenStream {
 
             let method_name = &method.sig.ident;
 
-            // #[wasm_passthrough] methods are passed through directly to the
-            // wrapper — they use wasm-native types in their signature, so we
-            // just delegate to self.inner without serde wrapping.
-            // Optional ts_type argument overrides the TS return type.
-            if let Some(ts_type_override) = parse_wasm_passthrough(method) {
-                let sig = &method.sig;
-                let is_static = sig.inputs.iter().all(|arg| !matches!(arg, FnArg::Receiver(_)));
-                let is_async = sig.asyncness.is_some();
-                let async_kw = if is_async { quote! { async } } else { quote! {} };
-                let await_kw = if is_async { quote! { .await } } else { quote! {} };
-
-                // Collect just the argument names (not types) for forwarding
-                let forward_args: Vec<TokenStream> = sig.inputs.iter().filter_map(|arg| {
-                    if let FnArg::Typed(pat_ty) = arg {
-                        let pat = &pat_ty.pat;
-                        Some(quote! { #pat })
-                    } else {
-                        None
-                    }
-                }).collect();
-
-                // Keep original params (excluding receiver)
-                let params: Vec<TokenStream> = sig.inputs.iter().filter_map(|arg| {
-                    if let FnArg::Typed(pat_ty) = arg {
-                        Some(quote! { #pat_ty })
-                    } else {
-                        None
-                    }
-                }).collect();
-
-                let return_type = &sig.output;
-
-                let (self_param, call) = if is_static {
-                    (quote! {}, quote! { #type_name::#method_name(#(#forward_args),*) #await_kw })
-                } else {
-                    let has_mut_self = sig.inputs.iter().any(|arg| {
-                        if let FnArg::Receiver(r) = arg { r.mutability.is_some() } else { false }
-                    });
-                    let sp = if has_mut_self { quote! { &mut self, } } else { quote! { &self, } };
-                    (sp, quote! { self.inner.#method_name(#(#forward_args),*) #await_kw })
-                };
-
-                wrapped_methods.push(quote! {
-                    pub #async_kw fn #method_name(#self_param #(#params),*) #return_type {
-                        #call
-                    }
-                });
-
-                // If ts_type override is provided, emit a TS type override
-                if let Some(ts_ret) = ts_type_override {
-                    let method_name_str = method_name.to_string();
-                    let promise_wrap = if is_async {
-                        format!("Promise<{}>", ts_ret)
-                    } else {
-                        ts_ret
-                    };
-                    // Build TS parameter list from the params
-                    let ts_params: Vec<String> = sig.inputs.iter().filter_map(|arg| {
-                        if let FnArg::Typed(pat_ty) = arg {
-                            let name = pat_ty.pat.to_token_stream().to_string();
-                            let ty = crate::wasm_common::rust_type_to_ts(&pat_ty.ty);
-                            Some(format!("{}: {}", name, ty))
-                        } else {
-                            None
-                        }
-                    }).collect();
-                    let ts_decl = format!(
-                        "interface {} {{ {}({}): {}; }}",
-                        name_str,
-                        method_name_str,
-                        ts_params.join(", "),
-                        promise_wrap,
-                    );
-                    ts_overrides.push(ts_decl);
-                }
-
-                continue;
-            }
-
             let is_static = method.sig.inputs.iter().all(|arg| !matches!(arg, FnArg::Receiver(_)));
             let has_mut_self = method.sig.inputs.iter().any(|arg| {
                 if let FnArg::Receiver(r) = arg {
@@ -172,6 +58,12 @@ pub fn expand_impl(mut item: ItemImpl) -> TokenStream {
             let returns_self = match &method.sig.output {
                 ReturnType::Default => false,
                 ReturnType::Type(_, ty) => is_self_type(ty, &type_name),
+            };
+
+            // Check if return type is WasmReadableStream<T>
+            let returns_readable_stream = match &method.sig.output {
+                ReturnType::Default => false,
+                ReturnType::Type(_, ty) => unwrap_wasm_readable_stream(ty).is_some(),
             };
 
             // Build the argument conversion and forwarding
@@ -222,6 +114,8 @@ pub fn expand_impl(mut item: ItemImpl) -> TokenStream {
             // Determine return type wrapping
             let return_type = if returns_self {
                 quote! { -> #wrapper_name }
+            } else if returns_readable_stream {
+                quote! { -> web_sys::ReadableStream }
             } else {
                 match &method.sig.output {
                     ReturnType::Default => {
@@ -261,6 +155,12 @@ pub fn expand_impl(mut item: ItemImpl) -> TokenStream {
                 quote! {
                     #(#arg_conversions)*
                     #wrapper_name::from(#call)
+                }
+            } else if returns_readable_stream {
+                // Convert WasmReadableStream<T> → web_sys::ReadableStream via Into
+                quote! {
+                    #(#arg_conversions)*
+                    #call.into()
                 }
             } else {
                 match &method.sig.output {
@@ -311,13 +211,41 @@ pub fn expand_impl(mut item: ItemImpl) -> TokenStream {
                     #body
                 }
             });
+
+            // Emit TS type override for WasmReadableStream methods
+            if returns_readable_stream {
+                if let ReturnType::Type(_, ty) = &method.sig.output {
+                    let ts_ret = rust_type_to_ts(ty);
+                    let method_name_str = method_name.to_string();
+                    let promise_wrap = if is_async {
+                        format!("Promise<{}>", ts_ret)
+                    } else {
+                        ts_ret
+                    };
+                    let ts_params: Vec<String> = method.sig.inputs.iter().filter_map(|arg| {
+                        if let FnArg::Typed(pat_ty) = arg {
+                            let name = match pat_ty.pat.as_ref() {
+                                Pat::Ident(pi) => pi.ident.to_string(),
+                                _ => "_".into(),
+                            };
+                            let ty = rust_type_to_ts(&pat_ty.ty);
+                            Some(format!("{}: {}", name, ty))
+                        } else {
+                            None
+                        }
+                    }).collect();
+                    ts_overrides.push(format!(
+                        "interface {} {{ {}({}): {}; }}",
+                        name_str,
+                        method_name_str,
+                        ts_params.join(", "),
+                        promise_wrap,
+                    ));
+                }
+            }
         }
     }
 
-    // Strip #[wasm_passthrough] attributes before emitting the original impl
-    strip_wasm_passthrough(&mut item);
-
-    // Emit typescript_custom_section for any TS type overrides
     let ts_sections: Vec<TokenStream> = ts_overrides.iter().map(|ts| {
         quote! {
             #[cfg(target_family = "wasm")]
