@@ -43,6 +43,7 @@ pub fn as_u256_derive(input: TokenStream) -> TokenStream {
     let name = &input.ident;
 
     let expanded = quote! {
+        #[cfg_attr(target_family = "wasm", flmacro::wasm_struct_impl)]
         impl #name {
             pub fn rnd() -> Self {
                 Self(U256::rnd())
@@ -52,6 +53,12 @@ pub fn as_u256_derive(input: TokenStream) -> TokenStream {
                 Self(U256::zero())
             }
 
+            pub fn len(&self) -> usize {
+                32
+            }
+        }
+
+        impl #name {
             pub fn hash_data(data: &[u8]) -> Self {
                 Self(U256::hash_data(data))
             }
@@ -72,9 +79,6 @@ pub fn as_u256_derive(input: TokenStream) -> TokenStream {
                 self.0.to_bytes()
             }
 
-            pub fn len(&self) -> usize {
-                32
-            }
         }
 
         impl std::fmt::Display for #name {

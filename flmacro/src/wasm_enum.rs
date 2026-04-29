@@ -320,10 +320,14 @@ fn gen_complex_enum(
                 Fields::Unnamed(unnamed) => {
                     if unnamed.unnamed.len() == 1 {
                         let ty = &unnamed.unnamed[0].ty;
+                        let ts_val_type = crate::wasm_common::rust_type_to_ts(ty);
                         let from_js = crate::wasm_common::gen_serde_from_js(quote! { val }, ty);
                         quote! {
                             #[wasm_bindgen::prelude::wasm_bindgen(js_name = #vname_str)]
-                            pub fn #fn_name(val: wasm_bindgen::JsValue) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+                            pub fn #fn_name(
+                                #[wasm_bindgen(unchecked_param_type = #ts_val_type)]
+                                val: wasm_bindgen::JsValue,
+                            ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
                                 let inner_val: #ty = #from_js?;
                                 Ok(#wrapper_name { inner: #name::#vname(inner_val) })
                             }
@@ -335,22 +339,36 @@ fn gen_complex_enum(
                             .map(|i| format_ident!("f{}", i))
                             .collect();
                         let tuple_type = quote! { (#(#field_types),*,) };
+                        let types: Vec<String> = unnamed.unnamed.iter().map(|f| crate::wasm_common::rust_type_to_ts(&f.ty)).collect();
+                        let ts_val_type = format!("[{}]", types.join(", "));
                         let from_js = crate::wasm_common::gen_serde_from_js(quote! { val }, &syn::parse_quote! { #tuple_type });
                         quote! {
                             #[wasm_bindgen::prelude::wasm_bindgen(js_name = #vname_str)]
-                            pub fn #fn_name(val: wasm_bindgen::JsValue) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+                            pub fn #fn_name(
+                                #[wasm_bindgen(unchecked_param_type = #ts_val_type)]
+                                val: wasm_bindgen::JsValue,
+                            ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
                                 let (#(#bindings),*,): #tuple_type = #from_js?;
                                 Ok(#wrapper_name { inner: #name::#vname(#(#bindings),*) })
                             }
                         }
                     }
                 }
-                Fields::Named(_) => {
+                Fields::Named(named) => {
+                    let fields: Vec<String> = named.named.iter().map(|f| {
+                        let fname = f.ident.as_ref().unwrap().to_string();
+                        let fty = crate::wasm_common::rust_type_to_ts(&f.ty);
+                        format!("{}: {}", fname, fty)
+                    }).collect();
+                    let ts_val_type = format!("{{ {} }}", fields.join(", "));
                     // Struct variant: accept a JsValue object, deserialize the whole enum
                     // We build it from the variant fields
                     quote! {
                         #[wasm_bindgen::prelude::wasm_bindgen(js_name = #vname_str)]
-                        pub fn #fn_name(val: wasm_bindgen::JsValue) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+                        pub fn #fn_name(
+                            #[wasm_bindgen(unchecked_param_type = #ts_val_type)]
+                            val: wasm_bindgen::JsValue,
+                        ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
                             // For struct variants, we expect the value object with fields
                             // We'll construct via serde by building the externally-tagged repr
                             let obj = js_sys::Object::new();
@@ -383,6 +401,8 @@ fn gen_complex_enum(
         ts_variants.join("\n")
     );
 
+    let enum_ts_type = format!("{}Enum", name_str);
+
     quote! {
         #item
 
@@ -412,7 +432,7 @@ fn gen_complex_enum(
             }
 
             /// Returns the full discriminated union object { variant, value }.
-            #[wasm_bindgen::prelude::wasm_bindgen(getter, js_name = "enum")]
+            #[wasm_bindgen::prelude::wasm_bindgen(getter, js_name = "enum", unchecked_return_type = #enum_ts_type)]
             pub fn enum_val(&self) -> wasm_bindgen::JsValue {
                 match &self.inner {
                     #(#enum_match_arms),*
@@ -420,14 +440,17 @@ fn gen_complex_enum(
             }
 
             /// Serialize to JSON (uses serde representation).
-            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON")]
+            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #enum_ts_type)]
             pub fn to_json(&self) -> wasm_bindgen::JsValue {
                 serde_wasm_bindgen::to_value(&self.inner).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
             }
 
             /// Construct from a JsValue (deserialized via serde).
             #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
-            pub fn new(val: wasm_bindgen::JsValue) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+            pub fn new(
+                #[wasm_bindgen(unchecked_param_type = #enum_ts_type)]
+                val: wasm_bindgen::JsValue,
+            ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
                 let inner: #name = serde_wasm_bindgen::from_value(val)
                     .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
                 Ok(#wrapper_name { inner })

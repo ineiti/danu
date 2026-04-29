@@ -156,6 +156,8 @@ fn gen_named_struct(
         ts_fields.join("\n")
     );
 
+    let fields_ts_type = format!("{}Fields", name_str);
+
     let wasm = quote! {
         #[cfg(target_family = "wasm")]
         #[wasm_bindgen::prelude::wasm_bindgen(js_name = #name_str)]
@@ -167,14 +169,17 @@ fn gen_named_struct(
         #[wasm_bindgen::prelude::wasm_bindgen(js_class = #name_str)]
         impl #wrapper_name {
             #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
-            pub fn new(val: wasm_bindgen::JsValue) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+            pub fn new(
+                #[wasm_bindgen(unchecked_param_type = #fields_ts_type)]
+                val: wasm_bindgen::JsValue,
+            ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
                 let inner: #name = serde_wasm_bindgen::from_value(val)
                     .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
                 Ok(#wrapper_name { inner })
             }
 
             /// Serialize the entire struct to a JS object.
-            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON")]
+            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #fields_ts_type)]
             pub fn to_json(&self) -> wasm_bindgen::JsValue {
                 serde_wasm_bindgen::to_value(&self.inner).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
             }
@@ -243,6 +248,7 @@ fn gen_tuple_struct(
             let to_js = gen_serde_to_js(quote! { self.inner.0 });
             let from_js = gen_serde_from_js(quote! { val }, ty);
 
+            let value_ts_type = format!("{}Value", name_str);
             quote! {
                 #[cfg(target_family = "wasm")]
                 #[wasm_bindgen::prelude::wasm_bindgen(js_name = #name_str)]
@@ -254,12 +260,15 @@ fn gen_tuple_struct(
                 #[wasm_bindgen::prelude::wasm_bindgen(js_class = #name_str)]
                 impl #wrapper_name {
                     #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
-                    pub fn new(val: wasm_bindgen::JsValue) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+                    pub fn new(
+                        #[wasm_bindgen(unchecked_param_type = #value_ts_type)]
+                        val: wasm_bindgen::JsValue,
+                    ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
                         let inner_val: #ty = #from_js?;
                         Ok(#wrapper_name { inner: #name(inner_val) })
                     }
 
-                    #[wasm_bindgen::prelude::wasm_bindgen(getter)]
+                    #[wasm_bindgen::prelude::wasm_bindgen(getter, unchecked_return_type = #value_ts_type)]
                     pub fn value(&self) -> wasm_bindgen::JsValue {
                         #to_js
                     }
@@ -270,7 +279,7 @@ fn gen_tuple_struct(
                         js_val.as_string().unwrap_or_else(|| format!("{:?}", js_val))
                     }
 
-                    #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON")]
+                    #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #value_ts_type)]
                     pub fn to_json(&self) -> wasm_bindgen::JsValue {
                         serde_wasm_bindgen::to_value(&self.inner).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
                     }
