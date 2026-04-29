@@ -60,6 +60,15 @@ pub mod asy {
 }
 use asy::*;
 
+/// Trait for types that have a wasm_bindgen wrapper class.
+/// Implemented automatically by the `#[wasm_enum]` and `#[wasm_struct]` macros.
+/// Used by `Broker::get_async_iterable_out` to produce properly typed
+/// JS class instances on the stream (not plain serde objects).
+#[cfg(target_family = "wasm")]
+pub trait WasmWrappable: Sized {
+    fn into_js_wrapped(self) -> wasm_bindgen::JsValue;
+}
+
 #[derive(Debug, Error)]
 /// The only error that can happen is that sending to another broker fails.
 /// This is mostly due to the fact that the other broker doesn't exist anymore.
@@ -327,15 +336,17 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
     }
 
     /// Creates a JS `ReadableStream` over outgoing (O) messages, applying a translation.
-    /// Only messages for which `translate` returns `Some` are enqueued.
-    /// The stream is natively `AsyncIterable` in browsers:
+    /// Only messages for which `translate` returns `Some(W)` are enqueued.
+    /// `W` can be any type that converts into `JsValue` — typically a `Wasm*` wrapper
+    /// or a raw `JsValue`.
+    ///
     /// ```typescript
     /// for await (const msg of broker.get_async_iterable_out_translate(...)) { ... }
     /// ```
     #[cfg(target_family = "wasm")]
-    pub async fn get_async_iterable_out_translate<T: serde::Serialize + 'static>(
+    pub async fn get_async_iterable_out_translate<W: Into<wasm_bindgen::JsValue> + 'static>(
         &mut self,
-        translate: Translate<O, T>,
+        translate: Translate<O, W>,
     ) -> anyhow::Result<(web_sys::ReadableStream, usize)> {
         use wasm_bindgen::closure::Closure;
 
@@ -367,8 +378,7 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
 
         let enqueue = Box::new(move |msg: O| -> anyhow::Result<()> {
             if let Some(translated) = translate(msg) {
-                let js_val = serde_wasm_bindgen::to_value(&translated)
-                    .map_err(|e| BrokerError::SendQueue(format!("{e:?}")))?;
+                let js_val: wasm_bindgen::JsValue = translated.into();
                 controller
                     .enqueue_with_chunk(&js_val)
                     .map_err(|e| BrokerError::SendQueue(format!("{e:?}")))?;
@@ -381,28 +391,32 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
     }
 
     /// Creates a JS `ReadableStream` over outgoing (O) messages.
-    /// The stream is natively `AsyncIterable` in browsers:
-    /// ```typescript
-    /// for await (const msg of broker.get_async_iterable_out()) { ... }
-    /// ```
+    /// Requires `O: WasmWrappable` — automatically satisfied by types with `#[wasm_enum]`
+    /// or `#[wasm_struct]`.
+    ///
+    /// Each message is converted to its JS wrapper class instance, so the stream
+    /// produces typed objects with methods (not plain serde objects).
     #[cfg(target_family = "wasm")]
     pub async fn get_async_iterable_out(&mut self) -> anyhow::Result<(web_sys::ReadableStream, usize)>
     where
-        O: serde::Serialize + 'static,
+        O: WasmWrappable + 'static,
     {
-        self.get_async_iterable_out_translate(Box::new(Some)).await
+        self.get_async_iterable_out_translate(Box::new(|msg: O| {
+            Some(msg.into_js_wrapped())
+        })).await
     }
 
     /// Creates a JS `ReadableStream` over incoming (I) messages, applying a translation.
-    /// Only messages for which `translate` returns `Some` are enqueued.
-    /// The stream is natively `AsyncIterable` in browsers:
+    /// Only messages for which `translate` returns `Some(W)` are enqueued.
+    /// `W` can be any type that converts into `JsValue`.
+    ///
     /// ```typescript
     /// for await (const msg of broker.get_async_iterable_in_translate(...)) { ... }
     /// ```
     #[cfg(target_family = "wasm")]
-    pub async fn get_async_iterable_in_translate<T: serde::Serialize + 'static>(
+    pub async fn get_async_iterable_in_translate<W: Into<wasm_bindgen::JsValue> + 'static>(
         &mut self,
-        translate: Translate<I, T>,
+        translate: Translate<I, W>,
     ) -> anyhow::Result<(web_sys::ReadableStream, usize)> {
         use wasm_bindgen::closure::Closure;
 
@@ -434,8 +448,7 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
 
         let enqueue = Box::new(move |msg: I| -> anyhow::Result<()> {
             if let Some(translated) = translate(msg) {
-                let js_val = serde_wasm_bindgen::to_value(&translated)
-                    .map_err(|e| BrokerError::SendQueue(format!("{e:?}")))?;
+                let js_val: wasm_bindgen::JsValue = translated.into();
                 controller
                     .enqueue_with_chunk(&js_val)
                     .map_err(|e| BrokerError::SendQueue(format!("{e:?}")))?;
@@ -448,16 +461,20 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
     }
 
     /// Creates a JS `ReadableStream` over incoming (I) messages.
-    /// The stream is natively `AsyncIterable` in browsers:
+    /// Requires `I: WasmWrappable` — automatically satisfied by types with `#[wasm_enum]`
+    /// or `#[wasm_struct]`.
+    ///
     /// ```typescript
     /// for await (const msg of broker.get_async_iterable_in()) { ... }
     /// ```
     #[cfg(target_family = "wasm")]
     pub async fn get_async_iterable_in(&mut self) -> anyhow::Result<(web_sys::ReadableStream, usize)>
     where
-        I: serde::Serialize + 'static,
+        I: WasmWrappable + 'static,
     {
-        self.get_async_iterable_in_translate(Box::new(Some)).await
+        self.get_async_iterable_in_translate(Box::new(|msg: I| {
+            Some(msg.into_js_wrapped())
+        })).await
     }
 
     /// Emit a message to a given destination of other listeners.

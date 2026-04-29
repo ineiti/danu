@@ -1,0 +1,512 @@
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use syn::{Fields, ItemEnum};
+
+use crate::wasm_common::{is_simple_enum, variant_value_ts};
+
+pub fn expand(_attr: TokenStream, item: ItemEnum) -> TokenStream {
+    let name = &item.ident;
+    let vis = &item.vis;
+    let wrapper_name = format_ident!("Wasm{}", name);
+    let name_str = name.to_string();
+
+    if is_simple_enum(&item.variants) {
+        gen_simple_enum(name, &wrapper_name, &name_str, vis, &item)
+    } else {
+        gen_complex_enum(name, &wrapper_name, &name_str, vis, &item)
+    }
+}
+
+/// Simple enum (all unit variants): TS type = "Variant1" | "Variant2" | ...
+fn gen_simple_enum(
+    name: &syn::Ident,
+    wrapper_name: &syn::Ident,
+    name_str: &str,
+    vis: &syn::Visibility,
+    item: &ItemEnum,
+) -> TokenStream {
+    let variant_names: Vec<String> = item
+        .variants
+        .iter()
+        .map(|v| v.ident.to_string())
+        .collect();
+
+    // .variant getter: match arms returning string
+    let variant_match_arms: Vec<TokenStream> = item
+        .variants
+        .iter()
+        .map(|v| {
+            let vname = &v.ident;
+            let vname_str = vname.to_string();
+            quote! { #name::#vname => #vname_str.into() }
+        })
+        .collect();
+
+    // Static constructors
+    let static_constructors: Vec<TokenStream> = item
+        .variants
+        .iter()
+        .map(|v| {
+            let vname = &v.ident;
+            let fn_name = variant_fn_ident(&vname.to_string());
+            let vname_str = vname.to_string();
+            quote! {
+                #[wasm_bindgen::prelude::wasm_bindgen(js_name = #vname_str)]
+                pub fn #fn_name() -> #wrapper_name {
+                    #wrapper_name { inner: #name::#vname }
+                }
+            }
+        })
+        .collect();
+
+    // TS type definition
+    let ts_variants: Vec<String> = variant_names.iter().map(|v| format!("\"{}\"", v)).collect();
+    let ts_type = format!(
+        "export type {} = {};",
+        name_str,
+        ts_variants.join(" | ")
+    );
+
+    quote! {
+        #item
+
+        #[cfg(target_family = "wasm")]
+        #[wasm_bindgen::prelude::wasm_bindgen(js_name = #name_str)]
+        #vis struct #wrapper_name {
+            inner: #name,
+        }
+
+        #[cfg(target_family = "wasm")]
+        #[wasm_bindgen::prelude::wasm_bindgen(js_class = #name_str)]
+        impl #wrapper_name {
+            /// Returns the variant name as a string.
+            #[wasm_bindgen::prelude::wasm_bindgen(getter)]
+            pub fn variant(&self) -> String {
+                match &self.inner {
+                    #(#variant_match_arms),*
+                }
+            }
+
+            /// Returns the string representation (same as variant for simple enums).
+            #[wasm_bindgen::prelude::wasm_bindgen(getter, js_name = "enum")]
+            pub fn enum_val(&self) -> String {
+                self.variant()
+            }
+
+            /// Serialize to JSON.
+            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON")]
+            pub fn to_json(&self) -> wasm_bindgen::JsValue {
+                serde_wasm_bindgen::to_value(&self.inner).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+            }
+
+            /// Construct from a string variant name.
+            #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
+            pub fn new(val: wasm_bindgen::JsValue) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+                let inner: #name = serde_wasm_bindgen::from_value(val)
+                    .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
+                Ok(#wrapper_name { inner })
+            }
+
+            #(#static_constructors)*
+        }
+
+        #[cfg(target_family = "wasm")]
+        impl From<#name> for #wrapper_name {
+            fn from(inner: #name) -> Self {
+                #wrapper_name { inner }
+            }
+        }
+
+        #[cfg(target_family = "wasm")]
+        impl From<#wrapper_name> for #name {
+            fn from(wrapper: #wrapper_name) -> Self {
+                wrapper.inner
+            }
+        }
+
+        #[cfg(target_family = "wasm")]
+        impl #wrapper_name {
+            pub fn into_inner(self) -> #name {
+                self.inner
+            }
+
+            pub fn inner_ref(&self) -> &#name {
+                &self.inner
+            }
+
+            pub fn inner_mut(&mut self) -> &mut #name {
+                &mut self.inner
+            }
+        }
+
+        #[cfg(target_family = "wasm")]
+        impl flarch::broker::WasmWrappable for #name {
+            fn into_js_wrapped(self) -> wasm_bindgen::JsValue {
+                #wrapper_name::from(self).into()
+            }
+        }
+
+        #[cfg(target_family = "wasm")]
+        #[wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
+        const _: &str = #ts_type;
+    }
+}
+
+/// Complex enum (at least one variant with fields):
+/// TS type = { variant: "A" } | { variant: "B", value: ... } | ...
+fn gen_complex_enum(
+    name: &syn::Ident,
+    wrapper_name: &syn::Ident,
+    name_str: &str,
+    vis: &syn::Visibility,
+    item: &ItemEnum,
+) -> TokenStream {
+    // .variant getter match arms
+    let variant_match_arms: Vec<TokenStream> = item
+        .variants
+        .iter()
+        .map(|v| {
+            let vname = &v.ident;
+            let vname_str = vname.to_string();
+            let pattern = match &v.fields {
+                Fields::Unit => quote! { #name::#vname },
+                Fields::Unnamed(_) => quote! { #name::#vname(..) },
+                Fields::Named(_) => quote! { #name::#vname { .. } },
+            };
+            quote! { #pattern => #vname_str.into() }
+        })
+        .collect();
+
+    // .value getter match arms
+    let value_match_arms: Vec<TokenStream> = item
+        .variants
+        .iter()
+        .map(|v| {
+            let vname = &v.ident;
+            match &v.fields {
+                Fields::Unit => {
+                    quote! { #name::#vname => wasm_bindgen::JsValue::UNDEFINED }
+                }
+                Fields::Unnamed(unnamed) => {
+                    if unnamed.unnamed.len() == 1 {
+                        quote! {
+                            #name::#vname(ref val) => {
+                                serde_wasm_bindgen::to_value(val).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+                            }
+                        }
+                    } else {
+                        // Multi-field tuple: serialize as array
+                        let bindings: Vec<syn::Ident> = (0..unnamed.unnamed.len())
+                            .map(|i| format_ident!("f{}", i))
+                            .collect();
+                        let pattern_bindings = bindings.iter().map(|b| quote! { ref #b });
+                        quote! {
+                            #name::#vname(#(#pattern_bindings),*) => {
+                                let tuple = (#(#bindings),*,);
+                                serde_wasm_bindgen::to_value(&tuple).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+                            }
+                        }
+                    }
+                }
+                Fields::Named(named) => {
+                    let field_names: Vec<&syn::Ident> = named
+                        .named
+                        .iter()
+                        .map(|f| f.ident.as_ref().unwrap())
+                        .collect();
+                    let pattern_bindings = field_names.iter().map(|f| quote! { ref #f });
+                    quote! {
+                        #name::#vname { #(#pattern_bindings),* } => {
+                            let obj = js_sys::Object::new();
+                            #(
+                                let js_field = serde_wasm_bindgen::to_value(#field_names).unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
+                                js_sys::Reflect::set(&obj, &stringify!(#field_names).into(), &js_field).unwrap();
+                            )*
+                            obj.into()
+                        }
+                    }
+                }
+            }
+        })
+        .collect();
+
+    // .enum getter: builds { variant: "Name", value: ... } manually via js_sys
+    let enum_match_arms: Vec<TokenStream> = item
+        .variants
+        .iter()
+        .map(|v| {
+            let vname = &v.ident;
+            let vname_str = vname.to_string();
+            match &v.fields {
+                Fields::Unit => {
+                    quote! {
+                        #name::#vname => {
+                            let obj = js_sys::Object::new();
+                            js_sys::Reflect::set(&obj, &"variant".into(), &wasm_bindgen::JsValue::from_str(#vname_str)).unwrap();
+                            obj.into()
+                        }
+                    }
+                }
+                Fields::Unnamed(unnamed) => {
+                    if unnamed.unnamed.len() == 1 {
+                        quote! {
+                            #name::#vname(ref val) => {
+                                let obj = js_sys::Object::new();
+                                js_sys::Reflect::set(&obj, &"variant".into(), &wasm_bindgen::JsValue::from_str(#vname_str)).unwrap();
+                                let js_val = serde_wasm_bindgen::to_value(val).unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
+                                js_sys::Reflect::set(&obj, &"value".into(), &js_val).unwrap();
+                                obj.into()
+                            }
+                        }
+                    } else {
+                        let bindings: Vec<syn::Ident> = (0..unnamed.unnamed.len())
+                            .map(|i| format_ident!("f{}", i))
+                            .collect();
+                        let pattern_bindings = bindings.iter().map(|b| quote! { ref #b });
+                        quote! {
+                            #name::#vname(#(#pattern_bindings),*) => {
+                                let obj = js_sys::Object::new();
+                                js_sys::Reflect::set(&obj, &"variant".into(), &wasm_bindgen::JsValue::from_str(#vname_str)).unwrap();
+                                let tuple = (#(#bindings),*,);
+                                let js_val = serde_wasm_bindgen::to_value(&tuple).unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
+                                js_sys::Reflect::set(&obj, &"value".into(), &js_val).unwrap();
+                                obj.into()
+                            }
+                        }
+                    }
+                }
+                Fields::Named(named) => {
+                    let field_names: Vec<&syn::Ident> = named
+                        .named
+                        .iter()
+                        .map(|f| f.ident.as_ref().unwrap())
+                        .collect();
+                    let pattern_bindings = field_names.iter().map(|f| quote! { ref #f });
+                    quote! {
+                        #name::#vname { #(#pattern_bindings),* } => {
+                            let obj = js_sys::Object::new();
+                            js_sys::Reflect::set(&obj, &"variant".into(), &wasm_bindgen::JsValue::from_str(#vname_str)).unwrap();
+                            let value_obj = js_sys::Object::new();
+                            #(
+                                let js_field = serde_wasm_bindgen::to_value(#field_names).unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
+                                js_sys::Reflect::set(&value_obj, &stringify!(#field_names).into(), &js_field).unwrap();
+                            )*
+                            js_sys::Reflect::set(&obj, &"value".into(), &value_obj.into()).unwrap();
+                            obj.into()
+                        }
+                    }
+                }
+            }
+        })
+        .collect();
+
+    // Static constructors per variant
+    let static_constructors: Vec<TokenStream> = item
+        .variants
+        .iter()
+        .map(|v| {
+            let vname = &v.ident;
+            let fn_name = variant_fn_ident(&vname.to_string());
+            let vname_str = vname.to_string();
+            match &v.fields {
+                Fields::Unit => {
+                    quote! {
+                        #[wasm_bindgen::prelude::wasm_bindgen(js_name = #vname_str)]
+                        pub fn #fn_name() -> #wrapper_name {
+                            #wrapper_name { inner: #name::#vname }
+                        }
+                    }
+                }
+                Fields::Unnamed(unnamed) => {
+                    if unnamed.unnamed.len() == 1 {
+                        let ty = &unnamed.unnamed[0].ty;
+                        let from_js = crate::wasm_common::gen_serde_from_js(quote! { val }, ty);
+                        quote! {
+                            #[wasm_bindgen::prelude::wasm_bindgen(js_name = #vname_str)]
+                            pub fn #fn_name(val: wasm_bindgen::JsValue) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+                                let inner_val: #ty = #from_js?;
+                                Ok(#wrapper_name { inner: #name::#vname(inner_val) })
+                            }
+                        }
+                    } else {
+                        // Multi-field tuple variant: accept a JsValue (array) and destructure
+                        let field_types: Vec<&syn::Type> = unnamed.unnamed.iter().map(|f| &f.ty).collect();
+                        let bindings: Vec<syn::Ident> = (0..unnamed.unnamed.len())
+                            .map(|i| format_ident!("f{}", i))
+                            .collect();
+                        let tuple_type = quote! { (#(#field_types),*,) };
+                        let from_js = crate::wasm_common::gen_serde_from_js(quote! { val }, &syn::parse_quote! { #tuple_type });
+                        quote! {
+                            #[wasm_bindgen::prelude::wasm_bindgen(js_name = #vname_str)]
+                            pub fn #fn_name(val: wasm_bindgen::JsValue) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+                                let (#(#bindings),*,): #tuple_type = #from_js?;
+                                Ok(#wrapper_name { inner: #name::#vname(#(#bindings),*) })
+                            }
+                        }
+                    }
+                }
+                Fields::Named(_) => {
+                    // Struct variant: accept a JsValue object, deserialize the whole enum
+                    // We build it from the variant fields
+                    quote! {
+                        #[wasm_bindgen::prelude::wasm_bindgen(js_name = #vname_str)]
+                        pub fn #fn_name(val: wasm_bindgen::JsValue) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+                            // For struct variants, we expect the value object with fields
+                            // We'll construct via serde by building the externally-tagged repr
+                            let obj = js_sys::Object::new();
+                            js_sys::Reflect::set(&obj, &#vname_str.into(), &val).unwrap();
+                            let inner: #name = serde_wasm_bindgen::from_value(obj.into())
+                                .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
+                            Ok(#wrapper_name { inner })
+                        }
+                    }
+                }
+            }
+        })
+        .collect();
+
+    // TS type definition — discriminated union
+    let ts_variants: Vec<String> = item
+        .variants
+        .iter()
+        .map(|v| {
+            let vname = v.ident.to_string();
+            match variant_value_ts(&v.fields) {
+                None => format!("  | {{ variant: \"{}\" }}", vname),
+                Some(ts_val) => format!("  | {{ variant: \"{}\", value: {} }}", vname, ts_val),
+            }
+        })
+        .collect();
+    let ts_type = format!(
+        "export type {}Enum =\n{};",
+        name_str,
+        ts_variants.join("\n")
+    );
+
+    quote! {
+        #item
+
+        #[cfg(target_family = "wasm")]
+        #[wasm_bindgen::prelude::wasm_bindgen(js_name = #name_str)]
+        #vis struct #wrapper_name {
+            inner: #name,
+        }
+
+        #[cfg(target_family = "wasm")]
+        #[wasm_bindgen::prelude::wasm_bindgen(js_class = #name_str)]
+        impl #wrapper_name {
+            /// Returns the variant name as a string.
+            #[wasm_bindgen::prelude::wasm_bindgen(getter)]
+            pub fn variant(&self) -> String {
+                match &self.inner {
+                    #(#variant_match_arms),*
+                }
+            }
+
+            /// Returns the value of the variant (undefined for unit variants).
+            #[wasm_bindgen::prelude::wasm_bindgen(getter)]
+            pub fn value(&self) -> wasm_bindgen::JsValue {
+                match &self.inner {
+                    #(#value_match_arms),*
+                }
+            }
+
+            /// Returns the full discriminated union object { variant, value }.
+            #[wasm_bindgen::prelude::wasm_bindgen(getter, js_name = "enum")]
+            pub fn enum_val(&self) -> wasm_bindgen::JsValue {
+                match &self.inner {
+                    #(#enum_match_arms),*
+                }
+            }
+
+            /// Serialize to JSON (uses serde representation).
+            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON")]
+            pub fn to_json(&self) -> wasm_bindgen::JsValue {
+                serde_wasm_bindgen::to_value(&self.inner).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+            }
+
+            /// Construct from a JsValue (deserialized via serde).
+            #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
+            pub fn new(val: wasm_bindgen::JsValue) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+                let inner: #name = serde_wasm_bindgen::from_value(val)
+                    .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
+                Ok(#wrapper_name { inner })
+            }
+
+            #(#static_constructors)*
+        }
+
+        #[cfg(target_family = "wasm")]
+        impl From<#name> for #wrapper_name {
+            fn from(inner: #name) -> Self {
+                #wrapper_name { inner }
+            }
+        }
+
+        #[cfg(target_family = "wasm")]
+        impl From<#wrapper_name> for #name {
+            fn from(wrapper: #wrapper_name) -> Self {
+                wrapper.inner
+            }
+        }
+
+        #[cfg(target_family = "wasm")]
+        impl #wrapper_name {
+            pub fn into_inner(self) -> #name {
+                self.inner
+            }
+
+            pub fn inner_ref(&self) -> &#name {
+                &self.inner
+            }
+
+            pub fn inner_mut(&mut self) -> &mut #name {
+                &mut self.inner
+            }
+        }
+
+        #[cfg(target_family = "wasm")]
+        impl flarch::broker::WasmWrappable for #name {
+            fn into_js_wrapped(self) -> wasm_bindgen::JsValue {
+                #wrapper_name::from(self).into()
+            }
+        }
+
+        #[cfg(target_family = "wasm")]
+        #[wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
+        const _: &str = #ts_type;
+    }
+}
+
+/// Convert PascalCase to snake_case, escaping Rust keywords with `r#` prefix.
+fn to_snake_case(s: &str) -> String {
+    let mut result = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if c.is_uppercase() {
+            if i > 0 {
+                result.push('_');
+            }
+            result.push(c.to_lowercase().next().unwrap());
+        } else {
+            result.push(c);
+        }
+    }
+    result
+}
+
+/// Create a function-name ident from a variant name, handling Rust keywords.
+fn variant_fn_ident(variant_name: &str) -> syn::Ident {
+    let snake = to_snake_case(variant_name);
+    // Check if it's a Rust keyword
+    match snake.as_str() {
+        "true" | "false" | "self" | "super" | "crate" | "type" | "fn" | "mod" | "use"
+        | "pub" | "let" | "mut" | "ref" | "if" | "else" | "for" | "while" | "loop"
+        | "match" | "return" | "break" | "continue" | "as" | "in" | "impl" | "trait"
+        | "struct" | "enum" | "const" | "static" | "async" | "await" | "move" | "where"
+        | "extern" | "unsafe" | "dyn" | "abstract" | "become" | "box" | "do" | "final"
+        | "macro" | "override" | "priv" | "typeof" | "unsized" | "virtual" | "yield" => {
+            format_ident!("r#{}", snake)
+        }
+        _ => format_ident!("{}", snake),
+    }
+}

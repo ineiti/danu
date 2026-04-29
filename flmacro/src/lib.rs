@@ -6,6 +6,13 @@ use quote::{format_ident, quote};
 use syn::punctuated::Punctuated;
 use syn::*;
 
+mod wasm_common;
+mod wasm_enum;
+mod wasm_enum_impl;
+mod wasm_impl_shared;
+mod wasm_struct;
+mod wasm_struct_impl;
+
 #[proc_macro_attribute]
 pub fn platform_async_trait(_attr: TokenStream, input: TokenStream) -> TokenStream {
     if let Ok(input_impl) = syn::parse::<ItemImpl>(input.clone()) {
@@ -411,4 +418,48 @@ pub fn test_async_stack(attr: TokenStream, item: TokenStream) -> TokenStream {
     };
 
     output.into()
+}
+
+/// Attribute macro for structs: generates a wasm_bindgen wrapper class with
+/// getters/setters and TypeScript type definitions.
+///
+/// Usage: `#[wasm_struct]` on a struct definition.
+#[proc_macro_attribute]
+pub fn wasm_struct(attr: TokenStream, input: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(input as ItemStruct);
+    let attr2 = proc_macro2::TokenStream::from(attr);
+    TokenStream::from(wasm_struct::expand(attr2, item))
+}
+
+/// Attribute macro for impl blocks on structs: wraps each public method
+/// for wasm_bindgen export on the corresponding WasmTypeName wrapper.
+///
+/// Usage: `#[wasm_struct_impl]` on an `impl StructName { ... }` block.
+#[proc_macro_attribute]
+pub fn wasm_struct_impl(attr: TokenStream, input: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(input as ItemImpl);
+    let attr2 = proc_macro2::TokenStream::from(attr);
+    TokenStream::from(wasm_struct_impl::expand(attr2, item))
+}
+
+/// Attribute macro for enums: generates a wasm_bindgen wrapper class with
+/// `.variant`, `.value`, `.enum` getters and TypeScript discriminated union types.
+///
+/// Usage: `#[wasm_enum]` on an enum definition.
+#[proc_macro_attribute]
+pub fn wasm_enum(attr: TokenStream, input: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(input as ItemEnum);
+    let attr2 = proc_macro2::TokenStream::from(attr);
+    TokenStream::from(wasm_enum::expand(attr2, item))
+}
+
+/// Attribute macro for impl blocks on enums: wraps each public method
+/// for wasm_bindgen export on the corresponding WasmTypeName wrapper.
+///
+/// Usage: `#[wasm_enum_impl]` on an `impl EnumName { ... }` block.
+#[proc_macro_attribute]
+pub fn wasm_enum_impl(attr: TokenStream, input: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(input as ItemImpl);
+    let attr2 = proc_macro2::TokenStream::from(attr);
+    TokenStream::from(wasm_enum_impl::expand(attr2, item))
 }
