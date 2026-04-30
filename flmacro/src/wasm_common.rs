@@ -1,6 +1,34 @@
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Fields, Type};
+use syn::parse::{Parse, ParseStream};
+use syn::{Fields, Token, Type};
+
+/// Parsed `path = <module::path>` attribute argument used by the
+/// `wasm_struct_impl` and `wasm_enum_impl` macros.
+pub struct WrapperPathAttr {
+    pub path: Option<syn::Path>,
+}
+
+impl Parse for WrapperPathAttr {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        if input.is_empty() {
+            return Ok(Self { path: None });
+        }
+        let key: syn::Ident = input.parse()?;
+        if key != "path" {
+            return Err(syn::Error::new(
+                key.span(),
+                format!(
+                    "unexpected attribute `{}`; only `path = <module::path>` is supported",
+                    key
+                ),
+            ));
+        }
+        let _: Token![=] = input.parse()?;
+        let path: syn::Path = input.parse()?;
+        Ok(Self { path: Some(path) })
+    }
+}
 
 /// Returns true if an enum has only unit variants (no fields on any variant).
 pub fn is_simple_enum(variants: &syn::punctuated::Punctuated<syn::Variant, syn::Token![,]>) -> bool {
@@ -236,3 +264,4 @@ pub fn variant_value_ts(fields: &Fields) -> Option<String> {
         }
     }
 }
+

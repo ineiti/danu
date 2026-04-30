@@ -438,7 +438,16 @@ pub fn wasm_struct(attr: TokenStream, input: TokenStream) -> TokenStream {
 /// Attribute macro for impl blocks on structs: wraps each public method
 /// for wasm_bindgen export on the corresponding WasmTypeName wrapper.
 ///
-/// Usage: `#[wasm_struct_impl]` on an `impl StructName { ... }` block.
+/// Usage:
+/// - `#[wasm_struct_impl]` — when the impl is in the same module as the
+///   matching `#[wasm_struct]`. The bare `WasmStructName` is referenced.
+/// - `#[wasm_struct_impl(path = some::module)]` — when the impl lives in a
+///   different module. References to `WasmStructName` (the self-wrapper as
+///   well as cross-type method parameters) are resolved through `some::module`.
+///
+/// If you see `cannot find type 'WasmXxx' in this scope`:
+/// - Either add `#[wasm_struct]` to the corresponding type definition,
+/// - Or pass `path = ...` pointing at the module that defines the wrapper.
 #[proc_macro_attribute]
 pub fn wasm_struct_impl(attr: TokenStream, input: TokenStream) -> TokenStream {
     let item = parse_macro_input!(input as ItemImpl);
@@ -460,7 +469,16 @@ pub fn wasm_enum(attr: TokenStream, input: TokenStream) -> TokenStream {
 /// Attribute macro for impl blocks on enums: wraps each public method
 /// for wasm_bindgen export on the corresponding WasmTypeName wrapper.
 ///
-/// Usage: `#[wasm_enum_impl]` on an `impl EnumName { ... }` block.
+/// Usage:
+/// - `#[wasm_enum_impl]` — when the impl is in the same module as the
+///   matching `#[wasm_enum]`. The bare `WasmEnumName` is referenced.
+/// - `#[wasm_enum_impl(path = some::module)]` — when the impl lives in a
+///   different module. References to `WasmEnumName` (the self-wrapper as
+///   well as cross-type method parameters) are resolved through `some::module`.
+///
+/// If you see `cannot find type 'WasmXxx' in this scope`:
+/// - Either add `#[wasm_enum]` to the corresponding type definition,
+/// - Or pass `path = ...` pointing at the module that defines the wrapper.
 #[proc_macro_attribute]
 pub fn wasm_enum_impl(attr: TokenStream, input: TokenStream) -> TokenStream {
     let item = parse_macro_input!(input as ItemImpl);
