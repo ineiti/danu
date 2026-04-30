@@ -31,10 +31,10 @@ impl Parse for WrapperPathAttr {
 }
 
 /// Returns true if an enum has only unit variants (no fields on any variant).
-pub fn is_simple_enum(variants: &syn::punctuated::Punctuated<syn::Variant, syn::Token![,]>) -> bool {
-    variants
-        .iter()
-        .all(|v| matches!(v.fields, Fields::Unit))
+pub fn is_simple_enum(
+    variants: &syn::punctuated::Punctuated<syn::Variant, syn::Token![,]>,
+) -> bool {
+    variants.iter().all(|v| matches!(v.fields, Fields::Unit))
 }
 
 /// Maps a Rust type to its TypeScript representation string.
@@ -47,8 +47,9 @@ pub fn rust_type_to_ts(ty: &Type) -> String {
                 // Primitives
                 "String" | "str" => "string".into(),
                 "bool" => "boolean".into(),
-                "u8" | "u16" | "u32" | "i8" | "i16" | "i32" | "f32" | "f64" | "usize"
-                | "isize" => "number".into(),
+                "u8" | "u16" | "u32" | "i8" | "i16" | "i32" | "f32" | "f64" | "usize" | "isize" => {
+                    "number".into()
+                }
                 "i64" | "u64" | "i128" | "u128" => "bigint".into(),
                 // External types with known mappings
                 "U256" => "string".into(),
@@ -140,10 +141,34 @@ pub fn gen_serde_to_js(expr: TokenStream) -> TokenStream {
 }
 
 /// Generate code to convert a JsValue to a Rust type via serde_wasm_bindgen.
+///
+/// If the incoming JsValue is a wasm_bindgen wrapper object (i.e. it has a
+/// `toJSON()` method), the method is called first to obtain a serde-compatible
+/// plain JS value before deserialization.  This allows callers to pass wrapper
+/// class instances (e.g. `WasmActorID`) wherever the macro-generated code
+/// expects a serde-deserializable value.
 pub fn gen_serde_from_js(expr: TokenStream, ty: &Type) -> TokenStream {
     quote! {
-        serde_wasm_bindgen::from_value::<#ty>(#expr)
-            .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))
+        {
+            let __raw = #expr;
+            let __serde_ready: wasm_bindgen::JsValue = '__from_js: {
+                if __raw.is_object() {
+                    if let Ok(f) = js_sys::Reflect::get(
+                        &__raw,
+                        &wasm_bindgen::JsValue::from_str("toJSON"),
+                    ) {
+                        if f.is_function() {
+                            if let Ok(json_val) = js_sys::Function::from(f).call0(&__raw) {
+                                break '__from_js json_val;
+                            }
+                        }
+                    }
+                }
+                __raw
+            };
+            serde_wasm_bindgen::from_value::<#ty>(__serde_ready)
+                .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))
+        }
     }
 }
 
@@ -203,7 +228,11 @@ pub fn unwrap_result_js_value(ty: &Type) -> Option<&Type> {
                     // Check err type is JsValue
                     if let syn::GenericArgument::Type(err_ty) = &args[1] {
                         let is_js_value = if let Type::Path(ep) = err_ty {
-                            ep.path.segments.last().map(|s| s.ident == "JsValue").unwrap_or(false)
+                            ep.path
+                                .segments
+                                .last()
+                                .map(|s| s.ident == "JsValue")
+                                .unwrap_or(false)
                         } else {
                             false
                         };
@@ -228,8 +257,19 @@ pub fn is_wasm_native(ty: &Type) -> bool {
             let ident = tp.path.segments.last().unwrap().ident.to_string();
             matches!(
                 ident.as_str(),
-                "String" | "str" | "bool" | "u8" | "u16" | "u32" | "i8" | "i16" | "i32"
-                    | "f32" | "f64" | "usize" | "isize"
+                "String"
+                    | "str"
+                    | "bool"
+                    | "u8"
+                    | "u16"
+                    | "u32"
+                    | "i8"
+                    | "i16"
+                    | "i32"
+                    | "f32"
+                    | "f64"
+                    | "usize"
+                    | "isize"
             )
         }
         _ => false,
@@ -245,8 +285,11 @@ pub fn variant_value_ts(fields: &Fields) -> Option<String> {
             if unnamed.unnamed.len() == 1 {
                 Some(rust_type_to_ts(&unnamed.unnamed[0].ty))
             } else {
-                let types: Vec<String> =
-                    unnamed.unnamed.iter().map(|f| rust_type_to_ts(&f.ty)).collect();
+                let types: Vec<String> = unnamed
+                    .unnamed
+                    .iter()
+                    .map(|f| rust_type_to_ts(&f.ty))
+                    .collect();
                 Some(format!("[{}]", types.join(", ")))
             }
         }
@@ -264,4 +307,3 @@ pub fn variant_value_ts(fields: &Fields) -> Option<String> {
         }
     }
 }
-

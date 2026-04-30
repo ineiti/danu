@@ -69,6 +69,47 @@ pub trait WasmWrappable: Sized {
     fn into_js_wrapped(self) -> wasm_bindgen::JsValue;
 }
 
+/// Helper for converting Rust values to `JsValue` with automatic wrapper
+/// detection.
+///
+/// Uses Rust's method-resolution priority to dispatch:
+///
+/// 1. **Inherent method** `impl<T: WasmWrappable> JsValueWrapper<T>` — if the
+///    type was annotated with `#[wasm_struct]` or `#[wasm_enum]`, the inherent
+///    `into_js` returns the proper wasm-bindgen wrapper class.
+/// 2. **Trait fallback** `impl<T: Serialize> IntoJsFallback for JsValueWrapper<T>` —
+///    for types without a wasm wrapper (primitives, external types, type aliases),
+///    falls back to serde round-tripping.
+///
+/// Callers must bring [`IntoJsFallback`] into scope (e.g. `use … as _`) so that
+/// the trait method is available as a fallback.
+#[cfg(target_family = "wasm")]
+pub struct JsValueWrapper<T>(pub T);
+
+/// Preferred path: types with a wasm-bindgen wrapper class.
+/// Inherent methods are always preferred over trait methods by Rust's
+/// method resolution, so this automatically wins when `T: WasmWrappable`.
+#[cfg(target_family = "wasm")]
+impl<T: WasmWrappable> JsValueWrapper<T> {
+    pub fn into_js(self) -> wasm_bindgen::JsValue {
+        self.0.into_js_wrapped()
+    }
+}
+
+/// Fallback path: serde serialization for types that do not have a wrapper.
+/// Only used when the inherent method above does not apply.
+#[cfg(target_family = "wasm")]
+pub trait IntoJsFallback {
+    fn into_js(self) -> wasm_bindgen::JsValue;
+}
+
+#[cfg(target_family = "wasm")]
+impl<T: serde::Serialize> IntoJsFallback for JsValueWrapper<T> {
+    fn into_js(self) -> wasm_bindgen::JsValue {
+        serde_wasm_bindgen::to_value(&self.0).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+    }
+}
+
 /// A typed wrapper around `web_sys::ReadableStream` that carries the element type
 /// at the Rust level. Use this as a return type in `#[wasm_struct_impl]` /
 /// `#[wasm_enum_impl]` methods — the macro will emit `ReadableStream<T>` in the
@@ -388,9 +429,11 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
         ));
         let controller_ref_clone = controller_ref.clone();
 
-        let start_cb = Closure::once(move |controller: web_sys::ReadableStreamDefaultController| {
-            *controller_ref_clone.borrow_mut() = Some(controller);
-        });
+        let start_cb = Closure::once(
+            move |controller: web_sys::ReadableStreamDefaultController| {
+                *controller_ref_clone.borrow_mut() = Some(controller);
+            },
+        );
 
         let underlying_source = js_sys::Object::new();
         js_sys::Reflect::set(
@@ -404,10 +447,9 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
         let stream = web_sys::ReadableStream::new_with_underlying_source(&underlying_source)
             .map_err(|e| anyhow::anyhow!("ReadableStream::new failed: {e:?}"))?;
 
-        let controller = controller_ref
-            .borrow_mut()
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("ReadableStream start callback was not called synchronously"))?;
+        let controller = controller_ref.borrow_mut().take().ok_or_else(|| {
+            anyhow::anyhow!("ReadableStream start callback was not called synchronously")
+        })?;
 
         let enqueue = Box::new(move |msg: O| -> anyhow::Result<()> {
             if let Some(translated) = translate(msg) {
@@ -419,7 +461,9 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
             Ok(())
         });
 
-        let pos = self.add_subsystem(Subsystem::AsyncIterableOut(enqueue)).await?;
+        let pos = self
+            .add_subsystem(Subsystem::AsyncIterableOut(enqueue))
+            .await?;
         Ok((stream, pos))
     }
 
@@ -430,13 +474,14 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
     /// Each message is converted to its JS wrapper class instance, so the stream
     /// produces typed objects with methods (not plain serde objects).
     #[cfg(target_family = "wasm")]
-    pub async fn get_async_iterable_out(&mut self) -> anyhow::Result<(web_sys::ReadableStream, usize)>
+    pub async fn get_async_iterable_out(
+        &mut self,
+    ) -> anyhow::Result<(web_sys::ReadableStream, usize)>
     where
         O: WasmWrappable + 'static,
     {
-        self.get_async_iterable_out_translate(Box::new(|msg: O| {
-            Some(msg.into_js_wrapped())
-        })).await
+        self.get_async_iterable_out_translate(Box::new(|msg: O| Some(msg.into_js_wrapped())))
+            .await
     }
 
     /// Creates a JS `ReadableStream` over incoming (I) messages, applying a translation.
@@ -458,9 +503,11 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
         ));
         let controller_ref_clone = controller_ref.clone();
 
-        let start_cb = Closure::once(move |controller: web_sys::ReadableStreamDefaultController| {
-            *controller_ref_clone.borrow_mut() = Some(controller);
-        });
+        let start_cb = Closure::once(
+            move |controller: web_sys::ReadableStreamDefaultController| {
+                *controller_ref_clone.borrow_mut() = Some(controller);
+            },
+        );
 
         let underlying_source = js_sys::Object::new();
         js_sys::Reflect::set(
@@ -474,10 +521,9 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
         let stream = web_sys::ReadableStream::new_with_underlying_source(&underlying_source)
             .map_err(|e| anyhow::anyhow!("ReadableStream::new failed: {e:?}"))?;
 
-        let controller = controller_ref
-            .borrow_mut()
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("ReadableStream start callback was not called synchronously"))?;
+        let controller = controller_ref.borrow_mut().take().ok_or_else(|| {
+            anyhow::anyhow!("ReadableStream start callback was not called synchronously")
+        })?;
 
         let enqueue = Box::new(move |msg: I| -> anyhow::Result<()> {
             if let Some(translated) = translate(msg) {
@@ -489,7 +535,9 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
             Ok(())
         });
 
-        let pos = self.add_subsystem(Subsystem::AsyncIterableIn(enqueue)).await?;
+        let pos = self
+            .add_subsystem(Subsystem::AsyncIterableIn(enqueue))
+            .await?;
         Ok((stream, pos))
     }
 
@@ -501,13 +549,14 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
     /// for await (const msg of broker.get_async_iterable_in()) { ... }
     /// ```
     #[cfg(target_family = "wasm")]
-    pub async fn get_async_iterable_in(&mut self) -> anyhow::Result<(web_sys::ReadableStream, usize)>
+    pub async fn get_async_iterable_in(
+        &mut self,
+    ) -> anyhow::Result<(web_sys::ReadableStream, usize)>
     where
         I: WasmWrappable + 'static,
     {
-        self.get_async_iterable_in_translate(Box::new(|msg: I| {
-            Some(msg.into_js_wrapped())
-        })).await
+        self.get_async_iterable_in_translate(Box::new(|msg: I| Some(msg.into_js_wrapped())))
+            .await
     }
 
     /// Emit a message to a given destination of other listeners.

@@ -2,7 +2,7 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Fields, ItemEnum};
 
-use crate::wasm_common::{is_simple_enum, variant_value_ts};
+use crate::wasm_common::{is_simple_enum, is_wasm_native, variant_value_ts};
 
 pub fn expand(_attr: TokenStream, item: ItemEnum) -> TokenStream {
     let name = &item.ident;
@@ -25,11 +25,7 @@ fn gen_simple_enum(
     vis: &syn::Visibility,
     item: &ItemEnum,
 ) -> TokenStream {
-    let variant_names: Vec<String> = item
-        .variants
-        .iter()
-        .map(|v| v.ident.to_string())
-        .collect();
+    let variant_names: Vec<String> = item.variants.iter().map(|v| v.ident.to_string()).collect();
 
     // .variant getter: match arms returning string
     let variant_match_arms: Vec<TokenStream> = item
@@ -61,11 +57,7 @@ fn gen_simple_enum(
 
     // TS type definition
     let ts_variants: Vec<String> = variant_names.iter().map(|v| format!("\"{}\"", v)).collect();
-    let ts_type = format!(
-        "export type {} = {};",
-        name_str,
-        ts_variants.join(" | ")
-    );
+    let ts_type = format!("export type {} = {};", name_str, ts_variants.join(" | "));
 
     quote! {
         #item
@@ -189,21 +181,52 @@ fn gen_complex_enum(
                 }
                 Fields::Unnamed(unnamed) => {
                     if unnamed.unnamed.len() == 1 {
-                        quote! {
-                            #name::#vname(ref val) => {
-                                serde_wasm_bindgen::to_value(val).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+                        let ty = &unnamed.unnamed[0].ty;
+                        if is_wasm_native(ty) {
+                            // Native types: serialize via serde (returns JS primitive)
+                            quote! {
+                                #name::#vname(ref val) => {
+                                    serde_wasm_bindgen::to_value(val).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+                                }
+                            }
+                        } else {
+                            // Non-native: use JsValueWrapper which returns wrapper objects
+                            // when available, serde otherwise
+                            quote! {
+                                #name::#vname(ref val) => {
+                                    flarch::broker::JsValueWrapper(val.clone()).into_js()
+                                }
                             }
                         }
                     } else {
-                        // Multi-field tuple: serialize as array
+                        // Multi-field tuple: build a JS array, wrapping each element
                         let bindings: Vec<syn::Ident> = (0..unnamed.unnamed.len())
                             .map(|i| format_ident!("f{}", i))
                             .collect();
+                        let field_types: Vec<&syn::Type> =
+                            unnamed.unnamed.iter().map(|f| &f.ty).collect();
                         let pattern_bindings = bindings.iter().map(|b| quote! { ref #b });
+                        let pushes: Vec<TokenStream> = bindings
+                            .iter()
+                            .zip(field_types.iter())
+                            .map(|(b, ty)| {
+                                if is_wasm_native(ty) {
+                                    quote! {
+                                        __arr.push(&serde_wasm_bindgen::to_value(#b)
+                                            .unwrap_or(wasm_bindgen::JsValue::UNDEFINED));
+                                    }
+                                } else {
+                                    quote! {
+                                        __arr.push(&flarch::broker::JsValueWrapper(#b.clone()).into_js());
+                                    }
+                                }
+                            })
+                            .collect();
                         quote! {
                             #name::#vname(#(#pattern_bindings),*) => {
-                                let tuple = (#(#bindings),*,);
-                                serde_wasm_bindgen::to_value(&tuple).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+                                let __arr = js_sys::Array::new();
+                                #(#pushes)*
+                                __arr.into()
                             }
                         }
                     }
@@ -214,14 +237,31 @@ fn gen_complex_enum(
                         .iter()
                         .map(|f| f.ident.as_ref().unwrap())
                         .collect();
+                    let field_types: Vec<&syn::Type> =
+                        named.named.iter().map(|f| &f.ty).collect();
                     let pattern_bindings = field_names.iter().map(|f| quote! { ref #f });
+                    let field_sets: Vec<TokenStream> = field_names
+                        .iter()
+                        .zip(field_types.iter())
+                        .map(|(fname, ty)| {
+                            if is_wasm_native(ty) {
+                                quote! {
+                                    let js_field = serde_wasm_bindgen::to_value(#fname)
+                                        .unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
+                                    js_sys::Reflect::set(&obj, &stringify!(#fname).into(), &js_field).unwrap();
+                                }
+                            } else {
+                                quote! {
+                                    let js_field = flarch::broker::JsValueWrapper(#fname.clone()).into_js();
+                                    js_sys::Reflect::set(&obj, &stringify!(#fname).into(), &js_field).unwrap();
+                                }
+                            }
+                        })
+                        .collect();
                     quote! {
                         #name::#vname { #(#pattern_bindings),* } => {
                             let obj = js_sys::Object::new();
-                            #(
-                                let js_field = serde_wasm_bindgen::to_value(#field_names).unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
-                                js_sys::Reflect::set(&obj, &stringify!(#field_names).into(), &js_field).unwrap();
-                            )*
+                            #(#field_sets)*
                             obj.into()
                         }
                     }
@@ -249,11 +289,17 @@ fn gen_complex_enum(
                 }
                 Fields::Unnamed(unnamed) => {
                     if unnamed.unnamed.len() == 1 {
+                        let ty = &unnamed.unnamed[0].ty;
+                        let value_expr = if is_wasm_native(ty) {
+                            quote! { serde_wasm_bindgen::to_value(val).unwrap_or(wasm_bindgen::JsValue::UNDEFINED) }
+                        } else {
+                            quote! { flarch::broker::JsValueWrapper(val.clone()).into_js() }
+                        };
                         quote! {
                             #name::#vname(ref val) => {
                                 let obj = js_sys::Object::new();
                                 js_sys::Reflect::set(&obj, &"variant".into(), &wasm_bindgen::JsValue::from_str(#vname_str)).unwrap();
-                                let js_val = serde_wasm_bindgen::to_value(val).unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
+                                let js_val = #value_expr;
                                 js_sys::Reflect::set(&obj, &"value".into(), &js_val).unwrap();
                                 obj.into()
                             }
@@ -262,14 +308,32 @@ fn gen_complex_enum(
                         let bindings: Vec<syn::Ident> = (0..unnamed.unnamed.len())
                             .map(|i| format_ident!("f{}", i))
                             .collect();
+                        let field_types: Vec<&syn::Type> =
+                            unnamed.unnamed.iter().map(|f| &f.ty).collect();
                         let pattern_bindings = bindings.iter().map(|b| quote! { ref #b });
+                        let pushes: Vec<TokenStream> = bindings
+                            .iter()
+                            .zip(field_types.iter())
+                            .map(|(b, ty)| {
+                                if is_wasm_native(ty) {
+                                    quote! {
+                                        __arr.push(&serde_wasm_bindgen::to_value(#b)
+                                            .unwrap_or(wasm_bindgen::JsValue::UNDEFINED));
+                                    }
+                                } else {
+                                    quote! {
+                                        __arr.push(&flarch::broker::JsValueWrapper(#b.clone()).into_js());
+                                    }
+                                }
+                            })
+                            .collect();
                         quote! {
                             #name::#vname(#(#pattern_bindings),*) => {
                                 let obj = js_sys::Object::new();
                                 js_sys::Reflect::set(&obj, &"variant".into(), &wasm_bindgen::JsValue::from_str(#vname_str)).unwrap();
-                                let tuple = (#(#bindings),*,);
-                                let js_val = serde_wasm_bindgen::to_value(&tuple).unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
-                                js_sys::Reflect::set(&obj, &"value".into(), &js_val).unwrap();
+                                let __arr = js_sys::Array::new();
+                                #(#pushes)*
+                                js_sys::Reflect::set(&obj, &"value".into(), &__arr.into()).unwrap();
                                 obj.into()
                             }
                         }
@@ -281,16 +345,33 @@ fn gen_complex_enum(
                         .iter()
                         .map(|f| f.ident.as_ref().unwrap())
                         .collect();
+                    let field_types: Vec<&syn::Type> =
+                        named.named.iter().map(|f| &f.ty).collect();
                     let pattern_bindings = field_names.iter().map(|f| quote! { ref #f });
+                    let field_sets: Vec<TokenStream> = field_names
+                        .iter()
+                        .zip(field_types.iter())
+                        .map(|(fname, ty)| {
+                            if is_wasm_native(ty) {
+                                quote! {
+                                    let js_field = serde_wasm_bindgen::to_value(#fname)
+                                        .unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
+                                    js_sys::Reflect::set(&value_obj, &stringify!(#fname).into(), &js_field).unwrap();
+                                }
+                            } else {
+                                quote! {
+                                    let js_field = flarch::broker::JsValueWrapper(#fname.clone()).into_js();
+                                    js_sys::Reflect::set(&value_obj, &stringify!(#fname).into(), &js_field).unwrap();
+                                }
+                            }
+                        })
+                        .collect();
                     quote! {
                         #name::#vname { #(#pattern_bindings),* } => {
                             let obj = js_sys::Object::new();
                             js_sys::Reflect::set(&obj, &"variant".into(), &wasm_bindgen::JsValue::from_str(#vname_str)).unwrap();
                             let value_obj = js_sys::Object::new();
-                            #(
-                                let js_field = serde_wasm_bindgen::to_value(#field_names).unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
-                                js_sys::Reflect::set(&value_obj, &stringify!(#field_names).into(), &js_field).unwrap();
-                            )*
+                            #(#field_sets)*
                             js_sys::Reflect::set(&obj, &"value".into(), &value_obj.into()).unwrap();
                             obj.into()
                         }
@@ -334,14 +415,22 @@ fn gen_complex_enum(
                         }
                     } else {
                         // Multi-field tuple variant: accept a JsValue (array) and destructure
-                        let field_types: Vec<&syn::Type> = unnamed.unnamed.iter().map(|f| &f.ty).collect();
+                        let field_types: Vec<&syn::Type> =
+                            unnamed.unnamed.iter().map(|f| &f.ty).collect();
                         let bindings: Vec<syn::Ident> = (0..unnamed.unnamed.len())
                             .map(|i| format_ident!("f{}", i))
                             .collect();
                         let tuple_type = quote! { (#(#field_types),*,) };
-                        let types: Vec<String> = unnamed.unnamed.iter().map(|f| crate::wasm_common::rust_type_to_ts(&f.ty)).collect();
+                        let types: Vec<String> = unnamed
+                            .unnamed
+                            .iter()
+                            .map(|f| crate::wasm_common::rust_type_to_ts(&f.ty))
+                            .collect();
                         let ts_val_type = format!("[{}]", types.join(", "));
-                        let from_js = crate::wasm_common::gen_serde_from_js(quote! { val }, &syn::parse_quote! { #tuple_type });
+                        let from_js = crate::wasm_common::gen_serde_from_js(
+                            quote! { val },
+                            &syn::parse_quote! { #tuple_type },
+                        );
                         quote! {
                             #[wasm_bindgen::prelude::wasm_bindgen(js_name = #vname_str)]
                             pub fn #fn_name(
@@ -355,11 +444,15 @@ fn gen_complex_enum(
                     }
                 }
                 Fields::Named(named) => {
-                    let fields: Vec<String> = named.named.iter().map(|f| {
-                        let fname = f.ident.as_ref().unwrap().to_string();
-                        let fty = crate::wasm_common::rust_type_to_ts(&f.ty);
-                        format!("{}: {}", fname, fty)
-                    }).collect();
+                    let fields: Vec<String> = named
+                        .named
+                        .iter()
+                        .map(|f| {
+                            let fname = f.ident.as_ref().unwrap().to_string();
+                            let fty = crate::wasm_common::rust_type_to_ts(&f.ty);
+                            format!("{}: {}", fname, fty)
+                        })
+                        .collect();
                     let ts_val_type = format!("{{ {} }}", fields.join(", "));
                     // Struct variant: accept a JsValue object, deserialize the whole enum
                     // We build it from the variant fields
@@ -426,6 +519,7 @@ fn gen_complex_enum(
             /// Returns the value of the variant (undefined for unit variants).
             #[wasm_bindgen::prelude::wasm_bindgen(getter)]
             pub fn value(&self) -> wasm_bindgen::JsValue {
+                use flarch::broker::IntoJsFallback as _;
                 match &self.inner {
                     #(#value_match_arms),*
                 }
@@ -434,6 +528,7 @@ fn gen_complex_enum(
             /// Returns the full discriminated union object { variant, value }.
             #[wasm_bindgen::prelude::wasm_bindgen(getter, js_name = "enum", unchecked_return_type = #enum_ts_type)]
             pub fn enum_val(&self) -> wasm_bindgen::JsValue {
+                use flarch::broker::IntoJsFallback as _;
                 match &self.inner {
                     #(#enum_match_arms),*
                 }
@@ -522,12 +617,12 @@ fn variant_fn_ident(variant_name: &str) -> syn::Ident {
     let snake = to_snake_case(variant_name);
     // Check if it's a Rust keyword
     match snake.as_str() {
-        "true" | "false" | "self" | "super" | "crate" | "type" | "fn" | "mod" | "use"
-        | "pub" | "let" | "mut" | "ref" | "if" | "else" | "for" | "while" | "loop"
-        | "match" | "return" | "break" | "continue" | "as" | "in" | "impl" | "trait"
-        | "struct" | "enum" | "const" | "static" | "async" | "await" | "move" | "where"
-        | "extern" | "unsafe" | "dyn" | "abstract" | "become" | "box" | "do" | "final"
-        | "macro" | "override" | "priv" | "typeof" | "unsized" | "virtual" | "yield" => {
+        "true" | "false" | "self" | "super" | "crate" | "type" | "fn" | "mod" | "use" | "pub"
+        | "let" | "mut" | "ref" | "if" | "else" | "for" | "while" | "loop" | "match" | "return"
+        | "break" | "continue" | "as" | "in" | "impl" | "trait" | "struct" | "enum" | "const"
+        | "static" | "async" | "await" | "move" | "where" | "extern" | "unsafe" | "dyn"
+        | "abstract" | "become" | "box" | "do" | "final" | "macro" | "override" | "priv"
+        | "typeof" | "unsized" | "virtual" | "yield" => {
             format_ident!("r#{}", snake)
         }
         _ => format_ident!("{}", snake),

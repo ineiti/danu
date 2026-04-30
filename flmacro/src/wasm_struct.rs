@@ -2,7 +2,9 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Fields, ItemStruct};
 
-use crate::wasm_common::{gen_serde_from_js, gen_serde_to_js, is_wasm_native, rust_type_to_ts, is_field_ignored_in_wasm};
+use crate::wasm_common::{
+    gen_serde_from_js, gen_serde_to_js, is_field_ignored_in_wasm, is_wasm_native, rust_type_to_ts,
+};
 
 pub fn expand(_attr: TokenStream, item: ItemStruct) -> TokenStream {
     let name = &item.ident;
@@ -12,9 +14,7 @@ pub fn expand(_attr: TokenStream, item: ItemStruct) -> TokenStream {
 
     let (wasm_impl, ts_section) = match &item.fields {
         Fields::Named(named) => gen_named_struct(name, &wrapper_name, &name_str, vis, named),
-        Fields::Unnamed(unnamed) => {
-            gen_tuple_struct(name, &wrapper_name, &name_str, vis, unnamed)
-        }
+        Fields::Unnamed(unnamed) => gen_tuple_struct(name, &wrapper_name, &name_str, vis, unnamed),
         Fields::Unit => {
             // Unit structs — just a simple wrapper
             let wasm = quote! {
@@ -70,14 +70,17 @@ pub fn expand(_attr: TokenStream, item: ItemStruct) -> TokenStream {
     let (from_impls, wasm_wrappable) = if matches!(item.fields, Fields::Unit) {
         (quote! {}, quote! {})
     } else {
-        (from_impls, quote! {
-            #[cfg(target_family = "wasm")]
-            impl flarch::broker::WasmWrappable for #name {
-                fn into_js_wrapped(self) -> wasm_bindgen::JsValue {
-                    <#wrapper_name as From<#name>>::from(self).into()
+        (
+            from_impls,
+            quote! {
+                #[cfg(target_family = "wasm")]
+                impl flarch::broker::WasmWrappable for #name {
+                    fn into_js_wrapped(self) -> wasm_bindgen::JsValue {
+                        <#wrapper_name as From<#name>>::from(self).into()
+                    }
                 }
-            }
-        })
+            },
+        )
     };
 
     quote! {
