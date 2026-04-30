@@ -1,7 +1,7 @@
 use bytes::Bytes;
 use enum_dispatch::enum_dispatch;
 use flarch::nodeids::U256;
-use flmacro::AsU256;
+use flmacro::{wasm_struct, AsU256};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::{Debug, Display};
@@ -13,6 +13,7 @@ use crate::encryptor_x25519::{DecryptorX25519, EncryptorX25519};
 /// Unique identifier for an encryptor key pair.
 /// Distinct from `KeyPairID` (used for signing) to avoid conflation.
 #[derive(AsU256, Serialize, Deserialize, Clone, PartialEq, Eq, Hash)]
+#[wasm_struct]
 pub struct EncryptorID(U256);
 
 #[derive(Debug, Error, PartialEq)]

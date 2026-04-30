@@ -4,7 +4,7 @@ use flarch::add_translator;
 use flarch::data_storage::DataStorageIndexedDB;
 use flmodules::dht_storage::broker::DHTStorageIn;
 use flmodules::timer::Timer;
-use serde::Serialize;
+use serde::{Serialize};
 use wasm_bindgen::prelude::*;
 use web_sys::ReadableStream;
 

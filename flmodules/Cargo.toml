@@ -53,6 +53,10 @@ reqwest = { version = "0.12", features = [
 ], default-features = false }
 num-bigint = { version = "0.4.6", features = ["serde"] }
 
+[target.'cfg(target_family="wasm")'.dependencies]
+wasm-bindgen = { version = "0.2", features = ["serde-serialize"] }
+serde-wasm-bindgen = { version = "0.6" }
+
 [dev-dependencies]
 flmodules = { path = ".", features = ["testing"] }
 flcrypto = { path = "../flcrypto", features = ["testing"] }

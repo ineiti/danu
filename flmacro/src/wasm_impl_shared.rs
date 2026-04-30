@@ -2,7 +2,7 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{FnArg, ImplItem, ItemImpl, ReturnType, Pat, Type};
 
-use crate::wasm_common::{is_wasm_native, gen_serde_from_js, gen_serde_to_js, unwrap_wasm_readable_stream, rust_type_to_ts};
+use crate::wasm_common::{is_wasm_native, gen_serde_from_js, gen_serde_to_js, unwrap_wasm_readable_stream, unwrap_result_js_value, rust_type_to_ts};
 
 /// If the type is a plain named path type (e.g., `DatahogIn`, `NodeID`),
 /// return its last segment ident so we can form the `WasmXxx` wrapper name.
@@ -51,7 +51,6 @@ pub fn expand_impl(item: ItemImpl) -> TokenStream {
     let name_str = type_name.to_string();
 
     let mut wrapped_methods = Vec::new();
-    let mut ts_overrides = Vec::new();
 
     for item in &item.items {
         if let ImplItem::Fn(method) = item {
@@ -81,6 +80,12 @@ pub fn expand_impl(item: ItemImpl) -> TokenStream {
             let returns_readable_stream = match &method.sig.output {
                 ReturnType::Default => false,
                 ReturnType::Type(_, ty) => unwrap_wasm_readable_stream(ty).is_some(),
+            };
+
+            // Check if return type is Result<T, JsValue>
+            let result_ok_type = match &method.sig.output {
+                ReturnType::Default => None,
+                ReturnType::Type(_, ty) => unwrap_result_js_value(ty),
             };
 
             // Build the argument conversion and forwarding
@@ -147,6 +152,14 @@ pub fn expand_impl(item: ItemImpl) -> TokenStream {
                 quote! { -> #wrapper_name }
             } else if returns_readable_stream {
                 quote! { -> web_sys::ReadableStream }
+            } else if result_ok_type.is_some() {
+                // Result<T, JsValue> — propagate the error; always a Result return
+                let ok_ty = result_ok_type.unwrap();
+                if is_wasm_native(ok_ty) && !has_non_native_args {
+                    quote! { -> Result<#ok_ty, wasm_bindgen::JsValue> }
+                } else {
+                    quote! { -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue> }
+                }
             } else {
                 match &method.sig.output {
                     ReturnType::Default => {
@@ -193,6 +206,21 @@ pub fn expand_impl(item: ItemImpl) -> TokenStream {
                     #(#arg_conversions)*
                     #call.into()
                 }
+            } else if let Some(ok_ty) = result_ok_type {
+                // Result<T, JsValue> — use `?` to propagate the error
+                if is_wasm_native(ok_ty) && !has_non_native_args {
+                    quote! {
+                        #(#arg_conversions)*
+                        #call
+                    }
+                } else {
+                    let to_js = gen_serde_to_js(quote! { __result });
+                    quote! {
+                        #(#arg_conversions)*
+                        let __result = #call?;
+                        Ok(#to_js)
+                    }
+                }
             } else {
                 match &method.sig.output {
                     ReturnType::Default => {
@@ -237,71 +265,42 @@ pub fn expand_impl(item: ItemImpl) -> TokenStream {
                 quote! { &self, }
             };
 
-            // Add unchecked_return_type for non-native, non-self returns
-            let has_non_native_return = !returns_self && !returns_readable_stream && matches!(
+            // Determine the unchecked_return_type annotation, if any
+            let maybe_return_attr = if returns_readable_stream {
+                // WasmReadableStream<T> → emit the precise TS type directly on the method.
+                // wasm-bindgen wraps async methods in Promise<> itself, so we provide
+                // the inner type only; the Promise<> wrapper is added by wasm-bindgen.
+                if let ReturnType::Type(_, ty) = &method.sig.output {
+                    let ts_ret = rust_type_to_ts(ty);
+                    quote! { #[wasm_bindgen(unchecked_return_type = #ts_ret)] }
+                } else {
+                    quote! {}
+                }
+            } else if !returns_self && matches!(
                 &method.sig.output,
                 ReturnType::Type(_, ty) if !is_wasm_native(ty)
-            );
-
-            if has_non_native_return {
-                if let ReturnType::Type(_, ty) = &method.sig.output {
-                    let ts_ret = rust_type_to_ts(ty);
-                    wrapped_methods.push(quote! {
-                        #[wasm_bindgen(unchecked_return_type = #ts_ret)]
-                        pub #async_kw fn #method_name(#self_param #(#wrapper_params),*) #return_type {
-                            #body
-                        }
-                    });
-                }
+            ) {
+                // Non-native, non-self return — annotate with the TS type
+                let ts_ret = if let Some(ok_ty) = result_ok_type {
+                    rust_type_to_ts(ok_ty)
+                } else if let ReturnType::Type(_, ty) = &method.sig.output {
+                    rust_type_to_ts(ty)
+                } else {
+                    unreachable!()
+                };
+                quote! { #[wasm_bindgen(unchecked_return_type = #ts_ret)] }
             } else {
-                wrapped_methods.push(quote! {
-                    pub #async_kw fn #method_name(#self_param #(#wrapper_params),*) #return_type {
-                        #body
-                    }
-                });
-            }
+                quote! {}
+            };
 
-            // Emit TS type override for WasmReadableStream methods
-            if returns_readable_stream {
-                if let ReturnType::Type(_, ty) = &method.sig.output {
-                    let ts_ret = rust_type_to_ts(ty);
-                    let method_name_str = method_name.to_string();
-                    let promise_wrap = if is_async {
-                        format!("Promise<{}>", ts_ret)
-                    } else {
-                        ts_ret
-                    };
-                    let ts_params: Vec<String> = method.sig.inputs.iter().filter_map(|arg| {
-                        if let FnArg::Typed(pat_ty) = arg {
-                            let name = match pat_ty.pat.as_ref() {
-                                Pat::Ident(pi) => pi.ident.to_string(),
-                                _ => "_".into(),
-                            };
-                            let ty = rust_type_to_ts(&pat_ty.ty);
-                            Some(format!("{}: {}", name, ty))
-                        } else {
-                            None
-                        }
-                    }).collect();
-                    ts_overrides.push(format!(
-                        "interface {} {{ {}({}): {}; }}",
-                        name_str,
-                        method_name_str,
-                        ts_params.join(", "),
-                        promise_wrap,
-                    ));
+            wrapped_methods.push(quote! {
+                #maybe_return_attr
+                pub #async_kw fn #method_name(#self_param #(#wrapper_params),*) #return_type {
+                    #body
                 }
-            }
+            });
         }
     }
-
-    let ts_sections: Vec<TokenStream> = ts_overrides.iter().map(|ts| {
-        quote! {
-            #[cfg(target_family = "wasm")]
-            #[wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
-            const _: &str = #ts;
-        }
-    }).collect();
 
     quote! {
         #item
@@ -311,7 +310,5 @@ pub fn expand_impl(item: ItemImpl) -> TokenStream {
         impl #wrapper_name {
             #(#wrapped_methods)*
         }
-
-        #(#ts_sections)*
     }
 }

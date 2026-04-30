@@ -119,6 +119,12 @@ pub fn gen_serde_from_js(expr: TokenStream, ty: &Type) -> TokenStream {
     }
 }
 
+/// Returns true if a field should be ignored in the WASM interface:
+/// private fields (non-public visibility) or fields marked with `#[serde(skip)]`.
+pub fn is_field_ignored_in_wasm(field: &syn::Field) -> bool {
+    !matches!(field.vis, syn::Visibility::Public(_)) || has_serde_skip(field)
+}
+
 /// Returns true if a field has `#[serde(skip)]` or `#[serde(skip_serializing)]`
 /// or `#[serde(skip_deserializing)]` attribute.
 pub fn has_serde_skip(field: &syn::Field) -> bool {
@@ -149,6 +155,35 @@ pub fn unwrap_wasm_readable_stream(ty: &Type) -> Option<&Type> {
                 for arg in &ab.args {
                     if let syn::GenericArgument::Type(inner) = arg {
                         return Some(inner);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// If the type is `Result<T, JsValue>` or `Result<T, wasm_bindgen::JsValue>`,
+/// return the inner ok type `T`. Returns `None` for any other type.
+pub fn unwrap_result_js_value(ty: &Type) -> Option<&Type> {
+    if let Type::Path(tp) = ty {
+        let seg = tp.path.segments.last()?;
+        if seg.ident == "Result" {
+            if let syn::PathArguments::AngleBracketed(ab) = &seg.arguments {
+                let args: Vec<_> = ab.args.iter().collect();
+                if args.len() == 2 {
+                    // Check err type is JsValue
+                    if let syn::GenericArgument::Type(err_ty) = &args[1] {
+                        let is_js_value = if let Type::Path(ep) = err_ty {
+                            ep.path.segments.last().map(|s| s.ident == "JsValue").unwrap_or(false)
+                        } else {
+                            false
+                        };
+                        if is_js_value {
+                            if let syn::GenericArgument::Type(ok_ty) = &args[0] {
+                                return Some(ok_ty);
+                            }
+                        }
                     }
                 }
             }

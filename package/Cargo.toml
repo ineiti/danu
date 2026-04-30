@@ -18,6 +18,7 @@ crate-type = ["cdylib", "rlib"]
 flnode = { path = "../flnode" }
 flarch = { path = "../flarch" }
 flmodules = { path = "../flmodules" }
+flmacro = { path = "../flmacro" }
 flcrypto = { path = "../flcrypto" }
 
 anyhow = "1.0.101"

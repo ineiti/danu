@@ -884,15 +884,18 @@ dependencies = [
  "flarch",
  "flmacro",
  "futures",
+ "getrandom 0.2.16",
  "hkdf",
  "log",
  "rand 0.8.5",
  "rmp-serde",
  "serde",
+ "serde-wasm-bindgen",
  "serde_with",
  "serde_yaml",
  "sha2",
  "thiserror 2.0.17",
+ "wasm-bindgen",
  "x25519-dalek",
 ]
 
