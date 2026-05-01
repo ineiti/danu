@@ -140,6 +140,212 @@ pub fn gen_serde_to_js(expr: TokenStream) -> TokenStream {
     }
 }
 
+/// Generate code to convert a Rust expression of type `ty` to a `JsValue`,
+/// preferring wasm_bindgen wrapper class instances over plain serde JSON for
+/// types that have a wrapper. Recurses into container types (`Vec`, `HashMap`,
+/// `Option`, `Either`, `Box`, tuples) so the inner elements are also wrapped.
+///
+/// `expr` must evaluate to a value of type `&ty` (i.e. a reference). The
+/// generated code will clone owned copies as needed before handing values to
+/// `JsValueWrapper`.
+pub fn gen_into_js_wrapped(expr: TokenStream, ty: &Type) -> TokenStream {
+    // wasm-native primitives and known external types — go straight through serde.
+    if is_wasm_native(ty) || is_external_serde_type(ty) {
+        return quote! {
+            serde_wasm_bindgen::to_value(#expr).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+        };
+    }
+
+    // Container types: recurse on the element type.
+    if let Type::Path(tp) = ty {
+        let seg = tp.path.segments.last().unwrap();
+        let ident = seg.ident.to_string();
+        match ident.as_str() {
+            "Vec" => {
+                if let Some(inner) = first_generic_type(&seg.arguments) {
+                    let inner_wrapped = gen_into_js_wrapped(quote! { __item }, inner);
+                    return quote! {
+                        {
+                            let __vec = #expr;
+                            let __arr = js_sys::Array::new();
+                            for __item in __vec.iter() {
+                                __arr.push(&#inner_wrapped);
+                            }
+                            __arr.into()
+                        }
+                    };
+                }
+            }
+            "HashMap" | "BTreeMap" => {
+                if let Some((k_ty, v_ty)) = two_generic_types(&seg.arguments) {
+                    let val_wrapped = gen_into_js_wrapped(quote! { __v }, v_ty);
+                    let key_expr = gen_map_key_to_js(quote! { __k }, k_ty);
+                    return quote! {
+                        {
+                            let __map = #expr;
+                            let __obj = js_sys::Object::new();
+                            for (__k, __v) in __map.iter() {
+                                let __kv = #key_expr;
+                                let __vv = #val_wrapped;
+                                js_sys::Reflect::set(&__obj, &__kv, &__vv).unwrap();
+                            }
+                            __obj.into()
+                        }
+                    };
+                }
+            }
+            "Option" => {
+                if let Some(inner) = first_generic_type(&seg.arguments) {
+                    let inner_wrapped = gen_into_js_wrapped(quote! { __val }, inner);
+                    return quote! {
+                        {
+                            let __opt = #expr;
+                            match __opt.as_ref() {
+                                Some(__val) => #inner_wrapped,
+                                None => wasm_bindgen::JsValue::NULL,
+                            }
+                        }
+                    };
+                }
+            }
+            "Box" => {
+                if let Some(inner) = first_generic_type(&seg.arguments) {
+                    let inner_wrapped = gen_into_js_wrapped(quote! { __inner }, inner);
+                    return quote! {
+                        {
+                            let __boxed = #expr;
+                            let __inner = &**__boxed;
+                            #inner_wrapped
+                        }
+                    };
+                }
+            }
+            "Either" => {
+                if let Some((l_ty, r_ty)) = two_generic_types(&seg.arguments) {
+                    let l_wrapped = gen_into_js_wrapped(quote! { __l }, l_ty);
+                    let r_wrapped = gen_into_js_wrapped(quote! { __r }, r_ty);
+                    return quote! {
+                        {
+                            let __either = #expr;
+                            match __either {
+                                either::Either::Left(__l) => #l_wrapped,
+                                either::Either::Right(__r) => #r_wrapped,
+                            }
+                        }
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Tuple types: build an array, wrap each element.
+    if let Type::Tuple(tt) = ty {
+        if tt.elems.is_empty() {
+            return quote! { wasm_bindgen::JsValue::UNDEFINED };
+        }
+        let pieces: Vec<TokenStream> = tt
+            .elems
+            .iter()
+            .enumerate()
+            .map(|(i, elem_ty)| {
+                let idx = syn::Index::from(i);
+                let elem_wrapped =
+                    gen_into_js_wrapped(quote! { (&__tup.#idx) }, elem_ty);
+                quote! { __arr.push(&#elem_wrapped); }
+            })
+            .collect();
+        return quote! {
+            {
+                let __tup = #expr;
+                let __arr = js_sys::Array::new();
+                #(#pieces)*
+                __arr.into()
+            }
+        };
+    }
+
+    // Default: assume the type has a wasm wrapper class. Use JsValueWrapper,
+    // which dispatches to the wrapper when available and falls back to serde
+    // otherwise (so unknown external types still work).
+    quote! {
+        {
+            use flarch::broker::IntoJsFallback as _;
+            flarch::broker::JsValueWrapper(::std::clone::Clone::clone(#expr)).into_js()
+        }
+    }
+}
+
+/// Generate code to convert a map key reference to a JsValue suitable for use
+/// as an object property name. Strings pass through; numbers/U256 are
+/// stringified.
+fn gen_map_key_to_js(expr: TokenStream, ty: &Type) -> TokenStream {
+    if let Type::Path(tp) = ty {
+        let ident = tp.path.segments.last().unwrap().ident.to_string();
+        match ident.as_str() {
+            "String" => return quote! { wasm_bindgen::JsValue::from_str(#expr) },
+            "u8" | "u16" | "u32" | "i8" | "i16" | "i32" | "f32" | "f64" | "usize"
+            | "isize" => {
+                return quote! { wasm_bindgen::JsValue::from_f64(*#expr as f64) };
+            }
+            _ => {}
+        }
+    }
+    // Fallback: serde-serialize the key to a JS value.
+    quote! {
+        serde_wasm_bindgen::to_value(#expr).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+    }
+}
+
+/// Returns the inner type for a generic with one type argument (e.g. `Vec<T>`).
+fn first_generic_type(args: &syn::PathArguments) -> Option<&Type> {
+    if let syn::PathArguments::AngleBracketed(ab) = args {
+        for arg in &ab.args {
+            if let syn::GenericArgument::Type(ty) = arg {
+                return Some(ty);
+            }
+        }
+    }
+    None
+}
+
+/// Returns the two inner types for a generic with two type arguments
+/// (e.g. `HashMap<K, V>`).
+fn two_generic_types(args: &syn::PathArguments) -> Option<(&Type, &Type)> {
+    if let syn::PathArguments::AngleBracketed(ab) = args {
+        let types: Vec<&Type> = ab
+            .args
+            .iter()
+            .filter_map(|arg| {
+                if let syn::GenericArgument::Type(ty) = arg {
+                    Some(ty)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if types.len() >= 2 {
+            return Some((types[0], types[1]));
+        }
+    }
+    None
+}
+
+/// Types that don't have a wasm-bindgen wrapper class but are known to
+/// serialize cleanly via serde (numeric/binary externals). These are returned
+/// as plain JS values rather than going through `JsValueWrapper`.
+fn is_external_serde_type(ty: &Type) -> bool {
+    if let Type::Path(tp) = ty {
+        let ident = tp.path.segments.last().unwrap().ident.to_string();
+        matches!(
+            ident.as_str(),
+            "U256" | "Bytes" | "BigInt" | "BigFloat" | "i64" | "u64" | "i128" | "u128"
+        )
+    } else {
+        false
+    }
+}
+
 /// Generate code to convert a JsValue to a Rust type via serde_wasm_bindgen.
 ///
 /// If the incoming JsValue is a wasm_bindgen wrapper object (i.e. it has a

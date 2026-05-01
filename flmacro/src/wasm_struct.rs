@@ -3,7 +3,8 @@ use quote::{format_ident, quote};
 use syn::{Fields, ItemStruct};
 
 use crate::wasm_common::{
-    gen_serde_from_js, gen_serde_to_js, is_field_ignored_in_wasm, is_wasm_native, rust_type_to_ts,
+    gen_into_js_wrapped, gen_serde_from_js, is_field_ignored_in_wasm, is_wasm_native,
+    rust_type_to_ts,
 };
 
 pub fn expand(_attr: TokenStream, item: ItemStruct) -> TokenStream {
@@ -139,9 +140,10 @@ fn gen_named_struct(
                 }
             });
         } else {
-            // Complex types go through serde; annotate with TS types so wasm-bindgen
-            // emits the correct type instead of `any`.
-            let to_js = gen_serde_to_js(quote! { self.inner.#field_name });
+            // Complex types: return wrapper class instances (recursing into
+            // containers) instead of plain serde JSON. Annotate with TS types
+            // so wasm-bindgen emits the correct type instead of `any`.
+            let to_js = gen_into_js_wrapped(quote! { &self.inner.#field_name }, ty);
             let from_js = gen_serde_from_js(quote! { val }, ty);
             let ts_ty = rust_type_to_ts(ty);
             getters.push(quote! {
@@ -295,7 +297,7 @@ fn gen_tuple_struct(
                 }
             }
         } else {
-            let to_js = gen_serde_to_js(quote! { self.inner.0 });
+            let to_js = gen_into_js_wrapped(quote! { &self.inner.0 }, ty);
             let from_js = gen_serde_from_js(quote! { val }, ty);
 
             let value_ts_type = format!("{}Value", name_str);
@@ -366,7 +368,7 @@ fn gen_tuple_struct(
                     }
                 });
             } else {
-                let to_js = gen_serde_to_js(quote! { self.inner.#idx });
+                let to_js = gen_into_js_wrapped(quote! { &self.inner.#idx }, ty);
                 getters.push(quote! {
                     #[wasm_bindgen::prelude::wasm_bindgen(getter, js_name = #getter_name)]
                     pub fn #getter_name(&self) -> wasm_bindgen::JsValue {
