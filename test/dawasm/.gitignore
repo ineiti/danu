@@ -1,0 +1,4 @@
+target/
+static/
+run/main.js
+run/node_modules/

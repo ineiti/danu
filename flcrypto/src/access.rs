@@ -3,7 +3,8 @@ use std::{collections::HashMap, fmt::Display};
 use async_recursion::async_recursion;
 use bytes::Bytes;
 use flarch::nodeids::U256;
-use flmacro::{wasm_struct, AsU256};
+use dawasm::wasm_struct;
+use flmacro::AsU256;
 use serde::{Deserialize, Serialize};
 
 use crate::{

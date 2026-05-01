@@ -1,7 +1,8 @@
 use bytes::Bytes;
 use enum_dispatch::enum_dispatch;
 use flarch::nodeids::U256;
-use flmacro::{wasm_struct, AsU256};
+use dawasm::wasm_struct;
+use flmacro::AsU256;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::{Debug, Display};

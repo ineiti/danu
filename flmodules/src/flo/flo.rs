@@ -2,7 +2,8 @@ use std::any::type_name;
 
 use bytes::Bytes;
 use flarch::nodeids::U256;
-use flmacro::{wasm_struct, AsU256, VersionedSerde};
+use dawasm::wasm_struct;
+use flmacro::{AsU256, VersionedSerde};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_with::{hex::Hex, serde_as};
 use thiserror::Error;

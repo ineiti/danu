@@ -6,4 +6,4 @@ members = [
     "webrtc-libc-wasm/*",
 ]
 
-exclude = [ "fledger-nodejs" ]
+exclude = [ "fledger-nodejs", "dawasm" ]

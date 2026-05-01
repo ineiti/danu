@@ -20,6 +20,7 @@ flarch = { path = "../flarch" }
 flmodules = { path = "../flmodules" }
 flmacro = { path = "../flmacro" }
 flcrypto = { path = "../flcrypto" }
+dawasm = { path = "../dawasm" }
 
 anyhow = "1.0.101"
 async-trait = "0.1.89"

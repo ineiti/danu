@@ -4,6 +4,7 @@ resolver = "2"
 members = [
     "fl*",
     "cli/*",
+    "dawasm",
 ]
 
 exclude = ["flbrowser", "test", "examples", "package", "frontend"]

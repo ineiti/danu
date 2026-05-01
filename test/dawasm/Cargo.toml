@@ -1,0 +1,22 @@
+[package]
+name = "dawasm-test"
+version = "0.1.0"
+edition = "2021"
+authors = ["Linus Gasser <linus@gasser.blue>"]
+description = "node-based wasm-pack tests for the dawasm proc macros"
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+dawasm = { path = "../../dawasm" }
+flarch = { path = "../../flarch" }
+wasm-bindgen = { version = "0.2", features = ["serde-serialize"] }
+wasm-bindgen-futures = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde-wasm-bindgen = "0.6"
+js-sys = "*"
+
+[target.'cfg(target_family="wasm")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
