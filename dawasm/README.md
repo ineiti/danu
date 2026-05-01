@@ -66,6 +66,59 @@ pub enum Status {
 Attribute macro on an `impl` block of a `#[wasm_enum]` type. Same `path = ...`
 convention as `#[wasm_struct_impl]`.
 
+## Type mappings
+
+The macros translate Rust types to TypeScript on a best-effort basis. The
+non-obvious mappings:
+
+| Rust | TypeScript | Runtime JS |
+|---|---|---|
+| `String` | `string` | string |
+| `u8` … `i32`, `usize`, `f32`/`f64` | `number` | number |
+| `i64` `u64` `i128` `u128` `BigInt` | `bigint` | bigint |
+| `U256`, `BigFloat` | `string` | string |
+| `Bytes` | `Uint8Array` | Uint8Array |
+| `Vec<T>` | `Array<T>` | Array |
+| `Option<T>` | `T \| null` | value or null |
+| `Either<L, R>` | `L \| R` | value of either side |
+| `HashMap<K, V>` / `BTreeMap<K, V>` | `Map<Kʹ, V>` | real JS `Map` |
+
+### `HashMap` keys
+
+`HashMap` and `BTreeMap` become real JS `Map` instances (not plain objects),
+so equality on keys works the way callers expect. The TS key type `Kʹ`
+depends on the Rust key type:
+
+- **Numeric/string primitives** (`u32`, `String`, …): pass through as their
+  native JS type. `Map<number, V>`, `Map<string, V>`.
+- **Newtype wrappers** registered via `#[wasm_struct]` (e.g. `NodeID(U256)`):
+  the inner primitive is used as the key. The TS type becomes
+  `Map<NodeIDValue, V>`, where `NodeIDValue` is the alias the macro emits
+  for the wrapper. The wrapper's `Serialize` impl produces the inner value
+  (here, a string), so two `NodeID` instances with the same id resolve to
+  the same Map key.
+- **Anything else**: the TS type emits `<TypeName>Value` and there will be no
+  alias under that name — that's intentional, as a compile-time signal that
+  the type isn't usable as a JS Map key.
+
+To look up by a wrapper-typed key from JS, pass the inner value (e.g.
+`state.nodes.get(myNodeID.value)`).
+
+### `toJSON()`
+
+Each `#[wasm_struct]`/`#[wasm_enum]` wrapper exposes `toJSON()`. The output
+is JSON-compatible:
+
+- `HashMap`s are flattened to plain objects with stringified keys (so
+  `Map<1 → x>` → `{ "1": x }`). This applies recursively to nested maps
+  inside structs, enum payloads, `Vec`s, and other plain objects.
+- `JSON.stringify(x.toJSON())` round-trips cleanly — no silent `undefined`,
+  no `[object Map]` leakage.
+
+Note that the runtime getters (`.field`, `.value`, `.enum`) keep `HashMap`
+as real JS `Map` for equality/lookup ergonomics; only `toJSON()` does the
+flattening.
+
 ## Testing
 
 A node-driven, wasm-pack-based smoke test crate lives in

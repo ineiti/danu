@@ -185,7 +185,7 @@ There has been lots of work throughout the last 6 months
 - DISPLAY: flbrowser displays last ping as descending, but it should increase
 - BUG: messages get deleted after restart
 - CLEANUP:
-  - move `NodeData` into `Node`
+  - move `ShardData` into `Node`
   - `npm audit fix` in flbrowser
   - rename `DataStorage` and perhaps move it back to flarch?
 

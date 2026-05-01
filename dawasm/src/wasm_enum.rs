@@ -88,7 +88,7 @@ fn gen_simple_enum(
             /// Serialize to JSON.
             #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON")]
             pub fn to_json(&self) -> wasm_bindgen::JsValue {
-                serde_wasm_bindgen::to_value(&self.inner).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+                flarch::broker::serialize_to_json(&self.inner)
             }
 
             /// Construct from a string variant name.
@@ -537,7 +537,7 @@ fn gen_complex_enum(
             /// Serialize to JSON (uses serde representation).
             #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #enum_ts_type)]
             pub fn to_json(&self) -> wasm_bindgen::JsValue {
-                serde_wasm_bindgen::to_value(&self.inner).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+                flarch::broker::serialize_to_json(&self.inner)
             }
 
             /// Construct from a JsValue (deserialized via serde).

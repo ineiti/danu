@@ -65,9 +65,12 @@ pub fn rust_type_to_ts(ty: &Type) -> String {
                     let inner = first_generic_arg(&seg.arguments);
                     format!("{} | null", inner)
                 }
-                "HashMap" => {
-                    let (k, v) = two_generic_args(&seg.arguments);
-                    format!("Record<{}, {}>", k, v)
+                "HashMap" | "BTreeMap" => {
+                    let (k_ts, v_ts) = match two_generic_types(&seg.arguments) {
+                        Some((k_ty, v_ty)) => (map_key_ts(k_ty), rust_type_to_ts(v_ty)),
+                        None => ("any".into(), "any".into()),
+                    };
+                    format!("Map<{}, {}>", k_ts, v_ts)
                 }
                 "Either" => {
                     let (l, r) = two_generic_args(&seg.arguments);
@@ -107,6 +110,29 @@ fn first_generic_arg(args: &syn::PathArguments) -> String {
         }
         _ => "any".into(),
     }
+}
+
+/// TS type for a map key. Primitives pass through; everything else becomes
+/// `<Name>Value` — matching the alias the macro emits for newtype wrappers
+/// (e.g. `NodeID(U256)` → `NodeIDValue = string`). Non-newtype structs don't
+/// produce that alias, so using one as a key will surface as a TS error,
+/// which is the desired signal: structs aren't usable as JS Map keys.
+fn map_key_ts(ty: &Type) -> String {
+    if let Type::Path(tp) = ty {
+        let ident = tp.path.segments.last().unwrap().ident.to_string();
+        match ident.as_str() {
+            "String" | "str" => return "string".into(),
+            "bool" => return "boolean".into(),
+            "u8" | "u16" | "u32" | "i8" | "i16" | "i32" | "f32" | "f64" | "usize" | "isize" => {
+                return "number".into();
+            }
+            "i64" | "u64" | "i128" | "u128" => return "bigint".into(),
+            "U256" | "BigFloat" => return "string".into(),
+            "BigInt" => return "bigint".into(),
+            other => return format!("{}Value", other),
+        }
+    }
+    "any".into()
 }
 
 fn two_generic_args(args: &syn::PathArguments) -> (String, String) {
@@ -183,13 +209,13 @@ pub fn gen_into_js_wrapped(expr: TokenStream, ty: &Type) -> TokenStream {
                     return quote! {
                         {
                             let __map = #expr;
-                            let __obj = js_sys::Object::new();
+                            let __jsmap = js_sys::Map::new();
                             for (__k, __v) in __map.iter() {
                                 let __kv = #key_expr;
                                 let __vv = #val_wrapped;
-                                js_sys::Reflect::set(&__obj, &__kv, &__vv).unwrap();
+                                __jsmap.set(&__kv, &__vv);
                             }
-                            __obj.into()
+                            __jsmap.into()
                         }
                     };
                 }
@@ -277,8 +303,11 @@ pub fn gen_into_js_wrapped(expr: TokenStream, ty: &Type) -> TokenStream {
 }
 
 /// Generate code to convert a map key reference to a JsValue suitable for use
-/// as an object property name. Strings pass through; numbers/U256 are
-/// stringified.
+/// as a JS `Map` key. Primitives (numbers, strings) pass through as their
+/// native JS types so equality works via SameValueZero. Newtype wrappers
+/// (e.g. `NodeID(U256)`) serde-serialize to their inner primitive value
+/// (e.g. a string), so two distinct `NodeID` instances with the same id
+/// resolve to the same Map key.
 fn gen_map_key_to_js(expr: TokenStream, ty: &Type) -> TokenStream {
     if let Type::Path(tp) = ty {
         let ident = tp.path.segments.last().unwrap().ident.to_string();

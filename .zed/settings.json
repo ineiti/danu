@@ -4,24 +4,25 @@
 // see the documentation: https://zed.dev/docs/configuring-zed#settings-files
 {
   "lsp": {
-    "rust-analyzer": {
-      "initialization_options": {
-        "linkedProjects": [
-          // "./Cargo.toml",
-          // "./flbrowser/Cargo.toml",
-          // "./test/fledger-nodejs/Cargo.toml",
-          // "./test/signal-fledger/Cargo.toml",
-          // "./examples/ping/Cargo.toml",
-          // "./examples/ping-pong/*",
-          // "./package/Cargo.toml",
-        ],
-        "check": {
-          "allTargets": true,
-        },
-        "cargo": {
-          "allTargets": true,
-        },
-      },
-    },
+    // "rust-analyzer": {
+    //   "initialization_options": {
+    //     "linkedProjects": [
+    //       // "./Cargo.toml",
+    //       // "./flbrowser/Cargo.toml",
+    //       // "./test/dawasm/Cargo.toml",
+    //       // "./package/Cargo.toml",
+    //       // "./test/fledger-nodejs/Cargo.toml",
+    //       // "./test/signal-fledger/Cargo.toml",
+    //       // "./examples/ping/Cargo.toml",
+    //       // "./examples/ping-pong/*",
+    //     ],
+    //     "check": {
+    //       "allTargets": true,
+    //     },
+    //     "cargo": {
+    //       "allTargets": true,
+    //     },
+    //   },
+    // },
   },
 }

@@ -233,7 +233,7 @@ fn gen_named_struct(
             /// Serialize the entire struct to a JS object.
             #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #fields_ts_type)]
             pub fn to_json(&self) -> wasm_bindgen::JsValue {
-                serde_wasm_bindgen::to_value(&self.inner).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+                flarch::broker::serialize_to_json(&self.inner)
             }
 
             #(#getters)*
@@ -292,7 +292,7 @@ fn gen_tuple_struct(
 
                     #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON")]
                     pub fn to_json(&self) -> wasm_bindgen::JsValue {
-                        serde_wasm_bindgen::to_value(&self.inner).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+                        flarch::broker::serialize_to_json(&self.inner)
                     }
                 }
             }
@@ -333,7 +333,7 @@ fn gen_tuple_struct(
 
                     #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #value_ts_type)]
                     pub fn to_json(&self) -> wasm_bindgen::JsValue {
-                        serde_wasm_bindgen::to_value(&self.inner).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+                        flarch::broker::serialize_to_json(&self.inner)
                     }
                 }
             }
@@ -397,7 +397,7 @@ fn gen_tuple_struct(
 
                 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON")]
                 pub fn to_json(&self) -> wasm_bindgen::JsValue {
-                    serde_wasm_bindgen::to_value(&self.inner).unwrap_or(wasm_bindgen::JsValue::UNDEFINED)
+                    flarch::broker::serialize_to_json(&self.inner)
                 }
 
                 #(#getters)*
