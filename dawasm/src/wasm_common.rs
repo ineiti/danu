@@ -81,6 +81,13 @@ pub fn rust_type_to_ts(ty: &Type) -> String {
                     let inner = first_generic_arg(&seg.arguments);
                     format!("ReadableStream<{}>", inner)
                 }
+                "WasmSignal" => {
+                    let inner = first_generic_arg(&seg.arguments);
+                    format!(
+                        "import(\"@preact/signals-core\").Signal<{} | undefined>",
+                        inner
+                    )
+                }
                 // Any other type name — assume it has its own TS definition
                 other => other.to_string(),
             }
@@ -439,6 +446,23 @@ pub fn unwrap_wasm_readable_stream(ty: &Type) -> Option<&Type> {
     if let Type::Path(tp) = ty {
         let seg = tp.path.segments.last()?;
         if seg.ident == "WasmReadableStream" {
+            if let syn::PathArguments::AngleBracketed(ab) = &seg.arguments {
+                for arg in &ab.args {
+                    if let syn::GenericArgument::Type(inner) = arg {
+                        return Some(inner);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// If the type is `WasmSignal<T>`, return the inner type `T`.
+pub fn unwrap_wasm_signal(ty: &Type) -> Option<&Type> {
+    if let Type::Path(tp) = ty {
+        let seg = tp.path.segments.last()?;
+        if seg.ident == "WasmSignal" {
             if let syn::PathArguments::AngleBracketed(ab) = &seg.arguments {
                 for arg in &ab.args {
                     if let syn::GenericArgument::Type(inner) = arg {

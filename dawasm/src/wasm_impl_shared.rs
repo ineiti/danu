@@ -4,7 +4,7 @@ use syn::{FnArg, ImplItem, ItemImpl, Pat, ReturnType, Type};
 
 use crate::wasm_common::{
     gen_serde_from_js, gen_serde_to_js, is_wasm_native, rust_type_to_ts, unwrap_result_js_value,
-    unwrap_wasm_readable_stream,
+    unwrap_wasm_readable_stream, unwrap_wasm_signal,
 };
 
 /// Build a path expression for `WasmXxx`, optionally prefixed by a module path.
@@ -104,6 +104,12 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                 ReturnType::Type(_, ty) => unwrap_wasm_readable_stream(ty).is_some(),
             };
 
+            // Check if return type is WasmSignal<T>
+            let returns_wasm_signal = match &method.sig.output {
+                ReturnType::Default => false,
+                ReturnType::Type(_, ty) => unwrap_wasm_signal(ty).is_some(),
+            };
+
             // Check if return type is Result<T, JsValue>
             let result_ok_type = match &method.sig.output {
                 ReturnType::Default => None,
@@ -176,6 +182,8 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                 quote! { -> #wrapper_ref }
             } else if returns_readable_stream {
                 quote! { -> web_sys::ReadableStream }
+            } else if returns_wasm_signal {
+                quote! { -> wasm_bindgen::JsValue }
             } else if result_ok_type.is_some() {
                 // Result<T, JsValue> — propagate the error; always a Result return
                 let ok_ty = result_ok_type.unwrap();
@@ -226,6 +234,12 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                 }
             } else if returns_readable_stream {
                 // Convert WasmReadableStream<T> → web_sys::ReadableStream via Into
+                quote! {
+                    #(#arg_conversions)*
+                    #call.into()
+                }
+            } else if returns_wasm_signal {
+                // Convert WasmSignal<T> → wasm_bindgen::JsValue via Into
                 quote! {
                     #(#arg_conversions)*
                     #call.into()
@@ -294,10 +308,11 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
             };
 
             // Determine the unchecked_return_type annotation, if any
-            let maybe_return_attr = if returns_readable_stream {
-                // WasmReadableStream<T> → emit the precise TS type directly on the method.
-                // wasm-bindgen wraps async methods in Promise<> itself, so we provide
-                // the inner type only; the Promise<> wrapper is added by wasm-bindgen.
+            let maybe_return_attr = if returns_readable_stream || returns_wasm_signal {
+                // WasmReadableStream<T> / WasmSignal<T> → emit the precise TS type
+                // directly on the method. wasm-bindgen wraps async methods in
+                // Promise<> itself, so we provide the inner type only; the
+                // Promise<> wrapper is added by wasm-bindgen.
                 if let ReturnType::Type(_, ty) = &method.sig.output {
                     let ts_ret = rust_type_to_ts(ty);
                     quote! { #[wasm_bindgen(unchecked_return_type = #ts_ret)] }

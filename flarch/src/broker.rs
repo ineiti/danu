@@ -233,6 +233,50 @@ impl<T> From<WasmReadableStream<T>> for web_sys::ReadableStream {
     }
 }
 
+/// A typed wrapper around a `@preact/signals-core` `Signal` carrying the element
+/// type at the Rust level. The `dawasm` macros recognise this type and emit
+/// `Signal<T | undefined>` in the generated TypeScript declarations.
+///
+/// Produced by `Broker::get_signal_out` / `Broker::get_signal_in` and their
+/// `_translate` variants. Each broker message overwrites `signal.value`, so
+/// the JS side reads "the latest message" — use `get_async_iterable_*` if
+/// every message must be observed.
+///
+/// ```rust,ignore
+/// pub async fn get_state(&mut self) -> WasmSignal<MyMsg> {
+///     self.broker.get_signal_out().await.unwrap().0
+/// }
+/// ```
+#[cfg(target_family = "wasm")]
+pub struct WasmSignal<T> {
+    inner: wasm_bindgen::JsValue,
+    _marker: std::marker::PhantomData<T>,
+}
+
+#[cfg(target_family = "wasm")]
+impl<T> From<wasm_bindgen::JsValue> for WasmSignal<T> {
+    fn from(inner: wasm_bindgen::JsValue) -> Self {
+        Self {
+            inner,
+            _marker: std::marker::PhantomData,
+        }
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl<T> From<WasmSignal<T>> for wasm_bindgen::JsValue {
+    fn from(s: WasmSignal<T>) -> Self {
+        s.inner
+    }
+}
+
+#[cfg(target_family = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen(module = "@preact/signals-core")]
+extern "C" {
+    #[wasm_bindgen::prelude::wasm_bindgen(js_name = signal)]
+    fn js_signal(initial: wasm_bindgen::JsValue) -> wasm_bindgen::JsValue;
+}
+
 #[derive(Debug, Error)]
 /// The only error that can happen is that sending to another broker fails.
 /// This is mostly due to the fact that the other broker doesn't exist anymore.
@@ -647,6 +691,118 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
     {
         self.get_async_iterable_in_translate(Box::new(|msg: I| Some(msg.into_js_wrapped())))
             .await
+    }
+
+    /// Creates a `@preact/signals-core` `Signal` that always holds the latest
+    /// outgoing (O) message, applying a translation. Messages for which
+    /// `translate` returns `None` are skipped (the previous value remains).
+    /// `W` can be any type that converts into `JsValue` — typically a `Wasm*`
+    /// wrapper or a raw `JsValue`.
+    ///
+    /// The signal starts with `undefined` and is overwritten each time a new
+    /// message arrives. Use this when consumers only care about the latest
+    /// value; use `get_async_iterable_out` for event-shaped messages where
+    /// every message must be observed.
+    ///
+    /// ```typescript
+    /// const sig = await broker.get_signal_out_translate(...);
+    /// effect(() => render(sig.value));
+    /// ```
+    #[cfg(target_family = "wasm")]
+    pub async fn get_signal_out_translate<W: Into<wasm_bindgen::JsValue> + 'static>(
+        &mut self,
+        translate: Translate<O, W>,
+    ) -> anyhow::Result<(WasmSignal<W>, usize)> {
+        // rust-analyzer: ignore`
+        let sig = js_signal(wasm_bindgen::JsValue::UNDEFINED);
+        let sig_for_closure = sig.clone();
+        let key = wasm_bindgen::JsValue::from_str("value");
+
+        let enqueue = Box::new(move |msg: O| -> anyhow::Result<()> {
+            if let Some(translated) = translate(msg) {
+                let js_val: wasm_bindgen::JsValue = translated.into();
+                js_sys::Reflect::set(&sig_for_closure, &key, &js_val)
+                    .map_err(|e| BrokerError::SendQueue(format!("{e:?}")))?;
+            }
+            Ok(())
+        });
+
+        let pos = self
+            .add_subsystem(Subsystem::AsyncIterableOut(enqueue))
+            .await?;
+        Ok((WasmSignal::from(sig), pos))
+    }
+
+    /// Creates a `@preact/signals-core` `Signal` that always holds the latest
+    /// outgoing (O) message. Requires `O: WasmWrappable` — automatically
+    /// satisfied by types with `#[wasm_enum]` or `#[wasm_struct]`.
+    ///
+    /// Each message is converted to its JS wrapper class instance, so
+    /// `signal.value` is a typed object with methods (not a plain serde object).
+    #[cfg(target_family = "wasm")]
+    pub async fn get_signal_out(&mut self) -> anyhow::Result<(WasmSignal<O>, usize)>
+    where
+        O: WasmWrappable + 'static,
+    {
+        let (sig, pos) = self
+            .get_signal_out_translate::<wasm_bindgen::JsValue>(Box::new(|msg: O| {
+                Some(msg.into_js_wrapped())
+            }))
+            .await?;
+        Ok((WasmSignal::from(wasm_bindgen::JsValue::from(sig)), pos))
+    }
+
+    /// Creates a `@preact/signals-core` `Signal` that always holds the latest
+    /// incoming (I) message, applying a translation. Messages for which
+    /// `translate` returns `None` are skipped (the previous value remains).
+    /// `W` can be any type that converts into `JsValue`.
+    ///
+    /// The signal starts with `undefined` and is overwritten each time a new
+    /// message arrives.
+    ///
+    /// ```typescript
+    /// const sig = await broker.get_signal_in_translate(...);
+    /// effect(() => render(sig.value));
+    /// ```
+    #[cfg(target_family = "wasm")]
+    pub async fn get_signal_in_translate<W: Into<wasm_bindgen::JsValue> + 'static>(
+        &mut self,
+        translate: Translate<I, W>,
+    ) -> anyhow::Result<(WasmSignal<W>, usize)> {
+        // rust-analyzer: ignore`
+        let sig = js_signal(wasm_bindgen::JsValue::UNDEFINED);
+        let sig_for_closure = sig.clone();
+        let key = wasm_bindgen::JsValue::from_str("value");
+
+        let enqueue = Box::new(move |msg: I| -> anyhow::Result<()> {
+            if let Some(translated) = translate(msg) {
+                let js_val: wasm_bindgen::JsValue = translated.into();
+                js_sys::Reflect::set(&sig_for_closure, &key, &js_val)
+                    .map_err(|e| BrokerError::SendQueue(format!("{e:?}")))?;
+            }
+            Ok(())
+        });
+
+        let pos = self
+            .add_subsystem(Subsystem::AsyncIterableIn(enqueue))
+            .await?;
+        Ok((WasmSignal::from(sig), pos))
+    }
+
+    /// Creates a `@preact/signals-core` `Signal` that always holds the latest
+    /// incoming (I) message. Requires `I: WasmWrappable` — automatically
+    /// satisfied by types with `#[wasm_enum]` or `#[wasm_struct]`.
+    #[cfg(target_family = "wasm")]
+    pub async fn get_signal_in(&mut self) -> anyhow::Result<(WasmSignal<I>, usize)>
+    where
+        I: WasmWrappable + 'static,
+    {
+        let (sig, pos) = self
+            .get_signal_in_translate::<wasm_bindgen::JsValue>(Box::new(|msg: I| {
+                Some(msg.into_js_wrapped())
+            }))
+            .await?;
+        Ok((WasmSignal::from(wasm_bindgen::JsValue::from(sig)), pos))
     }
 
     /// Emit a message to a given destination of other listeners.
