@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use flarch::{
     add_translator,
-    broker::{Broker, SubsystemHandler},
+    broker::{serialize_to_json, Broker, SubsystemHandler},
     platform_async_trait,
 };
 use flmodules::{
@@ -80,8 +80,12 @@ impl RealmObserver {
         let id_cell = std::rc::Rc::new(std::cell::Cell::new(0usize));
         let id_cell_clone = id_cell.clone();
         let (stream, id) = self.intern
-            .get_async_iterable_out_translate::<flo::FloWrapper<T>>(Box::new(move |msg| match msg {
-                InternOut::Stream(out_id, fbp) if out_id == id_cell_clone.get() => fbp.try_into().ok(),
+            .get_async_iterable_out_translate(Box::new(move |msg| match msg {
+                InternOut::Stream(out_id, fbp) if out_id == id_cell_clone.get() => {
+                    flo::FloWrapper::<T>::try_from(fbp)
+                        .ok()
+                        .map(|fw| serialize_to_json(&fw))
+                }
                 _ => None,
             }))
             .await?;

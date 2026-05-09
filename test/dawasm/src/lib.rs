@@ -1,6 +1,6 @@
 use datahog_base::structs::{
-    ACCondition, ActorID, Data, DataType, EdgeKind, Link, NodeID, SchemaField, SchemaValue, Shard,
-    ShardData, Validity,
+    ACControl, ActorID, Data, DataType, EdgeKind, Link, SchemaField, SchemaValue, Shard, ShardData,
+    ShardID, Validity,
 };
 use dawasm::{wasm_enum, wasm_struct, wasm_struct_impl};
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,7 @@ impl Demo {
         Demo {
             id: 123,
             name: "tarzan".into(),
-            datas: [(0, SimpleData::Empty), (1, SimpleData::ID(NodeID::rnd()))].into(),
+            datas: [(0, SimpleData::Empty), (1, SimpleData::ID(ShardID::rnd()))].into(),
         }
     }
 
@@ -42,7 +42,7 @@ impl Demo {
 pub enum SimpleData {
     Empty,
     Text(String),
-    ID(NodeID),
+    ID(ShardID),
 }
 
 #[wasm_enum]
@@ -57,10 +57,10 @@ pub enum ActorState {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[wasm_struct]
 pub struct DatahogState {
-    pub nodes: HashMap<NodeID, Shard>,
+    pub nodes: HashMap<ShardID, Shard>,
     pub actors: HashMap<ActorID, ActorState>,
-    pub root: Option<NodeID>,
-    pub ids: Vec<NodeID>,
+    pub root: Option<ShardID>,
+    pub ids: Vec<ShardID>,
 }
 
 #[wasm_struct_impl]
@@ -71,16 +71,15 @@ impl DatahogState {
         let a0 = ActorID::rnd();
         let a1 = ActorID::rnd();
         let a2 = ActorID::rnd();
-        let root = NodeID::rnd();
+        let root = ShardID::rnd();
         state.root = Some(root.clone());
-        let n0 = NodeID::rnd();
-        let n1 = NodeID::rnd();
+        let n0 = ShardID::rnd();
+        let n1 = ShardID::rnd();
         state.ids = vec![root.clone(), n0.clone(), n1.clone()];
         for node in [
             Shard {
                 id: root.clone(),
                 title: "Root".to_string(),
-                op_version: 0,
                 data: [
                     (0, ShardData::Label("Users".into())),
                     (1, ShardData::Data(Data::Int(42.into()))),
@@ -110,47 +109,45 @@ impl DatahogState {
                     ),
                 ]
                 .into(),
-                access: ACCondition::all(&a0),
+                access: ACControl::all(&a0),
                 history: Vec::new(),
             },
             Shard {
                 id: n0,
                 title: "User1".to_string(),
-                op_version: 0,
                 data: [(
                     0,
                     ShardData::SchemaInstance {
                         schema: Link::ShardData(root.clone(), vec![3]),
-                        values: vec![[
+                        values: [
                             (0, SchemaValue::Data(Data::Text("test@example.com".into()))),
                             (1, SchemaValue::Data(Data::Text("foo".into()))),
                         ]
-                        .into()],
+                        .into(),
                         foreign: vec![],
                     },
                 )]
                 .into(),
-                access: ACCondition::all(&a1),
+                access: ACControl::all(&a1),
                 history: Vec::new(),
             },
             Shard {
                 id: n1,
                 title: "User2".to_string(),
-                op_version: 0,
                 data: [(
                     0,
                     ShardData::SchemaInstance {
                         schema: Link::ShardData(root.clone(), vec![3]),
-                        values: vec![[
+                        values: [
                             (0, SchemaValue::Data(Data::Text("test2@example.com".into()))),
                             (1, SchemaValue::Data(Data::Text("bar".into()))),
                         ]
-                        .into()],
+                        .into(),
                         foreign: vec![],
                     },
                 )]
                 .into(),
-                access: ACCondition::all(&a2),
+                access: ACControl::all(&a2),
                 history: Vec::new(),
             },
         ] {

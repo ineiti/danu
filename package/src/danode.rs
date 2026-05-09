@@ -1,6 +1,7 @@
 //! DaNode is the basic class for the typescript library.
 
 use flarch::add_translator;
+use flarch::broker::serialize_to_json;
 use flarch::data_storage::DataStorageIndexedDB;
 use flmodules::dht_storage::broker::DHTStorageIn;
 use flmodules::timer::Timer;
@@ -60,10 +61,10 @@ impl DaNode {
         let (stream, _) = self.proxy.broker
             .get_async_iterable_out_translate(Box::new(move |msg| {
                 let ProxyOut::Update(update) = msg;
-                Some(StateUpdateMsg {
+                Some(serialize_to_json(&StateUpdateMsg {
                     state: snapshot.borrow().clone(),
                     update,
-                })
+                }))
             }))
             .await?;
         Ok(StateInit { stream, state: initial })
