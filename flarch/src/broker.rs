@@ -60,6 +60,11 @@ pub mod asy {
 }
 use asy::*;
 
+#[cfg(not(target_family = "wasm"))]
+pub use crate::broker_libc::{
+    serialize_to_json, IntoJsFallback, JsValueWrapper, WasmReadableStream, WasmSignal,
+    WasmWrappable,
+};
 #[cfg(target_family = "wasm")]
 pub use crate::broker_wasm::{
     serialize_to_json, IntoJsFallback, JsValueWrapper, WasmReadableStream, WasmSignal,
