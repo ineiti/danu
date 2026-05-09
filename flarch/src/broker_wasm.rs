@@ -288,6 +288,27 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
             .await
     }
 
+    /// Like `get_async_iterable_out_translate`, but the translator returns the
+    /// un-wrapped Rust type `W: WasmWrappable` (e.g. `OISInfo`) and the helper
+    /// converts to the JS wrapper class instance internally.
+    ///
+    /// Prefer this over `_translate` when the translated value has a
+    /// `#[wasm_struct]` / `#[wasm_enum]` wrapper — the Rust signature stays
+    /// expressed in the original type, which keeps the generated TypeScript
+    /// referencing the public class name (`ReadableStream<OISInfo>`) instead
+    /// of the Rust wrapper name (`ReadableStream<WasmOISInfo>`).
+    pub async fn get_async_iterable_out_translate_wrapped<W: WasmWrappable + 'static>(
+        &mut self,
+        translate: Translate<O, W>,
+    ) -> anyhow::Result<(WasmReadableStream<W>, usize)> {
+        let (stream, pos) = self
+            .get_async_iterable_out_translate::<wasm_bindgen::JsValue>(Box::new(move |msg: O| {
+                translate(msg).map(|w| w.into_js_wrapped())
+            }))
+            .await?;
+        Ok((WasmReadableStream::from(stream), pos))
+    }
+
     /// Creates a JS `ReadableStream` over incoming (I) messages, applying a translation.
     /// Only messages for which `translate` returns `Some(W)` are enqueued.
     /// `W` can be any type that converts into `JsValue`.
@@ -361,6 +382,21 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
             .await
     }
 
+    /// Like `get_async_iterable_in_translate`, but the translator returns the
+    /// un-wrapped Rust type `W: WasmWrappable`. See
+    /// [`get_async_iterable_out_translate_wrapped`] for rationale.
+    pub async fn get_async_iterable_in_translate_wrapped<W: WasmWrappable + 'static>(
+        &mut self,
+        translate: Translate<I, W>,
+    ) -> anyhow::Result<(WasmReadableStream<W>, usize)> {
+        let (stream, pos) = self
+            .get_async_iterable_in_translate::<wasm_bindgen::JsValue>(Box::new(move |msg: I| {
+                translate(msg).map(|w| w.into_js_wrapped())
+            }))
+            .await?;
+        Ok((WasmReadableStream::from(stream), pos))
+    }
+
     /// Creates a `@preact/signals-core` `Signal` that always holds the latest
     /// outgoing (O) message, applying a translation. Messages for which
     /// `translate` returns `None` are skipped (the previous value remains).
@@ -418,6 +454,27 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
         Ok((WasmSignal::from(wasm_bindgen::JsValue::from(sig)), pos))
     }
 
+    /// Like `get_signal_out_translate`, but the translator returns the
+    /// un-wrapped Rust type `W: WasmWrappable` (e.g. `OISInfo`) and the helper
+    /// converts to the JS wrapper class instance internally.
+    ///
+    /// Prefer this over `_translate` when the translated value has a
+    /// `#[wasm_struct]` / `#[wasm_enum]` wrapper — the Rust signature stays
+    /// expressed in the original type, which keeps the generated TypeScript
+    /// referencing the public class name (`Signal<OISInfo | undefined>`)
+    /// instead of the Rust wrapper name (`Signal<WasmOISInfo | undefined>`).
+    pub async fn get_signal_out_translate_wrapped<W: WasmWrappable + 'static>(
+        &mut self,
+        translate: Translate<O, W>,
+    ) -> anyhow::Result<(WasmSignal<W>, usize)> {
+        let (sig, pos) = self
+            .get_signal_out_translate::<wasm_bindgen::JsValue>(Box::new(move |msg: O| {
+                translate(msg).map(|w| w.into_js_wrapped())
+            }))
+            .await?;
+        Ok((WasmSignal::from(wasm_bindgen::JsValue::from(sig)), pos))
+    }
+
     /// Creates a `@preact/signals-core` `Signal` that always holds the latest
     /// incoming (I) message, applying a translation. Messages for which
     /// `translate` returns `None` are skipped (the previous value remains).
@@ -464,6 +521,21 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
         let (sig, pos) = self
             .get_signal_in_translate::<wasm_bindgen::JsValue>(Box::new(|msg: I| {
                 Some(msg.into_js_wrapped())
+            }))
+            .await?;
+        Ok((WasmSignal::from(wasm_bindgen::JsValue::from(sig)), pos))
+    }
+
+    /// Like `get_signal_in_translate`, but the translator returns the
+    /// un-wrapped Rust type `W: WasmWrappable`. See
+    /// [`get_signal_out_translate_wrapped`] for rationale.
+    pub async fn get_signal_in_translate_wrapped<W: WasmWrappable + 'static>(
+        &mut self,
+        translate: Translate<I, W>,
+    ) -> anyhow::Result<(WasmSignal<W>, usize)> {
+        let (sig, pos) = self
+            .get_signal_in_translate::<wasm_bindgen::JsValue>(Box::new(move |msg: I| {
+                translate(msg).map(|w| w.into_js_wrapped())
             }))
             .await?;
         Ok((WasmSignal::from(wasm_bindgen::JsValue::from(sig)), pos))

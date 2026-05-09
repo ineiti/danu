@@ -127,23 +127,23 @@ const tests: readonly TestCase[] = [
     () => {
       const s = wasm.DatahogState.demo_nodes();
       // User1's first ShardData entry is a SchemaInstance, whose `values` field
-      // is Vec<HashMap<u32, SchemaValue>> — the case that previously made
-      // toJSON() return undefined under json_compatible().
+      // is HashMap<u32, SchemaValue> — the case that previously made toJSON()
+      // return undefined under json_compatible().
       const userNode = s.nodes.get(s.ids[1].value)!;
       const entry = userNode.data.get(0)!;
       const json = entry.toJSON() as unknown as {
         SchemaInstance: {
-          values: Array<Record<string, unknown>>;
+          values: Record<string, unknown>;
           foreign: unknown[];
         };
       };
       // No more silent undefined.
       assertEq(typeof json, "object", "toJSON returns an object");
       // Numeric HashMap keys are stringified into a plain object.
-      const firstValueMap = json.SchemaInstance.values[0];
-      assertEq(typeof firstValueMap, "object", "values[0] is an object");
+      const valueMap = json.SchemaInstance.values;
+      assertEq(typeof valueMap, "object", "values is an object");
       assertEq(
-        Object.keys(firstValueMap).sort().join(","),
+        Object.keys(valueMap).sort().join(","),
         "0,1",
         "numeric keys stringified in toJSON",
       );
@@ -162,22 +162,113 @@ const tests: readonly TestCase[] = [
   //   ['my_test_name', () => { /* assertions */ }],
 ];
 
-let failed = 0;
-for (const [name, fn] of tests) {
-  try {
-    fn();
-    console.log(`ok   ${name}`);
-  } catch (e) {
-    failed++;
-    const msg = e instanceof Error ? e.message : String(e);
-    console.error(`FAIL ${name}: ${msg}`);
+async function asyncAssert<T>(
+  actual: Promise<T>,
+  expected: T,
+  label: string,
+): Promise<void> {
+  const v = await actual;
+  if (v !== expected) {
+    throw new Error(
+      `${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(v)}`,
+    );
   }
 }
 
-if (failed === 0) {
-  console.log(`\n${tests.length} passed`);
-  process.exit(0);
-} else {
-  console.error(`\n${failed} of ${tests.length} failed`);
-  process.exit(1);
+const asyncTests: ReadonlyArray<readonly [string, () => Promise<void>]> = [
+  [
+    "result_self_ok_returns_wrapper",
+    async () => {
+      const rd = await wasm.ResultDemo.try_make("ok");
+      assertEq(rd instanceof wasm.ResultDemo, true, "instance of wrapper");
+      assertEq(rd.label, "ok", "label getter");
+    },
+  ],
+  [
+    "result_self_err_throws",
+    async () => {
+      let threw = false;
+      try {
+        await wasm.ResultDemo.try_make("");
+      } catch (e) {
+        threw = true;
+        const msg = e instanceof Error ? e.message : String(e);
+        assertEq(
+          msg.includes("label must not be empty"),
+          true,
+          "error message propagated",
+        );
+      }
+      assertEq(threw, true, "promise rejected");
+    },
+  ],
+  [
+    "result_native_ok",
+    async () => {
+      const rd = new wasm.ResultDemo({ label: "hello" });
+      await asyncAssert(rd.try_label(), "hello", "string ok");
+    },
+  ],
+  [
+    "result_native_err_throws",
+    async () => {
+      const rd = new wasm.ResultDemo({ label: "" });
+      let threw = false;
+      try {
+        await rd.try_label();
+      } catch (e) {
+        threw = true;
+      }
+      assertEq(threw, true, "promise rejected");
+    },
+  ],
+  [
+    "result_other_wrapper_ok",
+    async () => {
+      const rd = new wasm.ResultDemo({ label: "world" });
+      const demo = await rd.try_to_demo();
+      assertEq(demo instanceof wasm.Demo, true, "Demo wrapper returned");
+      assertEq(demo.name, "world", "Demo.name");
+    },
+  ],
+];
+
+async function main(): Promise<void> {
+  let failed = 0;
+  const total = tests.length + asyncTests.length;
+
+  for (const [name, fn] of tests) {
+    try {
+      fn();
+      console.log(`ok   ${name}`);
+    } catch (e) {
+      failed++;
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(`FAIL ${name}: ${msg}`);
+    }
+  }
+
+  for (const [name, fn] of asyncTests) {
+    try {
+      await fn();
+      console.log(`ok   ${name}`);
+    } catch (e) {
+      failed++;
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error(`FAIL ${name}: ${msg}`);
+    }
+  }
+
+  if (failed === 0) {
+    console.log(`\n${total} passed`);
+    process.exit(0);
+  } else {
+    console.error(`\n${failed} of ${total} failed`);
+    process.exit(1);
+  }
 }
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

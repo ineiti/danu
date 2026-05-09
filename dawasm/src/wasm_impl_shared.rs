@@ -3,8 +3,8 @@ use quote::{format_ident, quote};
 use syn::{FnArg, ImplItem, ItemImpl, Pat, ReturnType, Type};
 
 use crate::wasm_common::{
-    gen_serde_from_js, gen_serde_to_js, is_wasm_native, rust_type_to_ts, unwrap_result_js_value,
-    unwrap_wasm_readable_stream, unwrap_wasm_signal,
+    gen_into_js_wrapped, gen_serde_from_js, gen_serde_to_js, is_wasm_native, rust_type_to_ts,
+    unwrap_result, unwrap_wasm_readable_stream, unwrap_wasm_signal,
 };
 
 /// Build a path expression for `WasmXxx`, optionally prefixed by a module path.
@@ -110,11 +110,17 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                 ReturnType::Type(_, ty) => unwrap_wasm_signal(ty).is_some(),
             };
 
-            // Check if return type is Result<T, JsValue>
+            // Check if return type is Result<T, E> for any E.
             let result_ok_type = match &method.sig.output {
                 ReturnType::Default => None,
-                ReturnType::Type(_, ty) => unwrap_result_js_value(ty),
+                ReturnType::Type(_, ty) => unwrap_result(ty),
             };
+
+            // Whether the Result's Ok type is Self / TypeName — drives
+            // returning the wrapper class instead of a serde JsValue.
+            let result_ok_is_self = result_ok_type
+                .map(|ok| is_self_type(ok, &type_name))
+                .unwrap_or(false);
 
             // Build the argument conversion and forwarding
             let mut wrapper_params = Vec::new();
@@ -185,9 +191,12 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
             } else if returns_wasm_signal {
                 quote! { -> wasm_bindgen::JsValue }
             } else if result_ok_type.is_some() {
-                // Result<T, JsValue> — propagate the error; always a Result return
+                // Result<T, E> — propagate the error via `?`. The Err type
+                // must impl `Into<wasm_bindgen::JsValue>`.
                 let ok_ty = result_ok_type.unwrap();
-                if is_wasm_native(ok_ty) && !has_non_native_args {
+                if result_ok_is_self {
+                    quote! { -> Result<#wrapper_ref, wasm_bindgen::JsValue> }
+                } else if is_wasm_native(ok_ty) && !has_non_native_args {
                     quote! { -> Result<#ok_ty, wasm_bindgen::JsValue> }
                 } else {
                     quote! { -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue> }
@@ -245,17 +254,29 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                     #call.into()
                 }
             } else if let Some(ok_ty) = result_ok_type {
-                // Result<T, JsValue> — use `?` to propagate the error
-                if is_wasm_native(ok_ty) && !has_non_native_args {
+                // Result<T, E> — use `?` to propagate the error. `.map_err`
+                // funnels any `E: Into<JsValue>` through the conversion so
+                // crate-local error types (e.g. `WasmError`) work.
+                if result_ok_is_self {
                     quote! {
                         #(#arg_conversions)*
-                        #call
+                        let __result = #call.map_err(wasm_bindgen::JsValue::from)?;
+                        Ok(<#wrapper_ref as From<_>>::from(__result))
+                    }
+                } else if is_wasm_native(ok_ty) && !has_non_native_args {
+                    quote! {
+                        #(#arg_conversions)*
+                        #call.map_err(wasm_bindgen::JsValue::from)
                     }
                 } else {
-                    let to_js = gen_serde_to_js(quote! { __result });
+                    // Non-native, non-Self ok type: use JsValueWrapper so types
+                    // with a `#[wasm_struct]`/`#[wasm_enum]` wrapper are
+                    // returned as wrapper class instances rather than plain
+                    // serde objects.
+                    let to_js = gen_into_js_wrapped(quote! { (&__result) }, ok_ty);
                     quote! {
                         #(#arg_conversions)*
-                        let __result = #call?;
+                        let __result = #call.map_err(wasm_bindgen::JsValue::from)?;
                         Ok(#to_js)
                     }
                 }
@@ -326,14 +347,23 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                 )
             {
                 // Non-native, non-self return — annotate with the TS type
-                let ts_ret = if let Some(ok_ty) = result_ok_type {
+                let ts_ret = if result_ok_is_self {
+                    name_str.clone()
+                } else if let Some(ok_ty) = result_ok_type {
                     rust_type_to_ts(ok_ty)
                 } else if let ReturnType::Type(_, ty) = &method.sig.output {
                     rust_type_to_ts(ty)
                 } else {
                     unreachable!()
                 };
-                quote! { #[wasm_bindgen(unchecked_return_type = #ts_ret)] }
+                // `void` is a JS keyword and rejected by wasm-bindgen's
+                // `unchecked_return_type`. Skip the annotation so wasm-bindgen
+                // infers the default `Promise<void>` / `void` itself.
+                if ts_ret == "void" {
+                    quote! {}
+                } else {
+                    quote! { #[wasm_bindgen(unchecked_return_type = #ts_ret)] }
+                }
             } else {
                 quote! {}
             };

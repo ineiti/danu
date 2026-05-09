@@ -475,31 +475,21 @@ pub fn unwrap_wasm_signal(ty: &Type) -> Option<&Type> {
     None
 }
 
-/// If the type is `Result<T, JsValue>` or `Result<T, wasm_bindgen::JsValue>`,
-/// return the inner ok type `T`. Returns `None` for any other type.
-pub fn unwrap_result_js_value(ty: &Type) -> Option<&Type> {
+/// If the type is `Result<T, E>` (with either one or two generic args — the
+/// single-arg form covers crate-local `Result<T>` aliases), return the inner
+/// ok type `T`. Returns `None` for any other type.
+///
+/// The Err type is intentionally not inspected: error propagation in the
+/// generated wrapper relies on `E: Into<wasm_bindgen::JsValue>`, which is the
+/// caller's responsibility to provide.
+pub fn unwrap_result(ty: &Type) -> Option<&Type> {
     if let Type::Path(tp) = ty {
         let seg = tp.path.segments.last()?;
         if seg.ident == "Result" {
             if let syn::PathArguments::AngleBracketed(ab) = &seg.arguments {
-                let args: Vec<_> = ab.args.iter().collect();
-                if args.len() == 2 {
-                    // Check err type is JsValue
-                    if let syn::GenericArgument::Type(err_ty) = &args[1] {
-                        let is_js_value = if let Type::Path(ep) = err_ty {
-                            ep.path
-                                .segments
-                                .last()
-                                .map(|s| s.ident == "JsValue")
-                                .unwrap_or(false)
-                        } else {
-                            false
-                        };
-                        if is_js_value {
-                            if let syn::GenericArgument::Type(ok_ty) = &args[0] {
-                                return Some(ok_ty);
-                            }
-                        }
+                for arg in &ab.args {
+                    if let syn::GenericArgument::Type(ok_ty) = arg {
+                        return Some(ok_ty);
                     }
                 }
             }

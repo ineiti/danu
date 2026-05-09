@@ -5,6 +5,39 @@ use datahog_base::structs::{
 use dawasm::{wasm_enum, wasm_struct, wasm_struct_impl};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use wasm_bindgen::JsValue;
+
+/// Test-local error type that converts From<&str>, From<String>, From<anyhow>
+/// and Into<JsValue> — the surface the `#[wasm_struct_impl]` macro relies on
+/// for generic `Result<T, E>` propagation.
+#[derive(Debug)]
+pub struct TestError(pub String);
+
+impl From<&str> for TestError {
+    fn from(s: &str) -> Self {
+        TestError(s.to_string())
+    }
+}
+
+impl From<String> for TestError {
+    fn from(s: String) -> Self {
+        TestError(s)
+    }
+}
+
+impl From<anyhow::Error> for TestError {
+    fn from(e: anyhow::Error) -> Self {
+        TestError(format!("{e:?}"))
+    }
+}
+
+impl From<TestError> for JsValue {
+    fn from(e: TestError) -> Self {
+        JsValue::from_str(&e.0)
+    }
+}
+
+pub type Result<T, E = TestError> = core::result::Result<T, E>;
 
 #[wasm_struct]
 #[derive(Clone, Serialize, Deserialize)]
@@ -34,6 +67,44 @@ impl Demo {
             name: new_name,
             datas: HashMap::new(),
         }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[wasm_struct]
+pub struct ResultDemo {
+    pub label: String,
+}
+
+#[wasm_struct_impl]
+impl ResultDemo {
+    /// `Result<Self, E>` — should generate `Promise<ResultDemo>` in TS,
+    /// throwing on error.
+    pub async fn try_make(label: String) -> Result<Self> {
+        if label.is_empty() {
+            return Err("label must not be empty".into());
+        }
+        Ok(ResultDemo { label })
+    }
+
+    /// Native ok type — should generate `Promise<string>` in TS.
+    pub async fn try_label(&self) -> Result<String> {
+        if self.label.is_empty() {
+            return Err("no label".into());
+        }
+        Ok(self.label.clone())
+    }
+
+    /// Non-native, non-Self ok type — should generate `Promise<Demo>` in TS.
+    pub async fn try_to_demo(&self) -> Result<Demo> {
+        if self.label.is_empty() {
+            return Err("no label".into());
+        }
+        Ok(Demo {
+            id: 0,
+            name: self.label.clone(),
+            datas: HashMap::new(),
+        })
     }
 }
 

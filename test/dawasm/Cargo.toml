@@ -10,6 +10,7 @@ license = "MIT OR Apache-2.0"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+anyhow = "1"
 dawasm = { path = "../../dawasm" }
 flarch = { path = "../../flarch" }
 wasm-bindgen = { version = "0.2", features = ["serde-serialize"] }
