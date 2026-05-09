@@ -1,6 +1,8 @@
 // pub mod broker;
 pub mod broker;
 pub mod broker_macros;
+#[cfg(target_family = "wasm")]
+pub mod broker_wasm;
 pub mod data_storage;
 pub mod nodeids;
 pub mod tasks;
