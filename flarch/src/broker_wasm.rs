@@ -151,7 +151,7 @@ fn stringify_key(key: &wasm_bindgen::JsValue) -> wasm_bindgen::JsValue {
 ///
 /// ```rust,ignore
 /// pub async fn get_stream(&mut self) -> WasmReadableStream<MyMsg> {
-///     self.broker.get_async_iterable_out().await.unwrap().0.into()
+///     self.broker.get_async_iterable_out().await.unwrap().0
 /// }
 /// ```
 pub struct WasmReadableStream<T> {
@@ -280,12 +280,14 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
     /// produces typed objects with methods (not plain serde objects).
     pub async fn get_async_iterable_out(
         &mut self,
-    ) -> anyhow::Result<(web_sys::ReadableStream, usize)>
+    ) -> anyhow::Result<(WasmReadableStream<O>, usize)>
     where
         O: WasmWrappable + 'static,
     {
-        self.get_async_iterable_out_translate(Box::new(|msg: O| Some(msg.into_js_wrapped())))
-            .await
+        let (stream, pos) = self
+            .get_async_iterable_out_translate(Box::new(|msg: O| Some(msg.into_js_wrapped())))
+            .await?;
+        Ok((WasmReadableStream::from(stream), pos))
     }
 
     /// Like `get_async_iterable_out_translate`, but the translator returns the
@@ -374,12 +376,14 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
     /// ```
     pub async fn get_async_iterable_in(
         &mut self,
-    ) -> anyhow::Result<(web_sys::ReadableStream, usize)>
+    ) -> anyhow::Result<(WasmReadableStream<I>, usize)>
     where
         I: WasmWrappable + 'static,
     {
-        self.get_async_iterable_in_translate(Box::new(|msg: I| Some(msg.into_js_wrapped())))
-            .await
+        let (stream, pos) = self
+            .get_async_iterable_in_translate(Box::new(|msg: I| Some(msg.into_js_wrapped())))
+            .await?;
+        Ok((WasmReadableStream::from(stream), pos))
     }
 
     /// Like `get_async_iterable_in_translate`, but the translator returns the

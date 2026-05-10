@@ -122,6 +122,13 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                 .map(|ok| is_self_type(ok, &type_name))
                 .unwrap_or(false);
 
+            // Whether the Result's Ok type is WasmReadableStream<T> /
+            // WasmSignal<T> — drives unwrapping to web_sys::ReadableStream /
+            // wasm_bindgen::JsValue inside the Ok arm.
+            let result_ok_readable_stream =
+                result_ok_type.and_then(unwrap_wasm_readable_stream);
+            let result_ok_wasm_signal = result_ok_type.and_then(unwrap_wasm_signal);
+
             // Build the argument conversion and forwarding
             let mut wrapper_params = Vec::new();
             let mut forward_args = Vec::new();
@@ -196,6 +203,10 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                 let ok_ty = result_ok_type.unwrap();
                 if result_ok_is_self {
                     quote! { -> Result<#wrapper_ref, wasm_bindgen::JsValue> }
+                } else if result_ok_readable_stream.is_some() {
+                    quote! { -> Result<web_sys::ReadableStream, wasm_bindgen::JsValue> }
+                } else if result_ok_wasm_signal.is_some() {
+                    quote! { -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue> }
                 } else if is_wasm_native(ok_ty) && !has_non_native_args {
                     quote! { -> Result<#ok_ty, wasm_bindgen::JsValue> }
                 } else {
@@ -262,6 +273,14 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                         #(#arg_conversions)*
                         let __result = #call.map_err(wasm_bindgen::JsValue::from)?;
                         Ok(<#wrapper_ref as From<_>>::from(__result))
+                    }
+                } else if result_ok_readable_stream.is_some() || result_ok_wasm_signal.is_some() {
+                    // Result<WasmReadableStream<T>, _> / Result<WasmSignal<T>, _>:
+                    // unwrap via Into into the underlying JS-native type.
+                    quote! {
+                        #(#arg_conversions)*
+                        let __result = #call.map_err(wasm_bindgen::JsValue::from)?;
+                        Ok(__result.into())
                     }
                 } else if is_wasm_native(ok_ty) && !has_non_native_args {
                     quote! {
