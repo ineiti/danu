@@ -1,5 +1,5 @@
 use datahog_base::structs::{
-    ACControl, ActorID, Data, DataType, EdgeKind, Link, SchemaField, SchemaValue, Shard, ShardData,
+    AuthID, AuthVerbs, Data, DataType, EdgeKind, Link, SchemaField, SchemaValue, Shard, ShardData,
     ShardID, Validity,
 };
 use dawasm::{wasm_enum, wasm_struct, wasm_struct_impl};
@@ -129,7 +129,7 @@ pub enum ActorState {
 #[wasm_struct]
 pub struct DatahogState {
     pub nodes: HashMap<ShardID, Shard>,
-    pub actors: HashMap<ActorID, ActorState>,
+    pub actors: HashMap<AuthID, ActorState>,
     pub root: Option<ShardID>,
     pub ids: Vec<ShardID>,
 }
@@ -139,9 +139,9 @@ impl DatahogState {
     pub fn demo_nodes() -> DatahogState {
         let mut state = DatahogState::default();
 
-        let a0 = ActorID::rnd();
-        let a1 = ActorID::rnd();
-        let a2 = ActorID::rnd();
+        let a0 = AuthID::rnd();
+        let a1 = AuthID::rnd();
+        let a2 = AuthID::rnd();
         let root = ShardID::rnd();
         state.root = Some(root.clone());
         let n0 = ShardID::rnd();
@@ -180,7 +180,7 @@ impl DatahogState {
                     ),
                 ]
                 .into(),
-                access: ACControl::all(&a0),
+                access: AuthVerbs::all(&a0),
                 history: Vec::new(),
             },
             Shard {
@@ -199,7 +199,7 @@ impl DatahogState {
                     },
                 )]
                 .into(),
-                access: ACControl::all(&a1),
+                access: AuthVerbs::all(&a1),
                 history: Vec::new(),
             },
             Shard {
@@ -218,7 +218,7 @@ impl DatahogState {
                     },
                 )]
                 .into(),
-                access: ACControl::all(&a2),
+                access: AuthVerbs::all(&a2),
                 history: Vec::new(),
             },
         ] {

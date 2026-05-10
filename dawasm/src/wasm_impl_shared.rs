@@ -125,8 +125,7 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
             // Whether the Result's Ok type is WasmReadableStream<T> /
             // WasmSignal<T> — drives unwrapping to web_sys::ReadableStream /
             // wasm_bindgen::JsValue inside the Ok arm.
-            let result_ok_readable_stream =
-                result_ok_type.and_then(unwrap_wasm_readable_stream);
+            let result_ok_readable_stream = result_ok_type.and_then(unwrap_wasm_readable_stream);
             let result_ok_wasm_signal = result_ok_type.and_then(unwrap_wasm_signal);
 
             // Build the argument conversion and forwarding
@@ -408,7 +407,7 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                 #[doc(hidden)]
                 mod #mod_name {
                     // Inherit the outer module's `use`s so wrapped method bodies
-                    // can reference the original type (e.g. `ACCondition::accept`)
+                    // can reference the original type (e.g. `AuthCondition::accept`)
                     // and any other items they depend on.
                     use super::*;
                     use #p::#wrapper_name;

@@ -283,8 +283,7 @@ pub fn gen_into_js_wrapped(expr: TokenStream, ty: &Type) -> TokenStream {
             .enumerate()
             .map(|(i, elem_ty)| {
                 let idx = syn::Index::from(i);
-                let elem_wrapped =
-                    gen_into_js_wrapped(quote! { (&__tup.#idx) }, elem_ty);
+                let elem_wrapped = gen_into_js_wrapped(quote! { (&__tup.#idx) }, elem_ty);
                 quote! { __arr.push(&#elem_wrapped); }
             })
             .collect();
@@ -320,8 +319,7 @@ fn gen_map_key_to_js(expr: TokenStream, ty: &Type) -> TokenStream {
         let ident = tp.path.segments.last().unwrap().ident.to_string();
         match ident.as_str() {
             "String" => return quote! { wasm_bindgen::JsValue::from_str(#expr) },
-            "u8" | "u16" | "u32" | "i8" | "i16" | "i32" | "f32" | "f64" | "usize"
-            | "isize" => {
+            "u8" | "u16" | "u32" | "i8" | "i16" | "i32" | "f32" | "f64" | "usize" | "isize" => {
                 return quote! { wasm_bindgen::JsValue::from_f64(*#expr as f64) };
             }
             _ => {}
@@ -387,7 +385,7 @@ fn is_external_serde_type(ty: &Type) -> bool {
 /// If the incoming JsValue is a wasm_bindgen wrapper object (i.e. it has a
 /// `toJSON()` method), the method is called first to obtain a serde-compatible
 /// plain JS value before deserialization.  This allows callers to pass wrapper
-/// class instances (e.g. `WasmActorID`) wherever the macro-generated code
+/// class instances (e.g. `WasmAuthID`) wherever the macro-generated code
 /// expects a serde-deserializable value.
 pub fn gen_serde_from_js(expr: TokenStream, ty: &Type) -> TokenStream {
     quote! {
