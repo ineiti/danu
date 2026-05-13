@@ -4,7 +4,7 @@ use syn::{FnArg, ImplItem, ItemImpl, Pat, ReturnType, Type};
 
 use crate::wasm_common::{
     gen_into_js_wrapped, gen_serde_from_js, gen_serde_to_js, is_wasm_native, rust_type_to_ts,
-    unwrap_result, unwrap_wasm_readable_stream, unwrap_wasm_signal,
+    unwrap_option, unwrap_result, unwrap_wasm_readable_stream, unwrap_wasm_signal,
 };
 
 /// Build a path expression for `WasmXxx`, optionally prefixed by a module path.
@@ -116,6 +116,20 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                 ReturnType::Type(_, ty) => unwrap_result(ty),
             };
 
+            // Check if return type is Option<T> (only when not already a Result).
+            // Option<T> is mapped to `T | null` in TS, and the body emits the
+            // wrapper class instance via JsValueWrapper when Some, or
+            // JsValue::NULL when None — so callers get a real wrapper instance
+            // (with methods) on the Some side, not a plain serde object.
+            let option_inner_type = if result_ok_type.is_some() {
+                None
+            } else {
+                match &method.sig.output {
+                    ReturnType::Default => None,
+                    ReturnType::Type(_, ty) => unwrap_option(ty),
+                }
+            };
+
             // Whether the Result's Ok type is Self / TypeName — drives
             // returning the wrapper class instead of a serde JsValue.
             let result_ok_is_self = result_ok_type
@@ -211,6 +225,14 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                 } else {
                     quote! { -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue> }
                 }
+            } else if option_inner_type.is_some() {
+                // Option<T> — `Some(v)` → wrapper instance, `None` → JsValue::NULL.
+                // Combined with non-native args (which use `?`), wrap in Result.
+                if has_non_native_args {
+                    quote! { -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue> }
+                } else {
+                    quote! { -> wasm_bindgen::JsValue }
+                }
             } else {
                 match &method.sig.output {
                     ReturnType::Default => {
@@ -296,6 +318,27 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                         #(#arg_conversions)*
                         let __result = #call.map_err(wasm_bindgen::JsValue::from)?;
                         Ok(#to_js)
+                    }
+                }
+            } else if let Some(inner_ty) = option_inner_type {
+                // Option<T>: wrap Some via JsValueWrapper (so wrapper classes
+                // surface with their methods), and emit JsValue::NULL for None.
+                let to_js = gen_into_js_wrapped(quote! { (&__inner) }, inner_ty);
+                let js_value = quote! {
+                    match #call {
+                        Some(__inner) => #to_js,
+                        None => wasm_bindgen::JsValue::NULL,
+                    }
+                };
+                if has_non_native_args {
+                    quote! {
+                        #(#arg_conversions)*
+                        Ok(#js_value)
+                    }
+                } else {
+                    quote! {
+                        #(#arg_conversions)*
+                        #js_value
                     }
                 }
             } else {

@@ -473,6 +473,24 @@ pub fn unwrap_wasm_signal(ty: &Type) -> Option<&Type> {
     None
 }
 
+/// If the type is `Option<T>`, return the inner type `T`. Returns `None` for
+/// any other type.
+pub fn unwrap_option(ty: &Type) -> Option<&Type> {
+    if let Type::Path(tp) = ty {
+        let seg = tp.path.segments.last()?;
+        if seg.ident == "Option" {
+            if let syn::PathArguments::AngleBracketed(ab) = &seg.arguments {
+                for arg in &ab.args {
+                    if let syn::GenericArgument::Type(inner) = arg {
+                        return Some(inner);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// If the type is `Result<T, E>` (with either one or two generic args — the
 /// single-arg form covers crate-local `Result<T>` aliases), return the inner
 /// ok type `T`. Returns `None` for any other type.
