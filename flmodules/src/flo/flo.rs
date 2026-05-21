@@ -1,8 +1,8 @@
 use std::any::type_name;
 
 use bytes::Bytes;
-use flarch::nodeids::U256;
 use dawasm::wasm_struct;
+use flarch::nodeids::U256;
 use flmacro::{AsU256, VersionedSerde};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_with::{hex::Hex, serde_as};
@@ -602,7 +602,7 @@ impl<T: Serialize + DeserializeOwned + Clone> From<&FloWrapper<T>> for Flo {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use std::error::Error;
 
     use flarch::start_logging_filter_level;

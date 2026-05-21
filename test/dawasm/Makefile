@@ -19,4 +19,4 @@ run: ${ts_out}
 	node run/main.js
 
 clean:
-	rm -rf static target run/main.js run/node_modules
+	rm -rf static target run/main.js run/node_modules pkg

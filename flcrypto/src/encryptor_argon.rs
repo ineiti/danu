@@ -6,7 +6,7 @@ use rand::RngCore;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use x25519_dalek::{PublicKey, StaticSecret};
 
-use crate::encryptor::{Decryptor, Encryptor, EncryptorID, EncryptorTrait, DecryptorTrait};
+use crate::encryptor::{Decryptor, DecryptorTrait, Encryptor, EncryptorID, EncryptorTrait};
 use crate::encryptor_x25519::{x25519_decrypt, x25519_encrypt};
 
 /// Parameters for Argon2id KDF.
@@ -31,7 +31,11 @@ impl Default for Argon2KdfParams {
 impl Argon2KdfParams {
     /// Minimal parameters for use in tests only — do not use in production.
     pub fn testing() -> Self {
-        Self { m_cost: 8, t_cost: 1, p_cost: 1 }
+        Self {
+            m_cost: 8,
+            t_cost: 1,
+            p_cost: 1,
+        }
     }
 }
 
@@ -63,7 +67,12 @@ impl DecryptorArgon {
         let key_bytes = derive_key(password, &salt, &argon_params)?;
         let secret = StaticSecret::from(key_bytes);
         let public = PublicKey::from(&secret);
-        Ok(Decryptor::Argon(Self { salt, argon_params, secret, public }))
+        Ok(Decryptor::Argon(Self {
+            salt,
+            argon_params,
+            secret,
+            public,
+        }))
     }
 
     /// Create a new decryptor with a random salt. Returns `(Decryptor, salt)`.
@@ -143,7 +152,12 @@ impl<'de> Deserialize<'de> for DecryptorArgon {
         // The decryptor cannot decrypt without re-deriving from password.
         let secret = StaticSecret::from([0u8; 32]);
         let public = PublicKey::from(pub_arr);
-        Ok(Self { salt, argon_params: raw.argon_params, secret, public })
+        Ok(Self {
+            salt,
+            argon_params: raw.argon_params,
+            secret,
+            public,
+        })
     }
 }
 
@@ -215,7 +229,11 @@ impl<'de> Deserialize<'de> for EncryptorArgon {
         let pub_arr: [u8; 32] = pub_bytes
             .try_into()
             .map_err(|_| D::Error::custom("Invalid public key length"))?;
-        Ok(Self { salt, argon_params: raw.argon_params, public: PublicKey::from(pub_arr) })
+        Ok(Self {
+            salt,
+            argon_params: raw.argon_params,
+            public: PublicKey::from(pub_arr),
+        })
     }
 }
 
@@ -235,7 +253,7 @@ fn derive_key(
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
 
     #[test]

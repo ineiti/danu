@@ -2,8 +2,8 @@ use std::{collections::HashMap, fmt::Display};
 
 use async_recursion::async_recursion;
 use bytes::Bytes;
-use flarch::nodeids::U256;
 use dawasm::wasm_struct;
+use flarch::nodeids::U256;
 use flmacro::AsU256;
 use serde::{Deserialize, Serialize};
 
@@ -378,7 +378,7 @@ impl BadgeLink {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use flarch::{start_logging_filter, start_logging_filter_level};
 
     use crate::signer_ed25519::SignerEd25519;

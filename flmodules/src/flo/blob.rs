@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use bytes::Bytes;
+use dawasm::wasm_struct;
 use flarch::nodeids::U256;
 use flcrypto::{access::Condition, signer::Signer};
-use dawasm::wasm_struct;
 use flmacro::AsU256;
 use serde::{Deserialize, Serialize};
 
@@ -339,7 +339,7 @@ pub trait BlobPathFamily: BlobPath + BlobFamily {}
 impl<T: BlobPath + BlobFamily> BlobPathFamily for T {}
 
 #[cfg(test)]
-mod test {
+mod tests {
     use flcrypto::access::Condition;
 
     use crate::{flo::crypto::FloBadge, testing::wallet::Wallet};

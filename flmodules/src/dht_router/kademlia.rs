@@ -556,7 +556,7 @@ impl fmt::Display for KNode {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use std::{iter::once, str::FromStr};
 
     use flarch::{

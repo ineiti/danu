@@ -90,7 +90,7 @@ impl SubsystemHandler<SimpleIn, SimpleOut> for Simple {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
 
     #[tokio::test]

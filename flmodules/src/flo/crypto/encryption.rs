@@ -169,7 +169,7 @@ fn gen_sym_key() -> [u8; 32] {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
     use flcrypto::{
         access::Condition, encryptor::DecryptorTrait, encryptor_x25519::DecryptorX25519,
@@ -199,8 +199,7 @@ mod test {
         let realm = RealmID::rnd();
         let plaintext = b"hello encrypted flo";
 
-        let flo_enc =
-            FloEncrypted::new(realm, cond, &[enc], plaintext, Bytes::new(), &[&signer])?;
+        let flo_enc = FloEncrypted::new(realm, cond, &[enc], plaintext, Bytes::new(), &[&signer])?;
 
         let recovered = flo_enc.decrypt(&dec)?;
         assert_eq!(recovered.as_ref(), plaintext);
@@ -214,8 +213,7 @@ mod test {
         let realm = RealmID::rnd();
         let clear = Bytes::from("public metadata");
 
-        let flo_enc =
-            FloEncrypted::new(realm, cond, &[enc], b"secret", clear.clone(), &[&signer])?;
+        let flo_enc = FloEncrypted::new(realm, cond, &[enc], b"secret", clear.clone(), &[&signer])?;
 
         assert_eq!(flo_enc.cache().clear, clear);
         Ok(())
@@ -228,8 +226,7 @@ mod test {
         let (signer, cond) = make_signer_cond();
         let realm = RealmID::rnd();
 
-        let flo_enc =
-            FloEncrypted::new(realm, cond, &[enc], b"secret", Bytes::new(), &[&signer])?;
+        let flo_enc = FloEncrypted::new(realm, cond, &[enc], b"secret", Bytes::new(), &[&signer])?;
 
         assert!(flo_enc.decrypt(&dec_wrong).is_err());
         Ok(())

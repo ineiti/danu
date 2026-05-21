@@ -68,7 +68,7 @@ const tests: readonly TestCase[] = [
       for (const [key, value] of a.datas) {
         console.log(key, value.toJSON());
       }
-      const b = wasm.DatahogState.demo_nodes();
+      const b = wasm.TestState.demo_nodes();
       const id0 = b.ids[0];
       assertEq(b.nodes.has(id0.value), true, "nodes lookup by NodeIDValue");
       for (const [key, value] of b.nodes) {
@@ -113,7 +113,7 @@ const tests: readonly TestCase[] = [
   [
     "map_with_complex_key_roundtrips",
     () => {
-      const s = wasm.DatahogState.demo_nodes();
+      const s = wasm.TestState.demo_nodes();
       const id = s.ids[0];
       assertEq(typeof id.value, "string", "NodeIDValue is a string");
       const node = s.nodes.get(id.value);
@@ -125,7 +125,7 @@ const tests: readonly TestCase[] = [
   [
     "toJSON_flattens_numeric_keyed_maps_to_objects",
     () => {
-      const s = wasm.DatahogState.demo_nodes();
+      const s = wasm.TestState.demo_nodes();
       // User1's first ShardData entry is a SchemaInstance, whose `values` field
       // is HashMap<u32, SchemaValue> — the case that previously made toJSON()
       // return undefined under json_compatible().

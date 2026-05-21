@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
+use dawasm::wasm_struct;
 use flarch::nodeids::U256;
 use flcrypto::{access::Condition, signer::Signer};
-use dawasm::wasm_struct;
 use flmacro::AsU256;
 use serde::{Deserialize, Serialize};
 
@@ -100,7 +100,7 @@ impl Default for RealmID {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use flarch::start_logging_filter_level;
     use flcrypto::{signer::SignerTrait, signer_ed25519::SignerEd25519, tofrombytes::ToFromBytes};
 

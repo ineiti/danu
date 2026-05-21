@@ -99,7 +99,7 @@ impl Persistent {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use flarch::{data_storage::DataStorageTemp, nodeids::NodeID};
 
     use crate::{

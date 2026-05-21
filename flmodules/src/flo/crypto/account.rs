@@ -9,8 +9,8 @@ use flcrypto::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    encryption::EncryptedData,
     super::{flo::FloWrapper, realm::RealmID},
+    encryption::EncryptedData,
 };
 
 /// The data stored in a `FloAccount` Flo — public fields plus the encrypted secrets.
@@ -226,7 +226,7 @@ fn secrets_encryptors(secrets: &AccountSecrets) -> anyhow::Result<Vec<Encryptor>
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
     use flcrypto::{
         encryptor::{DecryptorTrait, EncryptorTrait},

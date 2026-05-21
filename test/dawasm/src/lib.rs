@@ -1,6 +1,8 @@
-use datahog_base::structs::{
-    AuthID, AuthVerbs, Data, DataType, EdgeKind, Link, SchemaField, SchemaValue, Shard, ShardData,
-    ShardID, Validity,
+mod structs;
+
+use crate::structs::{
+    AuthID, AuthVerbs, Data, DataType, EdgeKind, Link, SchemaField, SchemaInstance, SchemaValue,
+    Shard, ShardData, ShardID, Validity,
 };
 use dawasm::{wasm_enum, wasm_struct, wasm_struct_impl};
 use serde::{Deserialize, Serialize};
@@ -127,7 +129,7 @@ pub enum ActorState {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[wasm_struct]
-pub struct DatahogState {
+pub struct TestState {
     pub nodes: HashMap<ShardID, Shard>,
     pub actors: HashMap<AuthID, ActorState>,
     pub root: Option<ShardID>,
@@ -135,9 +137,9 @@ pub struct DatahogState {
 }
 
 #[wasm_struct_impl]
-impl DatahogState {
-    pub fn demo_nodes() -> DatahogState {
-        let mut state = DatahogState::default();
+impl TestState {
+    pub fn demo_nodes() -> TestState {
+        let mut state = TestState::default();
 
         let a0 = AuthID::rnd();
         let a1 = AuthID::rnd();
@@ -153,7 +155,6 @@ impl DatahogState {
                 title: "Root".to_string(),
                 data: [
                     (0, ShardData::Label("Users".into())),
-                    (1, ShardData::Data(Data::Int(42.into()))),
                     (
                         2,
                         ShardData::Edge {
@@ -181,14 +182,14 @@ impl DatahogState {
                 ]
                 .into(),
                 access: AuthVerbs::all(&a0),
-                history: Vec::new(),
+                modification: 0,
             },
             Shard {
                 id: n0,
                 title: "User1".to_string(),
                 data: [(
                     0,
-                    ShardData::SchemaInstance {
+                    ShardData::SchemaInstance(SchemaInstance {
                         schema: Link::ShardData(root.clone(), vec![3]),
                         values: [
                             (0, SchemaValue::Data(Data::Text("test@example.com".into()))),
@@ -196,18 +197,18 @@ impl DatahogState {
                         ]
                         .into(),
                         foreign: vec![],
-                    },
+                    }),
                 )]
                 .into(),
                 access: AuthVerbs::all(&a1),
-                history: Vec::new(),
+                modification: 0,
             },
             Shard {
                 id: n1,
                 title: "User2".to_string(),
                 data: [(
                     0,
-                    ShardData::SchemaInstance {
+                    ShardData::SchemaInstance(SchemaInstance {
                         schema: Link::ShardData(root.clone(), vec![3]),
                         values: [
                             (0, SchemaValue::Data(Data::Text("test2@example.com".into()))),
@@ -215,11 +216,11 @@ impl DatahogState {
                         ]
                         .into(),
                         foreign: vec![],
-                    },
+                    }),
                 )]
                 .into(),
                 access: AuthVerbs::all(&a2),
-                history: Vec::new(),
+                modification: 0,
             },
         ] {
             state.nodes.insert(node.id.clone(), node);

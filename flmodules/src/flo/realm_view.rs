@@ -546,7 +546,7 @@ impl RealmViewBuilder {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use std::{collections::HashMap, str::FromStr};
 
     use flarch::{broker::Broker, data_storage::DataStorageTemp, nodeids::NodeID};

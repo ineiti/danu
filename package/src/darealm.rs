@@ -79,7 +79,8 @@ impl RealmObserver {
         // TODO: Add different FloWrapper types like FloBlobPage, FloBlobTag, FloBlobRealm
         let id_cell = std::rc::Rc::new(std::cell::Cell::new(0usize));
         let id_cell_clone = id_cell.clone();
-        let (stream, id) = self.intern
+        let (stream, id) = self
+            .intern
             .get_async_iterable_out_translate(Box::new(move |msg| match msg {
                 InternOut::Stream(out_id, fbp) if out_id == id_cell_clone.get() => {
                     flo::FloWrapper::<T>::try_from(fbp)
@@ -306,7 +307,7 @@ impl FloIDPath {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use std::collections::HashMap;
 
     use bytes::Bytes;

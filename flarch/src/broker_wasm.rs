@@ -20,6 +20,15 @@ pub trait WasmWrappable: Sized {
     fn into_js_wrapped(self) -> wasm_bindgen::JsValue;
 }
 
+impl<T> WasmWrappable for T
+where
+    T: Into<wasm_bindgen::JsValue>,
+{
+    fn into_js_wrapped(self) -> wasm_bindgen::JsValue {
+        self.into()
+    }
+}
+
 /// Helper for converting Rust values to `JsValue` with automatic wrapper
 /// detection.
 ///

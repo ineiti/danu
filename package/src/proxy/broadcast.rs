@@ -173,7 +173,7 @@ impl TabID {
 }
 
 #[cfg(test)]
-pub mod test {
+pub mod tests {
     use std::collections::HashMap;
 
     use flarch::broker::Broker;

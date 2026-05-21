@@ -89,7 +89,7 @@ pub struct ResponseStatus {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     // use tokio::sync::mpsc::channel;
 
     // use super::*;

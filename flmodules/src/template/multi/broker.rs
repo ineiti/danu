@@ -81,7 +81,7 @@ impl Multi {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use flarch::nodeids::NodeID;
 
     use crate::{

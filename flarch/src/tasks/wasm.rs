@@ -123,7 +123,7 @@ pub async fn wait(dur: Duration) {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
     use futures::stream::StreamExt;
 

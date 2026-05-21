@@ -191,7 +191,7 @@ fn derive_aes_key(shared_secret: &[u8]) -> Key<Aes256Gcm> {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
 
     #[test]

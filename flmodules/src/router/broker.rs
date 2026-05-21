@@ -164,7 +164,7 @@ impl SubsystemHandler<InternIn, InternOut> for RouterNetwork {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use flarch::{nodeids::NodeID, start_logging_filter_level};
 
     use crate::nodeconfig::NodeConfig;

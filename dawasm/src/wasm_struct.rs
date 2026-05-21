@@ -327,7 +327,7 @@ fn gen_tuple_struct(
 
                     #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toString")]
                     pub fn to_js_string(&self) -> String {
-                        let js_val = #to_js;
+                        let js_val: wasm_bindgen::JsValue = #to_js;
                         js_val.as_string().unwrap_or_else(|| format!("{:?}", js_val))
                     }
 

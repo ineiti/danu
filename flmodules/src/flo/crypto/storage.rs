@@ -1,8 +1,6 @@
 use flarch::data_storage::DataStorage;
 use flcrypto::{
-    encryptor::Decryptor,
-    encryptor_x25519::DecryptorX25519,
-    signer::Signer,
+    encryptor::Decryptor, encryptor_x25519::DecryptorX25519, signer::Signer,
     signer_ed25519::SignerEd25519,
 };
 use serde::{Deserialize, Serialize};
@@ -63,7 +61,7 @@ impl CryptoStorage {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
     use flarch::data_storage::DataStorageTemp;
     use flcrypto::encryptor::DecryptorTrait;

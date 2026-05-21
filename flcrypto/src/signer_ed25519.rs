@@ -1,8 +1,8 @@
+use base64::prelude::*;
 use bytes::Bytes;
 use ed25519_dalek::ed25519::signature::SignerMut;
 use rand::rngs::OsRng;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use base64::prelude::*;
 
 use crate::signer::{SignerTrait, VerifierTrait};
 
@@ -79,8 +79,9 @@ where
 
 impl VerifierTrait for VerifierEd25519 {
     fn verify(&self, msg: &Bytes, sig: &Signature) -> anyhow::Result<()> {
-        let s: ed25519_dalek::Signature =
-            TryInto::<[u8; 64]>::try_into(sig.bytes().as_ref()).unwrap().into();
+        let s: ed25519_dalek::Signature = TryInto::<[u8; 64]>::try_into(sig.bytes().as_ref())
+            .unwrap()
+            .into();
         match self.verifier.verify_strict(msg, &s) {
             Ok(_) => Ok(()),
             Err(_) => Err(SignerError::SignatureMessageMismatch.into()),
@@ -96,7 +97,7 @@ impl VerifierTrait for VerifierEd25519 {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
 
     #[test]

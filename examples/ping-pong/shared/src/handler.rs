@@ -122,7 +122,7 @@ impl SubsystemHandler<PingPongIn, PingPongOut> for PingPong {
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use std::time::Duration;
 
     use flarch::{broker::Destination, start_logging};
