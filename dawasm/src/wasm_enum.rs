@@ -2,7 +2,9 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Fields, ItemEnum};
 
-use crate::wasm_common::{is_simple_enum, is_wasm_native, variant_value_ts};
+use crate::wasm_common::{
+    is_simple_enum, is_wasm_native, variant_value_ts, variant_value_ts_json,
+};
 
 pub fn expand(_attr: TokenStream, item: ItemEnum) -> TokenStream {
     let name = &item.ident;
@@ -55,9 +57,17 @@ fn gen_simple_enum(
         })
         .collect();
 
-    // TS type definition
+    // TS type definition. Emit both `<Name>` and `<Name>JSON` (they're
+    // identical for simple enums) so consumers can use the same JSON-form
+    // convention everywhere.
     let ts_variants: Vec<String> = variant_names.iter().map(|v| format!("\"{}\"", v)).collect();
-    let ts_type = format!("export type {} = {};", name_str, ts_variants.join(" | "));
+    let union_ts = ts_variants.join(" | ");
+    let ts_type = format!(
+        "export type {} = {};\n\nexport type {}JSON = {};",
+        name_str, union_ts, name_str, union_ts
+    );
+    let variant_ts_type = union_ts.clone();
+    let json_ts_type = format!("{}JSON", name_str);
 
     quote! {
         #item
@@ -72,7 +82,7 @@ fn gen_simple_enum(
         #[wasm_bindgen::prelude::wasm_bindgen(js_class = #name_str)]
         impl #wrapper_name {
             /// Returns the variant name as a string.
-            #[wasm_bindgen::prelude::wasm_bindgen(getter)]
+            #[wasm_bindgen::prelude::wasm_bindgen(getter, unchecked_return_type = #variant_ts_type)]
             pub fn variant(&self) -> String {
                 match &self.inner {
                     #(#variant_match_arms),*
@@ -80,13 +90,13 @@ fn gen_simple_enum(
             }
 
             /// Returns the string representation (same as variant for simple enums).
-            #[wasm_bindgen::prelude::wasm_bindgen(getter, js_name = "enum")]
+            #[wasm_bindgen::prelude::wasm_bindgen(getter, js_name = "enum", unchecked_return_type = #variant_ts_type)]
             pub fn enum_val(&self) -> String {
                 self.variant()
             }
 
             /// Serialize to JSON.
-            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON")]
+            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #json_ts_type)]
             pub fn to_json(&self) -> wasm_bindgen::JsValue {
                 flarch::broker::serialize_to_json(&self.inner)
             }
@@ -476,7 +486,9 @@ fn gen_complex_enum(
         })
         .collect();
 
-    // TS type definition — discriminated union
+    // TS type definition — discriminated union (class-nested form).
+    // Nested user-defined types appear as their wrapper classes; pairs with
+    // the `.enum` getter for users who want the Rust-enum-faithful view.
     let ts_variants: Vec<String> = item
         .variants
         .iter()
@@ -488,13 +500,69 @@ fn gen_complex_enum(
             }
         })
         .collect();
+
+    // JSON form — every nested user-defined type becomes `<Name>JSON`, giving
+    // a fully-unwrapped tree that matches the runtime shape returned by
+    // `toJSON()`. Pure data, constructable from JS without instantiating any
+    // wrapper class.
+    let ts_variants_json: Vec<String> = item
+        .variants
+        .iter()
+        .map(|v| {
+            let vname = v.ident.to_string();
+            match variant_value_ts_json(&v.fields) {
+                None => format!("  | {{ variant: \"{}\" }}", vname),
+                Some(ts_val) => format!("  | {{ variant: \"{}\", value: {} }}", vname, ts_val),
+            }
+        })
+        .collect();
+
     let ts_type = format!(
-        "export type {}Enum =\n{};",
+        "export type {}Enum =\n{};\n\nexport type {}JSON =\n{};",
         name_str,
-        ts_variants.join("\n")
+        ts_variants.join("\n"),
+        name_str,
+        ts_variants_json.join("\n")
     );
 
     let enum_ts_type = format!("{}Enum", name_str);
+    let enum_json_ts_type = format!("{}JSON", name_str);
+
+    // `.variant` literal union, e.g. `"True" | "Auth" | "Password" | "Threshold"`.
+    let variant_ts_type: String = item
+        .variants
+        .iter()
+        .map(|v| format!("\"{}\"", v.ident))
+        .collect::<Vec<_>>()
+        .join(" | ");
+
+    // `.value` union of per-variant payload types (class-nested form to match
+    // `.enum`). Unit variants contribute `undefined`. Deduplicated and joined
+    // with ` | ` so common payload shapes collapse.
+    let value_ts_type: String = {
+        let mut parts: Vec<String> = Vec::new();
+        let mut seen_undefined = false;
+        for v in &item.variants {
+            let part = match variant_value_ts(&v.fields) {
+                None => {
+                    if seen_undefined {
+                        continue;
+                    }
+                    seen_undefined = true;
+                    "undefined".to_string()
+                }
+                Some(s) => s,
+            };
+            if !parts.contains(&part) {
+                parts.push(part);
+            }
+        }
+        if parts.is_empty() {
+            "undefined".into()
+        } else {
+            parts.join(" | ")
+        }
+    };
 
     quote! {
         #item
@@ -509,7 +577,7 @@ fn gen_complex_enum(
         #[wasm_bindgen::prelude::wasm_bindgen(js_class = #name_str)]
         impl #wrapper_name {
             /// Returns the variant name as a string.
-            #[wasm_bindgen::prelude::wasm_bindgen(getter)]
+            #[wasm_bindgen::prelude::wasm_bindgen(getter, unchecked_return_type = #variant_ts_type)]
             pub fn variant(&self) -> String {
                 match &self.inner {
                     #(#variant_match_arms),*
@@ -517,7 +585,7 @@ fn gen_complex_enum(
             }
 
             /// Returns the value of the variant (undefined for unit variants).
-            #[wasm_bindgen::prelude::wasm_bindgen(getter)]
+            #[wasm_bindgen::prelude::wasm_bindgen(getter, unchecked_return_type = #value_ts_type)]
             pub fn value(&self) -> wasm_bindgen::JsValue {
                 use flarch::broker::IntoJsFallback as _;
                 match &self.inner {
@@ -535,7 +603,7 @@ fn gen_complex_enum(
             }
 
             /// Serialize to JSON (uses serde representation).
-            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #enum_ts_type)]
+            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #enum_json_ts_type)]
             pub fn to_json(&self) -> wasm_bindgen::JsValue {
                 flarch::broker::serialize_to_json(&self.inner)
             }

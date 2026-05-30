@@ -4,7 +4,7 @@ use syn::{Fields, ItemStruct};
 
 use crate::wasm_common::{
     gen_into_js_wrapped, gen_serde_from_js, is_field_ignored_in_wasm, is_wasm_native,
-    rust_type_to_ts,
+    rust_type_to_ts, rust_type_to_ts_json,
 };
 
 pub fn expand(_attr: TokenStream, item: ItemStruct) -> TokenStream {
@@ -104,6 +104,7 @@ fn gen_named_struct(
     let mut getters = Vec::new();
     let mut setters = Vec::new();
     let mut ts_fields = Vec::new();
+    let mut ts_fields_json = Vec::new();
     let mut public_field_names = Vec::new();
     let mut public_field_types = Vec::new();
     let mut ignored_field_names = Vec::new();
@@ -120,7 +121,9 @@ fn gen_named_struct(
 
         let field_name_str = field_name.to_string();
         let ts_ty = rust_type_to_ts(ty);
+        let ts_ty_json = rust_type_to_ts_json(ty);
         ts_fields.push(format!("  {}: {};", field_name_str, ts_ty));
+        ts_fields_json.push(format!("  {}: {};", field_name_str, ts_ty_json));
         public_field_names.push(field_name.clone());
         public_field_types.push(ty.clone());
 
@@ -171,12 +174,19 @@ fn gen_named_struct(
     }
 
     let ts_interface = format!(
-        "export interface {}Fields {{\n{}\n}}",
+        "export interface {}Fields {{\n{}\n}}\n\nexport interface {}FieldsJSON {{\n{}\n}}",
         name_str,
-        ts_fields.join("\n")
+        ts_fields.join("\n"),
+        name_str,
+        ts_fields_json.join("\n"),
     );
 
     let fields_ts_type = format!("{}Fields", name_str);
+    let json_ts_type = format!("{}JSON", name_str);
+    let json_alias_ts = format!(
+        "export type {}JSON = {}FieldsJSON;",
+        name_str, name_str
+    );
 
     // If there are ignored (private/skipped) fields, generate a helper struct
     // for deserialization so that those fields are filled with Default::default().
@@ -231,7 +241,7 @@ fn gen_named_struct(
             #constructor
 
             /// Serialize the entire struct to a JS object.
-            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #fields_ts_type)]
+            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #json_ts_type)]
             pub fn to_json(&self) -> wasm_bindgen::JsValue {
                 flarch::broker::serialize_to_json(&self.inner)
             }
@@ -245,6 +255,10 @@ fn gen_named_struct(
         #[cfg(target_family = "wasm")]
         #[wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
         const _: &str = #ts_interface;
+
+        #[cfg(target_family = "wasm")]
+        #[wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
+        const _: &str = #json_alias_ts;
     };
 
     (wasm, ts)
@@ -263,6 +277,8 @@ fn gen_tuple_struct(
         // Newtype wrapper — provide value getter and constructor
         let ty = &unnamed.unnamed[0].ty;
         let ts_ty = rust_type_to_ts(ty);
+        let value_ts_type = format!("{}Value", name_str);
+        let json_ts_type = format!("{}JSON", name_str);
 
         let wasm = if is_wasm_native(ty) {
             quote! {
@@ -290,7 +306,7 @@ fn gen_tuple_struct(
                         format!("{:?}", self.inner.0)
                     }
 
-                    #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON")]
+                    #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #json_ts_type)]
                     pub fn to_json(&self) -> wasm_bindgen::JsValue {
                         flarch::broker::serialize_to_json(&self.inner)
                     }
@@ -300,7 +316,6 @@ fn gen_tuple_struct(
             let to_js = gen_into_js_wrapped(quote! { &self.inner.0 }, ty);
             let from_js = gen_serde_from_js(quote! { val }, ty);
 
-            let value_ts_type = format!("{}Value", name_str);
             quote! {
                 #[cfg(target_family = "wasm")]
                 #[wasm_bindgen::prelude::wasm_bindgen(js_name = #name_str)]
@@ -331,7 +346,7 @@ fn gen_tuple_struct(
                         js_val.as_string().unwrap_or_else(|| format!("{:?}", js_val))
                     }
 
-                    #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #value_ts_type)]
+                    #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #json_ts_type)]
                     pub fn to_json(&self) -> wasm_bindgen::JsValue {
                         flarch::broker::serialize_to_json(&self.inner)
                     }
@@ -339,7 +354,10 @@ fn gen_tuple_struct(
             }
         };
 
-        let ts_type = format!("export type {}Value = {};", name_str, ts_ty);
+        let ts_type = format!(
+            "export type {}Value = {};\n\nexport type {}JSON = {}Value;",
+            name_str, ts_ty, name_str, name_str
+        );
         let ts = quote! {
             #[cfg(target_family = "wasm")]
             #[wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
@@ -351,14 +369,17 @@ fn gen_tuple_struct(
         // Multi-field tuple struct — numbered getters
         let mut getters = Vec::new();
         let mut ts_fields = Vec::new();
+        let mut ts_fields_json = Vec::new();
 
         for (i, field) in unnamed.unnamed.iter().enumerate() {
             let ty = &field.ty;
             let ts_ty = rust_type_to_ts(ty);
+            let ts_ty_json = rust_type_to_ts_json(ty);
             let getter_name = format_ident!("field_{}", i);
             let idx = syn::Index::from(i);
 
             ts_fields.push(ts_ty);
+            ts_fields_json.push(ts_ty_json);
 
             if is_wasm_native(ty) {
                 getters.push(quote! {
@@ -378,6 +399,8 @@ fn gen_tuple_struct(
             }
         }
 
+        let json_ts_type = format!("{}JSON", name_str);
+
         let wasm = quote! {
             #[cfg(target_family = "wasm")]
             #[wasm_bindgen::prelude::wasm_bindgen(js_name = #name_str)]
@@ -395,7 +418,7 @@ fn gen_tuple_struct(
                     Ok(#wrapper_name { inner })
                 }
 
-                #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON")]
+                #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #json_ts_type)]
                 pub fn to_json(&self) -> wasm_bindgen::JsValue {
                     flarch::broker::serialize_to_json(&self.inner)
                 }
@@ -405,9 +428,11 @@ fn gen_tuple_struct(
         };
 
         let ts_type = format!(
-            "export type {}Fields = [{}];",
+            "export type {}Fields = [{}];\n\nexport type {}JSON = [{}];",
             name_str,
-            ts_fields.join(", ")
+            ts_fields.join(", "),
+            name_str,
+            ts_fields_json.join(", "),
         );
         let ts = quote! {
             #[cfg(target_family = "wasm")]

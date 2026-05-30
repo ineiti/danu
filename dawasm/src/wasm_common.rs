@@ -39,6 +39,18 @@ pub fn is_simple_enum(
 
 /// Maps a Rust type to its TypeScript representation string.
 pub fn rust_type_to_ts(ty: &Type) -> String {
+    rust_type_to_ts_inner(ty, /* json */ false)
+}
+
+/// JSON-form variant of [`rust_type_to_ts`]: nested user-defined types are
+/// renamed to `<Name>JSON`, matching the alias that the macros emit for each
+/// wrapper. Used to type `toJSON()` return values so the resulting TS tree is
+/// fully unwrapped (no wrapper-class references inside).
+pub fn rust_type_to_ts_json(ty: &Type) -> String {
+    rust_type_to_ts_inner(ty, /* json */ true)
+}
+
+fn rust_type_to_ts_inner(ty: &Type, json: bool) -> String {
     match ty {
         Type::Path(tp) => {
             let seg = tp.path.segments.last().unwrap();
@@ -58,59 +70,71 @@ pub fn rust_type_to_ts(ty: &Type) -> String {
                 "BigFloat" => "string".into(),
                 // Generic containers
                 "Vec" => {
-                    let inner = first_generic_arg(&seg.arguments);
+                    let inner = first_generic_arg_inner(&seg.arguments, json);
                     format!("Array<{}>", inner)
                 }
                 "Option" => {
-                    let inner = first_generic_arg(&seg.arguments);
+                    let inner = first_generic_arg_inner(&seg.arguments, json);
                     format!("{} | null", inner)
                 }
                 "HashMap" | "BTreeMap" => {
                     let (k_ts, v_ts) = match two_generic_types(&seg.arguments) {
-                        Some((k_ty, v_ty)) => (map_key_ts(k_ty), rust_type_to_ts(v_ty)),
+                        Some((k_ty, v_ty)) => (map_key_ts(k_ty), rust_type_to_ts_inner(v_ty, json)),
                         None => ("any".into(), "any".into()),
                     };
                     format!("Map<{}, {}>", k_ts, v_ts)
                 }
                 "Either" => {
-                    let (l, r) = two_generic_args(&seg.arguments);
+                    let (l, r) = two_generic_args_inner(&seg.arguments, json);
                     format!("{} | {}", l, r)
                 }
-                "Box" => first_generic_arg(&seg.arguments),
+                "Box" => first_generic_arg_inner(&seg.arguments, json),
                 "WasmReadableStream" => {
-                    let inner = first_generic_arg(&seg.arguments);
+                    let inner = first_generic_arg_inner(&seg.arguments, json);
                     format!("ReadableStream<{}>", inner)
                 }
                 "WasmSignal" => {
-                    let inner = first_generic_arg(&seg.arguments);
+                    let inner = first_generic_arg_inner(&seg.arguments, json);
                     format!(
                         "import(\"@preact/signals-core\").Signal<{} | undefined>",
                         inner
                     )
                 }
-                // Any other type name — assume it has its own TS definition
-                other => other.to_string(),
+                // Any other type name — assume it has its own TS definition.
+                // In JSON mode, append "JSON" so we reference the unwrapped alias
+                // emitted by the macro for that type.
+                other => {
+                    if json {
+                        format!("{}JSON", other)
+                    } else {
+                        other.to_string()
+                    }
+                }
             }
         }
         Type::Tuple(tt) => {
             if tt.elems.is_empty() {
                 "void".into()
             } else {
-                let inner: Vec<String> = tt.elems.iter().map(rust_type_to_ts).collect();
+                let inner: Vec<String> = tt
+                    .elems
+                    .iter()
+                    .map(|t| rust_type_to_ts_inner(t, json))
+                    .collect();
                 format!("[{}]", inner.join(", "))
             }
         }
-        Type::Reference(r) => rust_type_to_ts(&r.elem),
+        Type::Reference(r) => rust_type_to_ts_inner(&r.elem, json),
         _ => "any".into(),
     }
 }
 
-fn first_generic_arg(args: &syn::PathArguments) -> String {
+fn first_generic_arg_inner(args: &syn::PathArguments, json: bool) -> String {
     match args {
         syn::PathArguments::AngleBracketed(ab) => {
             for arg in &ab.args {
                 if let syn::GenericArgument::Type(ty) = arg {
-                    return rust_type_to_ts(ty);
+                    return rust_type_to_ts_inner(ty, json);
                 }
             }
             "any".into()
@@ -142,7 +166,7 @@ fn map_key_ts(ty: &Type) -> String {
     "any".into()
 }
 
-fn two_generic_args(args: &syn::PathArguments) -> (String, String) {
+fn two_generic_args_inner(args: &syn::PathArguments, json: bool) -> (String, String) {
     match args {
         syn::PathArguments::AngleBracketed(ab) => {
             let types: Vec<String> = ab
@@ -150,7 +174,7 @@ fn two_generic_args(args: &syn::PathArguments) -> (String, String) {
                 .iter()
                 .filter_map(|arg| {
                     if let syn::GenericArgument::Type(ty) = arg {
-                        Some(rust_type_to_ts(ty))
+                        Some(rust_type_to_ts_inner(ty, json))
                     } else {
                         None
                     }
@@ -544,17 +568,24 @@ pub fn is_wasm_native(ty: &Type) -> bool {
 /// Generate the TS type string for an enum variant's value.
 /// Returns None for unit variants.
 pub fn variant_value_ts(fields: &Fields) -> Option<String> {
+    variant_value_ts_with(fields, rust_type_to_ts)
+}
+
+/// JSON-form analogue of [`variant_value_ts`]: every nested user-defined type
+/// becomes `<Name>JSON` so the resulting TS type describes the fully-unwrapped
+/// runtime shape returned by `toJSON()`.
+pub fn variant_value_ts_json(fields: &Fields) -> Option<String> {
+    variant_value_ts_with(fields, rust_type_to_ts_json)
+}
+
+fn variant_value_ts_with(fields: &Fields, conv: fn(&Type) -> String) -> Option<String> {
     match fields {
         Fields::Unit => None,
         Fields::Unnamed(unnamed) => {
             if unnamed.unnamed.len() == 1 {
-                Some(rust_type_to_ts(&unnamed.unnamed[0].ty))
+                Some(conv(&unnamed.unnamed[0].ty))
             } else {
-                let types: Vec<String> = unnamed
-                    .unnamed
-                    .iter()
-                    .map(|f| rust_type_to_ts(&f.ty))
-                    .collect();
+                let types: Vec<String> = unnamed.unnamed.iter().map(|f| conv(&f.ty)).collect();
                 Some(format!("[{}]", types.join(", ")))
             }
         }
@@ -564,11 +595,68 @@ pub fn variant_value_ts(fields: &Fields) -> Option<String> {
                 .iter()
                 .map(|f| {
                     let name = f.ident.as_ref().unwrap().to_string();
-                    let ts_ty = rust_type_to_ts(&f.ty);
+                    let ts_ty = conv(&f.ty);
                     format!("{}: {}", name, ts_ty)
                 })
                 .collect();
             Some(format!("{{ {} }}", fields.join(", ")))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use syn::parse_quote;
+
+    #[test]
+    fn primitive_and_container_ts_unchanged_in_json_mode() {
+        let ty: Type = parse_quote!(String);
+        assert_eq!(rust_type_to_ts(&ty), "string");
+        assert_eq!(rust_type_to_ts_json(&ty), "string");
+
+        let ty: Type = parse_quote!(Vec<u32>);
+        assert_eq!(rust_type_to_ts(&ty), "Array<number>");
+        assert_eq!(rust_type_to_ts_json(&ty), "Array<number>");
+
+        let ty: Type = parse_quote!(Option<U256>);
+        assert_eq!(rust_type_to_ts(&ty), "string | null");
+        assert_eq!(rust_type_to_ts_json(&ty), "string | null");
+    }
+
+    #[test]
+    fn user_defined_types_pick_up_json_suffix() {
+        let ty: Type = parse_quote!(AuthCondition);
+        assert_eq!(rust_type_to_ts(&ty), "AuthCondition");
+        assert_eq!(rust_type_to_ts_json(&ty), "AuthConditionJSON");
+
+        // Recursion through containers.
+        let ty: Type = parse_quote!(Vec<AuthCondition>);
+        assert_eq!(rust_type_to_ts(&ty), "Array<AuthCondition>");
+        assert_eq!(rust_type_to_ts_json(&ty), "Array<AuthConditionJSON>");
+
+        // Tuple recursion: every user-defined slot becomes the JSON form.
+        let ty: Type = parse_quote!((u32, AuthID));
+        assert_eq!(rust_type_to_ts(&ty), "[number, AuthID]");
+        assert_eq!(rust_type_to_ts_json(&ty), "[number, AuthIDJSON]");
+    }
+
+    #[test]
+    fn variant_value_ts_json_renames_nested_types() {
+        let unnamed: syn::FieldsUnnamed = parse_quote!((AuthID));
+        let f = Fields::Unnamed(unnamed);
+        assert_eq!(variant_value_ts(&f).as_deref(), Some("AuthID"));
+        assert_eq!(variant_value_ts_json(&f).as_deref(), Some("AuthIDJSON"));
+
+        let unnamed: syn::FieldsUnnamed = parse_quote!((u32, Vec<AuthCondition>));
+        let f = Fields::Unnamed(unnamed);
+        assert_eq!(
+            variant_value_ts(&f).as_deref(),
+            Some("[number, Array<AuthCondition>]"),
+        );
+        assert_eq!(
+            variant_value_ts_json(&f).as_deref(),
+            Some("[number, Array<AuthConditionJSON>]"),
+        );
     }
 }
