@@ -6,16 +6,19 @@ use crate::wasm_common::{
     is_simple_enum, is_wasm_native, variant_value_ts, variant_value_ts_json,
 };
 
-pub fn expand(_attr: TokenStream, item: ItemEnum) -> TokenStream {
+/// `#[wasm_data]` / `#[wasm_data(constructor)]` on an enum. `constructor` gates
+/// only the whole-object `new(val)` builder; `.variant`/`.value`/`.enum`,
+/// `toJSON`, `fromJSON`, and the per-variant constructors are always emitted.
+pub fn expand(constructor: bool, item: ItemEnum) -> TokenStream {
     let name = &item.ident;
     let vis = &item.vis;
     let wrapper_name = format_ident!("Wasm{}", name);
     let name_str = name.to_string();
 
     if is_simple_enum(&item.variants) {
-        gen_simple_enum(name, &wrapper_name, &name_str, vis, &item)
+        gen_simple_enum(name, &wrapper_name, &name_str, vis, &item, constructor)
     } else {
-        gen_complex_enum(name, &wrapper_name, &name_str, vis, &item)
+        gen_complex_enum(name, &wrapper_name, &name_str, vis, &item, constructor)
     }
 }
 
@@ -26,6 +29,7 @@ fn gen_simple_enum(
     name_str: &str,
     vis: &syn::Visibility,
     item: &ItemEnum,
+    constructor: bool,
 ) -> TokenStream {
     let variant_names: Vec<String> = item.variants.iter().map(|v| v.ident.to_string()).collect();
 
@@ -69,6 +73,26 @@ fn gen_simple_enum(
     let variant_ts_type = union_ts.clone();
     let json_ts_type = format!("{}JSON", name_str);
 
+    // `new(val)` is gated behind `(constructor)`. For a simple enum the
+    // wrapper-shaped input is identical to the JSON shape (a variant string),
+    // so it shares `fromJSON`'s whole-object deserialize.
+    let constructor_method = if constructor {
+        quote! {
+            /// Construct from a string variant name (wrapper-shaped input).
+            #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
+            pub fn new(
+                #[wasm_bindgen(unchecked_param_type = #variant_ts_type)]
+                val: wasm_bindgen::JsValue,
+            ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+                let inner: #name = serde_wasm_bindgen::from_value(val)
+                    .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
+                Ok(#wrapper_name { inner })
+            }
+        }
+    } else {
+        quote! {}
+    };
+
     quote! {
         #item
 
@@ -101,13 +125,18 @@ fn gen_simple_enum(
                 flarch::broker::serialize_to_json(&self.inner)
             }
 
-            /// Construct from a string variant name.
-            #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
-            pub fn new(val: wasm_bindgen::JsValue) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+            /// Restore from a plain JS variant string (the `toJSON` shape).
+            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "fromJSON")]
+            pub fn from_json(
+                #[wasm_bindgen(unchecked_param_type = #json_ts_type)]
+                val: wasm_bindgen::JsValue,
+            ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
                 let inner: #name = serde_wasm_bindgen::from_value(val)
                     .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
                 Ok(#wrapper_name { inner })
             }
+
+            #constructor_method
 
             #(#static_constructors)*
         }
@@ -162,6 +191,7 @@ fn gen_complex_enum(
     name_str: &str,
     vis: &syn::Visibility,
     item: &ItemEnum,
+    constructor: bool,
 ) -> TokenStream {
     // .variant getter match arms
     let variant_match_arms: Vec<TokenStream> = item
@@ -564,6 +594,65 @@ fn gen_complex_enum(
         }
     };
 
+    // `new(val)` is gated behind `(constructor)`. It accepts the wrapper-shaped
+    // discriminated union `{ variant, value }` where `value` may be a wasm
+    // wrapper instance. We normalize `value` through a `toJSON` probe (mirroring
+    // `gen_serde_from_js`'s leniency) before reconstructing the union object for
+    // serde. `fromJSON` is the path for already-plain JSON input.
+    let constructor_method = if constructor {
+        quote! {
+            /// Construct from the wrapper-shaped `{ variant, value }` union,
+            /// where `value` may be a wasm wrapper instance.
+            #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
+            pub fn new(
+                #[wasm_bindgen(unchecked_param_type = #enum_ts_type)]
+                val: wasm_bindgen::JsValue,
+            ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+                // Normalize the wrapper-shaped `{ variant, value }` union into
+                // serde's externally-tagged form (`"Variant"` for unit, else
+                // `{ "Variant": value }`), probing `value` for a `toJSON`
+                // method so wrapper instances are unwrapped to plain JSON.
+                let __normalized: wasm_bindgen::JsValue = '__norm: {
+                    if !val.is_object() {
+                        break '__norm val;
+                    }
+                    let __variant = js_sys::Reflect::get(
+                        &val, &wasm_bindgen::JsValue::from_str("variant"),
+                    )?;
+                    let __value = js_sys::Reflect::get(
+                        &val, &wasm_bindgen::JsValue::from_str("value"),
+                    )?;
+                    if __value.is_undefined() {
+                        // Unit variant: serde wants the bare variant string.
+                        break '__norm __variant;
+                    }
+                    let __value_json: wasm_bindgen::JsValue = '__v: {
+                        if __value.is_object() {
+                            if let Ok(f) = js_sys::Reflect::get(
+                                &__value, &wasm_bindgen::JsValue::from_str("toJSON"),
+                            ) {
+                                if f.is_function() {
+                                    if let Ok(j) = js_sys::Function::from(f).call0(&__value) {
+                                        break '__v j;
+                                    }
+                                }
+                            }
+                        }
+                        __value
+                    };
+                    let __obj = js_sys::Object::new();
+                    js_sys::Reflect::set(&__obj, &__variant, &__value_json)?;
+                    __obj.into()
+                };
+                let inner: #name = serde_wasm_bindgen::from_value(__normalized)
+                    .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
+                Ok(#wrapper_name { inner })
+            }
+        }
+    } else {
+        quote! {}
+    };
+
     quote! {
         #item
 
@@ -608,16 +697,20 @@ fn gen_complex_enum(
                 flarch::broker::serialize_to_json(&self.inner)
             }
 
-            /// Construct from a JsValue (deserialized via serde).
-            #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
-            pub fn new(
-                #[wasm_bindgen(unchecked_param_type = #enum_ts_type)]
+            /// Restore from a plain JS object (the `toJSON` / `.enum` JSON shape).
+            /// This is the persistence/wire restore path; nested values are
+            /// plain objects, never wrapper instances.
+            #[wasm_bindgen::prelude::wasm_bindgen(js_name = "fromJSON")]
+            pub fn from_json(
+                #[wasm_bindgen(unchecked_param_type = #enum_json_ts_type)]
                 val: wasm_bindgen::JsValue,
             ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
                 let inner: #name = serde_wasm_bindgen::from_value(val)
                     .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
                 Ok(#wrapper_name { inner })
             }
+
+            #constructor_method
 
             #(#static_constructors)*
         }

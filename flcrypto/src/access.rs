@@ -2,7 +2,7 @@ use std::{collections::HashMap, fmt::Display};
 
 use async_recursion::async_recursion;
 use bytes::Bytes;
-use dawasm::wasm_struct;
+use dawasm::wasm_data;
 use flarch::nodeids::U256;
 use flmacro::AsU256;
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ use crate::{
 use super::signer::KeyPairID;
 
 #[derive(AsU256, Serialize, Deserialize, Clone, PartialEq, Eq, Hash)]
-#[wasm_struct]
+#[wasm_data]
 pub struct BadgeID(U256);
 
 /// A ConditionLink is a boolean combination of verifiers and badges

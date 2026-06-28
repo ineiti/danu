@@ -1,6 +1,6 @@
 use base64::prelude::*;
 use bytes::Bytes;
-use dawasm::wasm_struct;
+use dawasm::wasm_data;
 use enum_dispatch::enum_dispatch;
 use flarch::nodeids::U256;
 use flmacro::AsU256;
@@ -36,7 +36,7 @@ pub enum SignerError {
 }
 
 #[derive(AsU256, Serialize, Deserialize, Clone, PartialEq, Eq, Hash)]
-#[wasm_struct]
+#[wasm_data]
 pub struct KeyPairID(U256);
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]

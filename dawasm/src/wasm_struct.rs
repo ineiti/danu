@@ -3,21 +3,49 @@ use quote::{format_ident, quote};
 use syn::{Fields, ItemStruct};
 
 use crate::wasm_common::{
-    gen_into_js_wrapped, gen_serde_from_js, is_field_ignored_in_wasm, is_wasm_native,
-    rust_type_to_ts, rust_type_to_ts_json,
+    gen_into_js_wrapped, gen_serde_from_js, has_serde_skip, is_field_ignored_in_wasm,
+    is_wasm_native, rust_type_to_ts, rust_type_to_ts_json,
 };
 
-pub fn expand(_attr: TokenStream, item: ItemStruct) -> TokenStream {
+/// Which macro is driving struct generation.
+///
+/// `Data` is `#[wasm_data]`: round-trips, emits `toJSON` + `fromJSON`, and a
+/// `new(...)` only when `constructor` is set. `Object` is `#[wasm_object]`:
+/// output-only handle, emits `toJSON` only.
+#[derive(Clone, Copy)]
+pub enum StructMode {
+    Data { constructor: bool },
+    Object,
+}
+
+impl StructMode {
+    fn wants_from_json(self) -> bool {
+        matches!(self, StructMode::Data { .. })
+    }
+
+    fn wants_constructor(self) -> bool {
+        matches!(self, StructMode::Data { constructor: true })
+    }
+}
+
+pub fn expand(mode: StructMode, item: ItemStruct) -> TokenStream {
     let name = &item.ident;
     let vis = &item.vis;
     let wrapper_name = format_ident!("Wasm{}", name);
     let name_str = name.to_string();
 
     let (wasm_impl, ts_section) = match &item.fields {
-        Fields::Named(named) => gen_named_struct(name, &wrapper_name, &name_str, vis, named),
-        Fields::Unnamed(unnamed) => gen_tuple_struct(name, &wrapper_name, &name_str, vis, unnamed),
+        Fields::Named(named) => {
+            match gen_named_struct(name, &wrapper_name, &name_str, vis, named, mode) {
+                Ok(parts) => parts,
+                Err(e) => return e,
+            }
+        }
+        Fields::Unnamed(unnamed) => {
+            gen_tuple_struct(name, &wrapper_name, &name_str, vis, unnamed, mode)
+        }
         Fields::Unit => {
-            // Unit structs — just a simple wrapper
+            // Unit structs — just a simple wrapper with `new()`.
             let wasm = quote! {
                 #[cfg(target_family = "wasm")]
                 #[wasm_bindgen::prelude::wasm_bindgen(js_name = #name_str)]
@@ -94,28 +122,61 @@ pub fn expand(_attr: TokenStream, item: ItemStruct) -> TokenStream {
     }
 }
 
+/// Build the `fromJSON` static method: whole-object `from_value` restoring all
+/// fields (including private). Only emitted for `wasm_data` (needs `Deserialize`).
+fn gen_from_json(wrapper_name: &syn::Ident, name: &syn::Ident, json_ts_type: &str) -> TokenStream {
+    quote! {
+        /// Restore from a plain JS object (the `toJSON` shape) — all fields,
+        /// including private ones. This is the persistence/wire restore path.
+        #[wasm_bindgen::prelude::wasm_bindgen(js_name = "fromJSON")]
+        pub fn from_json(
+            #[wasm_bindgen(unchecked_param_type = #json_ts_type)]
+            val: wasm_bindgen::JsValue,
+        ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+            let inner: #name = serde_wasm_bindgen::from_value(val)
+                .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
+            Ok(#wrapper_name { inner })
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn gen_named_struct(
     name: &syn::Ident,
     wrapper_name: &syn::Ident,
     name_str: &str,
     vis: &syn::Visibility,
     named: &syn::FieldsNamed,
-) -> (TokenStream, TokenStream) {
+    mode: StructMode,
+) -> Result<(TokenStream, TokenStream), TokenStream> {
     let mut getters = Vec::new();
     let mut setters = Vec::new();
     let mut ts_fields = Vec::new();
     let mut ts_fields_json = Vec::new();
-    let mut public_field_names = Vec::new();
-    let mut public_field_types = Vec::new();
-    let mut ignored_field_names = Vec::new();
+    // Per-field constructor pieces (only used when a `new` is generated).
+    let mut ctor_field_idents = Vec::new();
+    let mut ctor_field_exprs = Vec::new();
+    let mut has_private_field = false;
 
     for field in &named.named {
         let field_name = field.ident.as_ref().unwrap();
         let ty = &field.ty;
 
         if is_field_ignored_in_wasm(field) {
-            // Track ignored fields so the constructor can default them
-            ignored_field_names.push(field_name.clone());
+            // Private / `#[serde(skip)]` field: no getter/setter, and it blocks
+            // a named-struct `(constructor)`.
+            has_private_field = true;
+            // A private field that is NOT `#[serde(skip)]` is still serialized
+            // (serde ignores Rust visibility), so for a `wasm_data` it appears
+            // in the JSON shape and `fromJSON` restores it — include it in
+            // `FieldsJSON`. A `#[serde(skip)]` field never serializes, so it is
+            // omitted. `wasm_object` (which is serialize-only and skips all
+            // private fields) never reaches here for those, so no JSON entry.
+            if mode.wants_from_json() && !has_serde_skip(field) {
+                let field_name_str = field_name.to_string();
+                let ts_ty_json = rust_type_to_ts_json(ty);
+                ts_fields_json.push(format!("  {}: {};", field_name_str, ts_ty_json));
+            }
             continue;
         }
 
@@ -124,8 +185,6 @@ fn gen_named_struct(
         let ts_ty_json = rust_type_to_ts_json(ty);
         ts_fields.push(format!("  {}: {};", field_name_str, ts_ty));
         ts_fields_json.push(format!("  {}: {};", field_name_str, ts_ty_json));
-        public_field_names.push(field_name.clone());
-        public_field_types.push(ty.clone());
 
         if is_wasm_native(ty) {
             // Native types can be returned directly
@@ -140,6 +199,19 @@ fn gen_named_struct(
                 #[wasm_bindgen::prelude::wasm_bindgen(setter)]
                 pub fn #setter_name(&mut self, val: #ty) {
                     self.inner.#field_name = val;
+                }
+            });
+            // `new` reads the native field off the wrapper-shaped input object
+            // and deserializes it directly (no `toJSON` probe needed).
+            ctor_field_idents.push(field_name.clone());
+            ctor_field_exprs.push(quote! {
+                {
+                    let __field_val = js_sys::Reflect::get(
+                        &val,
+                        &wasm_bindgen::JsValue::from_str(#field_name_str),
+                    )?;
+                    serde_wasm_bindgen::from_value::<#ty>(__field_val)
+                        .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?
                 }
             });
         } else {
@@ -170,6 +242,20 @@ fn gen_named_struct(
                     Ok(())
                 }
             });
+            // `new` converts each complex field per-field from a wrapper
+            // instance (or plain object) via `gen_serde_from_js`.
+            let ctor_from_js =
+                gen_serde_from_js(quote! { __field_val }, ty);
+            ctor_field_idents.push(field_name.clone());
+            ctor_field_exprs.push(quote! {
+                {
+                    let __field_val = js_sys::Reflect::get(
+                        &val,
+                        &wasm_bindgen::JsValue::from_str(#field_name_str),
+                    )?;
+                    #ctor_from_js?
+                }
+            });
         }
     }
 
@@ -183,49 +269,42 @@ fn gen_named_struct(
 
     let fields_ts_type = format!("{}Fields", name_str);
     let json_ts_type = format!("{}JSON", name_str);
-    let json_alias_ts = format!(
-        "export type {}JSON = {}FieldsJSON;",
-        name_str, name_str
-    );
+    let json_alias_ts = format!("export type {}JSON = {}FieldsJSON;", name_str, name_str);
 
-    // If there are ignored (private/skipped) fields, generate a helper struct
-    // for deserialization so that those fields are filled with Default::default().
-    let constructor = if ignored_field_names.is_empty() {
-        // All fields are public — deserialize directly
-        quote! {
-            #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
-            pub fn new(
-                #[wasm_bindgen(unchecked_param_type = #fields_ts_type)]
-                val: wasm_bindgen::JsValue,
-            ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
-                let inner: #name = serde_wasm_bindgen::from_value(val)
-                    .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
-                Ok(#wrapper_name { inner })
-            }
+    // `new(...)` — only on `wasm_data(constructor)`, and only when no private
+    // field is present (private fields can't be supplied from JS).
+    let constructor = if mode.wants_constructor() {
+        if has_private_field {
+            return Err(syn::Error::new_spanned(
+                name,
+                "#[wasm_data(constructor)] cannot generate `new` for a struct \
+                 with private or #[serde(skip)] fields: make all fields public, \
+                 or drop `(constructor)` and write your own constructor in a \
+                 #[wasm_impl] block.",
+            )
+            .to_compile_error());
         }
-    } else {
-        // Some fields are private/ignored — use a helper struct for the public fields
-        // and fill ignored fields with Default::default().
-        let helper_name = format_ident!("__{}PublicFields", name);
+        // Per-field assembly from wrapper-shaped input (`XFields`).
         quote! {
             #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
             pub fn new(
                 #[wasm_bindgen(unchecked_param_type = #fields_ts_type)]
                 val: wasm_bindgen::JsValue,
             ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
-                #[derive(serde::Deserialize)]
-                struct #helper_name {
-                    #(pub #public_field_names: #public_field_types,)*
-                }
-                let partial: #helper_name = serde_wasm_bindgen::from_value(val)
-                    .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
                 let inner = #name {
-                    #(#public_field_names: partial.#public_field_names,)*
-                    #(#ignored_field_names: Default::default(),)*
+                    #(#ctor_field_idents: #ctor_field_exprs,)*
                 };
                 Ok(#wrapper_name { inner })
             }
         }
+    } else {
+        quote! {}
+    };
+
+    let from_json = if mode.wants_from_json() {
+        gen_from_json(wrapper_name, name, &json_ts_type)
+    } else {
+        quote! {}
     };
 
     let wasm = quote! {
@@ -239,6 +318,7 @@ fn gen_named_struct(
         #[wasm_bindgen::prelude::wasm_bindgen(js_class = #name_str)]
         impl #wrapper_name {
             #constructor
+            #from_json
 
             /// Serialize the entire struct to a JS object.
             #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #json_ts_type)]
@@ -261,7 +341,7 @@ fn gen_named_struct(
         const _: &str = #json_alias_ts;
     };
 
-    (wasm, ts)
+    Ok((wasm, ts))
 }
 
 fn gen_tuple_struct(
@@ -270,17 +350,36 @@ fn gen_tuple_struct(
     name_str: &str,
     vis: &syn::Visibility,
     unnamed: &syn::FieldsUnnamed,
+    mode: StructMode,
 ) -> (TokenStream, TokenStream) {
     let field_count = unnamed.unnamed.len();
+    let want_ctor = mode.wants_constructor();
+    let want_from_json = mode.wants_from_json();
 
     if field_count == 1 {
-        // Newtype wrapper — provide value getter and constructor
+        // Newtype wrapper — value getter; constructor gated by `(constructor)`.
         let ty = &unnamed.unnamed[0].ty;
         let ts_ty = rust_type_to_ts(ty);
         let value_ts_type = format!("{}Value", name_str);
         let json_ts_type = format!("{}JSON", name_str);
 
+        let from_json = if want_from_json {
+            gen_from_json(wrapper_name, name, &json_ts_type)
+        } else {
+            quote! {}
+        };
+
         let wasm = if is_wasm_native(ty) {
+            let constructor = if want_ctor {
+                quote! {
+                    #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
+                    pub fn new(val: #ty) -> #wrapper_name {
+                        #wrapper_name { inner: #name(val) }
+                    }
+                }
+            } else {
+                quote! {}
+            };
             quote! {
                 #[cfg(target_family = "wasm")]
                 #[wasm_bindgen::prelude::wasm_bindgen(js_name = #name_str)]
@@ -291,10 +390,8 @@ fn gen_tuple_struct(
                 #[cfg(target_family = "wasm")]
                 #[wasm_bindgen::prelude::wasm_bindgen(js_class = #name_str)]
                 impl #wrapper_name {
-                    #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
-                    pub fn new(val: #ty) -> #wrapper_name {
-                        #wrapper_name { inner: #name(val) }
-                    }
+                    #constructor
+                    #from_json
 
                     #[wasm_bindgen::prelude::wasm_bindgen(getter)]
                     pub fn value(&self) -> #ty {
@@ -315,6 +412,20 @@ fn gen_tuple_struct(
         } else {
             let to_js = gen_into_js_wrapped(quote! { &self.inner.0 }, ty);
             let from_js = gen_serde_from_js(quote! { val }, ty);
+            let constructor = if want_ctor {
+                quote! {
+                    #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
+                    pub fn new(
+                        #[wasm_bindgen(unchecked_param_type = #value_ts_type)]
+                        val: wasm_bindgen::JsValue,
+                    ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+                        let inner_val: #ty = #from_js?;
+                        Ok(#wrapper_name { inner: #name(inner_val) })
+                    }
+                }
+            } else {
+                quote! {}
+            };
 
             quote! {
                 #[cfg(target_family = "wasm")]
@@ -326,14 +437,8 @@ fn gen_tuple_struct(
                 #[cfg(target_family = "wasm")]
                 #[wasm_bindgen::prelude::wasm_bindgen(js_class = #name_str)]
                 impl #wrapper_name {
-                    #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
-                    pub fn new(
-                        #[wasm_bindgen(unchecked_param_type = #value_ts_type)]
-                        val: wasm_bindgen::JsValue,
-                    ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
-                        let inner_val: #ty = #from_js?;
-                        Ok(#wrapper_name { inner: #name(inner_val) })
-                    }
+                    #constructor
+                    #from_json
 
                     #[wasm_bindgen::prelude::wasm_bindgen(getter, unchecked_return_type = #value_ts_type)]
                     pub fn value(&self) -> wasm_bindgen::JsValue {
@@ -366,7 +471,7 @@ fn gen_tuple_struct(
 
         (wasm, ts)
     } else {
-        // Multi-field tuple struct — numbered getters
+        // Multi-field tuple struct — numbered getters.
         let mut getters = Vec::new();
         let mut ts_fields = Vec::new();
         let mut ts_fields_json = Vec::new();
@@ -399,7 +504,31 @@ fn gen_tuple_struct(
             }
         }
 
+        let fields_ts_type = format!("{}Fields", name_str);
         let json_ts_type = format!("{}JSON", name_str);
+
+        let from_json = if want_from_json {
+            gen_from_json(wrapper_name, name, &json_ts_type)
+        } else {
+            quote! {}
+        };
+
+        // Multi-field tuple `new` takes the JSON-array shape; gated by `(constructor)`.
+        let constructor = if want_ctor {
+            quote! {
+                #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
+                pub fn new(
+                    #[wasm_bindgen(unchecked_param_type = #fields_ts_type)]
+                    val: wasm_bindgen::JsValue,
+                ) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
+                    let inner: #name = serde_wasm_bindgen::from_value(val)
+                        .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
+                    Ok(#wrapper_name { inner })
+                }
+            }
+        } else {
+            quote! {}
+        };
 
         let wasm = quote! {
             #[cfg(target_family = "wasm")]
@@ -411,12 +540,8 @@ fn gen_tuple_struct(
             #[cfg(target_family = "wasm")]
             #[wasm_bindgen::prelude::wasm_bindgen(js_class = #name_str)]
             impl #wrapper_name {
-                #[wasm_bindgen::prelude::wasm_bindgen(constructor)]
-                pub fn new(val: wasm_bindgen::JsValue) -> Result<#wrapper_name, wasm_bindgen::JsValue> {
-                    let inner: #name = serde_wasm_bindgen::from_value(val)
-                        .map_err(|e| wasm_bindgen::JsValue::from_str(&format!("{}", e)))?;
-                    Ok(#wrapper_name { inner })
-                }
+                #constructor
+                #from_json
 
                 #[wasm_bindgen::prelude::wasm_bindgen(js_name = "toJSON", unchecked_return_type = #json_ts_type)]
                 pub fn to_json(&self) -> wasm_bindgen::JsValue {

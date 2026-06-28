@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use dawasm::wasm_struct;
+use dawasm::wasm_data;
 use flarch::nodeids::U256;
 use flcrypto::{access::Condition, signer::Signer};
 use flmacro::AsU256;
@@ -13,7 +13,7 @@ use super::flo::{Flo, FloID, FloWrapper};
 pub type FloRealm = FloWrapper<Realm>;
 
 #[derive(AsU256, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[wasm_struct]
+#[wasm_data]
 pub struct RealmID(U256);
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]

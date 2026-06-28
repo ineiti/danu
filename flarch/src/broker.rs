@@ -45,7 +45,11 @@ use futures::lock::Mutex;
 use thiserror::Error;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
-use crate::{nodeids::U256, tasks::spawn_local};
+use crate::{
+    broker_compose::{BrokerFilterMap, BrokerLatest},
+    nodeids::U256,
+    tasks::spawn_local,
+};
 use flmacro::{platform_async_trait, target_send};
 
 #[cfg(target_family = "wasm")]
@@ -352,6 +356,15 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
         self.emit_msg_in_dest(Destination::All, msg)
     }
 
+    /// Emits all messages to other listeners.
+    /// The messages will be processed asynchronously.
+    pub fn emit_msgs_in(&mut self, msgs: Vec<I>) -> anyhow::Result<()> {
+        for msg in msgs {
+            self.emit_msg_in_dest(Destination::All, msg)?;
+        }
+        Ok(())
+    }
+
     /// Emit a message to a given destination of other listeners.
     /// The message will be processed asynchronously.
     pub fn emit_msg_out_dest(&mut self, dst: Destination, msg: O) -> anyhow::Result<()> {
@@ -365,6 +378,15 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
     /// The message will be processed asynchronously.
     pub fn emit_msg_out(&mut self, msg: O) -> anyhow::Result<()> {
         self.emit_msg_out_dest(Destination::All, msg)
+    }
+
+    /// Emit a message to other listeners.
+    /// The message will be processed asynchronously.
+    pub fn emit_msgs_out(&mut self, msgs: Vec<O>) -> anyhow::Result<()> {
+        for msg in msgs {
+            self.emit_msg_out_dest(Destination::All, msg)?;
+        }
+        Ok(())
     }
 
     /// Emit a message to a given destination of other listeners and wait for all involved
@@ -438,6 +460,19 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
             .map_err(|_| BrokerError::SendQueue("settle".into()))?;
         rx.recv().await;
         Ok(())
+    }
+
+    /// Returns a new broker that emits the latest message received by this broker.
+    pub async fn latest(&mut self) -> anyhow::Result<Broker<(), O>> {
+        Ok(BrokerLatest::new(self).await?)
+    }
+
+    /// Applies a filter and map to the broker's output, returning a new broker of type `M`.
+    pub async fn filter_map<M: Message + 'static>(
+        &mut self,
+        filter: Translate<O, M>,
+    ) -> anyhow::Result<Broker<(), M>> {
+        Ok(BrokerFilterMap::new(self, filter).await?)
     }
 
     fn type_str(&self) -> String {

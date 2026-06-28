@@ -40,8 +40,8 @@ Other targets:
 
 1. If the case needs a new Rust-side type or method, add it to
    [`src/lib.rs`](src/lib.rs). Annotate types/impl blocks with the relevant
-   `dawasm` macro (`#[wasm_struct]`, `#[wasm_struct_impl]`, `#[wasm_enum]`,
-   `#[wasm_enum_impl]`).
+   `dawasm` macro (`#[wasm_data]` for round-tripping values/enums,
+   `#[wasm_object]` for output-only handles, `#[wasm_impl]` for method blocks).
 2. In [`run/main.ts`](run/main.ts), append a tuple to the `tests` array:
 
    ```ts
@@ -54,5 +54,5 @@ Other targets:
 3. Re-run `make run`.
 
 The wrapper class is exposed under the original Rust type name (so
-`#[wasm_struct] struct Demo` becomes `wasm.Demo` in TS), and wasm-pack emits
+`#[wasm_data] struct Demo` becomes `wasm.Demo` in TS), and wasm-pack emits
 a `static/wasm.d.ts` so all wrapper APIs are fully typed.

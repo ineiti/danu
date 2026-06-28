@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use bytes::Bytes;
-use dawasm::wasm_struct;
+use dawasm::wasm_data;
 use flarch::nodeids::U256;
 use flcrypto::{access::Condition, signer::Signer};
 use flmacro::AsU256;
@@ -12,7 +12,7 @@ use crate::dht_storage::core::Cuckoo;
 use super::{flo::FloWrapper, realm::RealmID};
 
 #[derive(AsU256, Serialize, Deserialize, Clone, PartialEq, Eq, Hash)]
-#[wasm_struct]
+#[wasm_data]
 pub struct BlobID(U256);
 
 pub type FloBlob = FloWrapper<Blob>;

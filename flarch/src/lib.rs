@@ -1,5 +1,6 @@
 // pub mod broker;
 pub mod broker;
+pub mod broker_compose;
 #[cfg(not(target_family = "wasm"))]
 pub mod broker_libc;
 pub mod broker_macros;

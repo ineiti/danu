@@ -884,6 +884,7 @@ dependencies = [
  "env_logger",
  "flmacro",
  "futures",
+ "getrandom 0.2.16",
  "js-sys",
  "log",
  "rand 0.8.5",

@@ -4,13 +4,13 @@ use crate::structs::{
     AuthID, AuthVerbs, Data, DataType, EdgeKind, Link, SchemaField, SchemaInstance, SchemaValue,
     Shard, ShardData, ShardID, Validity,
 };
-use dawasm::{wasm_enum, wasm_struct, wasm_struct_impl};
+use dawasm::{wasm_data, wasm_impl};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use wasm_bindgen::JsValue;
 
 /// Test-local error type that converts From<&str>, From<String>, From<anyhow>
-/// and Into<JsValue> — the surface the `#[wasm_struct_impl]` macro relies on
+/// and Into<JsValue> — the surface the `#[wasm_impl]` macro relies on
 /// for generic `Result<T, E>` propagation.
 #[derive(Debug)]
 pub struct TestError(pub String);
@@ -41,7 +41,7 @@ impl From<TestError> for JsValue {
 
 pub type Result<T, E = TestError> = core::result::Result<T, E>;
 
-#[wasm_struct]
+#[wasm_data(constructor)]
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Demo {
     pub id: u32,
@@ -49,7 +49,7 @@ pub struct Demo {
     pub datas: HashMap<u32, SimpleData>,
 }
 
-#[wasm_struct_impl]
+#[wasm_impl]
 impl Demo {
     pub fn demo() -> Self {
         Demo {
@@ -73,12 +73,12 @@ impl Demo {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-#[wasm_struct]
+#[wasm_data(constructor)]
 pub struct ResultDemo {
     pub label: String,
 }
 
-#[wasm_struct_impl]
+#[wasm_impl]
 impl ResultDemo {
     /// `Result<Self, E>` — should generate `Promise<ResultDemo>` in TS,
     /// throwing on error.
@@ -110,7 +110,7 @@ impl ResultDemo {
     }
 }
 
-#[wasm_enum]
+#[wasm_data(constructor)]
 #[derive(Clone, Serialize, Deserialize)]
 pub enum SimpleData {
     Empty,
@@ -118,7 +118,7 @@ pub enum SimpleData {
     ID(ShardID),
 }
 
-#[wasm_enum]
+#[wasm_data]
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum ActorState {
     /// Known actor, but cannot be used for access
@@ -128,7 +128,7 @@ pub enum ActorState {
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
-#[wasm_struct]
+#[wasm_data]
 pub struct TestState {
     pub nodes: HashMap<ShardID, Shard>,
     pub actors: HashMap<AuthID, ActorState>,
@@ -136,7 +136,7 @@ pub struct TestState {
     pub ids: Vec<ShardID>,
 }
 
-#[wasm_struct_impl]
+#[wasm_impl]
 impl TestState {
     pub fn demo_nodes() -> TestState {
         let mut state = TestState::default();

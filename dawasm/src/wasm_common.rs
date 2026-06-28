@@ -30,6 +30,39 @@ impl Parse for WrapperPathAttr {
     }
 }
 
+/// Returns true if the attribute token stream contains a bare `flag` ident,
+/// e.g. `#[wasm_data(constructor)]`.
+pub fn attr_has_flag(attr: &TokenStream, flag: &str) -> bool {
+    attr.clone()
+        .into_iter()
+        .any(|tt| matches!(tt, proc_macro2::TokenTree::Ident(ref id) if *id == flag))
+}
+
+/// Returns true if any `#[derive(...)]` attribute on the item lists `name`
+/// (matched on the last path segment, so both `Serialize` and
+/// `serde::Serialize` match `"Serialize"`).
+pub fn has_derive(attrs: &[syn::Attribute], name: &str) -> bool {
+    attrs.iter().any(|attr| {
+        if !attr.path().is_ident("derive") {
+            return false;
+        }
+        let mut found = false;
+        let _ = attr.parse_nested_meta(|meta| {
+            if meta
+                .path
+                .segments
+                .last()
+                .map(|s| s.ident == name)
+                .unwrap_or(false)
+            {
+                found = true;
+            }
+            Ok(())
+        });
+        found
+    })
+}
+
 /// Returns true if an enum has only unit variants (no fields on any variant).
 pub fn is_simple_enum(
     variants: &syn::punctuated::Punctuated<syn::Variant, syn::Token![,]>,
@@ -442,25 +475,72 @@ pub fn is_field_ignored_in_wasm(field: &syn::Field) -> bool {
     !matches!(field.vis, syn::Visibility::Public(_)) || has_serde_skip(field)
 }
 
-/// Returns true if a field has `#[serde(skip)]` or `#[serde(skip_serializing)]`
-/// or `#[serde(skip_deserializing)]` attribute.
+/// Returns true if a field has `#[serde(skip)]` / `#[serde(skip_serializing)]`
+/// / `#[serde(skip_deserializing)]`, including when wrapped in a
+/// `#[cfg_attr(<cond>, serde(skip))]` (so a wasm-gated skip still suppresses the
+/// field's getter/setter and constructor handling).
 pub fn has_serde_skip(field: &syn::Field) -> bool {
     field.attrs.iter().any(|attr| {
-        if !attr.path().is_ident("serde") {
-            return false;
+        if attr.path().is_ident("serde") {
+            return serde_meta_has_skip(&attr.meta);
         }
-        let mut found = false;
-        let _ = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("skip")
-                || meta.path.is_ident("skip_serializing")
-                || meta.path.is_ident("skip_deserializing")
+        // `#[cfg_attr(<cond>, serde(skip), ...)]`: the predicate after the
+        // condition may itself be a `serde(skip*)`. The `<cond>` part defeats
+        // `parse_nested_meta` (it can carry name-value pairs), so match the
+        // attribute's token stream textually for a `serde` … `skip` sequence.
+        if attr.path().is_ident("cfg_attr") {
+            return cfg_attr_has_serde_skip(&attr.meta);
+        }
+        false
+    })
+}
+
+/// Match a `#[cfg_attr(<cond>, serde(skip...))]` attribute's tokens for a
+/// `serde` ident directly followed by a parenthesised group that contains a
+/// `skip` / `skip_serializing` / `skip_deserializing` ident.
+fn cfg_attr_has_serde_skip(meta: &syn::Meta) -> bool {
+    use proc_macro2::TokenTree;
+    let syn::Meta::List(list) = meta else {
+        return false;
+    };
+    let mut prev_was_serde = false;
+    for tt in list.tokens.clone() {
+        match tt {
+            TokenTree::Ident(id) => {
+                prev_was_serde = id == "serde";
+            }
+            TokenTree::Group(g) if prev_was_serde => {
+                for inner in g.stream() {
+                    if let TokenTree::Ident(id) = inner {
+                        if id == "skip" || id == "skip_serializing" || id == "skip_deserializing" {
+                            return true;
+                        }
+                    }
+                }
+                prev_was_serde = false;
+            }
+            _ => prev_was_serde = false,
+        }
+    }
+    false
+}
+
+/// Probe a parsed `#[serde(...)]` meta for a `skip` / `skip_serializing` /
+/// `skip_deserializing` entry.
+fn serde_meta_has_skip(meta: &syn::Meta) -> bool {
+    let mut found = false;
+    if let syn::Meta::List(list) = meta {
+        let _ = list.parse_nested_meta(|nested| {
+            if nested.path.is_ident("skip")
+                || nested.path.is_ident("skip_serializing")
+                || nested.path.is_ident("skip_deserializing")
             {
                 found = true;
             }
             Ok(())
         });
-        found
-    })
+    }
+    found
 }
 
 /// If the type is `WasmReadableStream<T>`, return the inner type `T`.

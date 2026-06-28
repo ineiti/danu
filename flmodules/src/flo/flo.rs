@@ -1,7 +1,7 @@
 use std::any::type_name;
 
 use bytes::Bytes;
-use dawasm::wasm_struct;
+use dawasm::wasm_data;
 use flarch::nodeids::U256;
 use flmacro::{AsU256, VersionedSerde};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -35,7 +35,7 @@ pub enum FloError {
 }
 
 #[derive(AsU256, Deserialize, Serialize, Clone, PartialEq, Eq, Hash)]
-#[wasm_struct]
+#[wasm_data]
 pub struct FloID(U256);
 
 /// Flo defines the following actions:

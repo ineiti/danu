@@ -49,6 +49,15 @@ pub struct WasmSignal<T> {
     _marker: std::marker::PhantomData<T>,
 }
 
+impl<W: 'static> WasmSignal<W> {
+    pub fn from_watch<T: 'static>(
+        _rx: tokio::sync::watch::Receiver<T>,
+        _translate: impl Fn(&T) -> Option<W> + 'static,
+    ) -> Self {
+        todo!()
+    }
+}
+
 impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
     pub async fn get_async_iterable_out_translate<W>(
         &mut self,

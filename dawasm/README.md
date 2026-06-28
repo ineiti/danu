@@ -9,51 +9,45 @@ targets the original Rust types are kept untouched.
 
 ## Macros
 
-### `#[wasm_struct]`
+The macros split by one question: **is this value ever reconstructed from its
+own serialized form?**
 
-Attribute macro on a struct. Generates a `wasm_bindgen`-exported wrapper class
-with field getters/setters and TS typings.
+- **Yes** → it's a *data model*: use `#[wasm_data]` (round-trips, wire and/or
+  storage). Applies to structs, tuple/newtype structs, and enums.
+- **No** → it's a *behavioral handle*: use `#[wasm_object]` (output-only, holds
+  brokers/runtime state, exposes methods, constructed only by Rust).
+  Struct-only.
+
+### `#[wasm_data]` / `#[wasm_data(constructor)]`
+
+Attribute macro on a struct, tuple/newtype struct, or enum that round-trips
+through its own serialized form. **You must derive both `Serialize` and
+`Deserialize`** — the macro requires them (enforced by a compile-time trait
+assertion) but never adds them.
+
+Generates:
+
+- `toJSON()` — serialize to a plain JS object;
+- `fromJSON(obj)` — *static* restore from a plain JS object (the persistence /
+  wire restore path; restores **all** fields, including private — serde ignores
+  Rust visibility);
+- for enums, the `.variant` / `.value` / `.enum` getters and per-variant
+  constructors (`Status.Running(...)`), always on;
+- `new(...)` **only** when `(constructor)` is set.
 
 ```rust
-use dawasm::wasm_struct;
+use dawasm::wasm_data;
+use serde::{Serialize, Deserialize};
 
-#[wasm_struct]
+#[wasm_data(constructor)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Demo {
     pub id: u32,
     pub name: String,
 }
-```
 
-### `#[wasm_struct_impl]`
-
-Attribute macro on an `impl` block of a `#[wasm_struct]` type. Each public
-method is exported on the wasm wrapper.
-
-```rust
-use dawasm::wasm_struct_impl;
-
-#[wasm_struct_impl]
-impl Demo {
-    pub fn greet(&self) -> String { format!("hi {}: {}", self.id, self.name) }
-}
-```
-
-If the matching `#[wasm_struct]` lives in another module, pass its path:
-
-```rust
-#[wasm_struct_impl(path = crate::types)]
-impl Demo { /* ... */ }
-```
-
-### `#[wasm_enum]`
-
-Attribute macro on an enum. Generates a `wasm_bindgen` wrapper class with
-`.variant`, `.value`, `.enum` getters and a TS discriminated-union type.
-
-```rust
-use dawasm::wasm_enum;
-
-#[wasm_enum]
+#[wasm_data]
+#[derive(Clone, Serialize, Deserialize)]
 pub enum Status {
     Idle,
     Running(u32),
@@ -61,10 +55,56 @@ pub enum Status {
 }
 ```
 
-### `#[wasm_enum_impl]`
+`new(...)` takes **wrapper-instance-shaped** input (complex fields are live
+wrapper instances), while `fromJSON(obj)` takes the **plain-JS-object** (JSON)
+shape. On a *named* struct, `#[wasm_data(constructor)]` is a compile error if
+any field is private/`#[serde(skip)]` (such a field can't be supplied from JS):
+make all fields public, or drop `(constructor)` and write the constructor in a
+`#[wasm_impl]` block.
 
-Attribute macro on an `impl` block of a `#[wasm_enum]` type. Same `path = ...`
-convention as `#[wasm_struct_impl]`.
+### `#[wasm_object]`
+
+Attribute macro on a **struct only** (an enum is a compile error — enums are
+data, use `#[wasm_data]`). For output-only handles that are never reconstructed
+from data.
+
+The macro adds `#[derive(Serialize)]` itself and auto-`#[serde(skip)]`s every
+private field, so **do not** write `Serialize`/`Deserialize` yourself (that's a
+duplicate-derive error). It generates `toJSON()` only — no `fromJSON`, no `new`
+(provide constructors via `#[wasm_impl]`).
+
+```rust
+use dawasm::wasm_object;
+
+#[wasm_object]
+pub struct Handle {
+    pub label: String,
+    broker: SomeBroker,  // private → auto #[serde(skip)], never serialized
+}
+```
+
+### `#[wasm_impl]`
+
+Attribute macro on an `impl` block of a `#[wasm_data]` / `#[wasm_object]` type.
+Each public method is exported on the wasm wrapper. (Replaces the former
+`#[wasm_struct_impl]` / `#[wasm_enum_impl]`, which were identical.)
+
+```rust
+use dawasm::wasm_impl;
+
+#[wasm_impl]
+impl Demo {
+    pub fn greet(&self) -> String { format!("hi {}: {}", self.id, self.name) }
+}
+```
+
+If the matching `#[wasm_data]` / `#[wasm_object]` lives in another module, pass
+its path:
+
+```rust
+#[wasm_impl(path = crate::types)]
+impl Demo { /* ... */ }
+```
 
 ## Type mappings
 
@@ -91,7 +131,7 @@ depends on the Rust key type:
 
 - **Numeric/string primitives** (`u32`, `String`, …): pass through as their
   native JS type. `Map<number, V>`, `Map<string, V>`.
-- **Newtype wrappers** registered via `#[wasm_struct]` (e.g. `NodeID(U256)`):
+- **Newtype wrappers** registered via `#[wasm_data]` (e.g. `NodeID(U256)`):
   the inner primitive is used as the key. The TS type becomes
   `Map<NodeIDValue, V>`, where `NodeIDValue` is the alias the macro emits
   for the wrapper. The wrapper's `Serialize` impl produces the inner value
@@ -106,7 +146,7 @@ To look up by a wrapper-typed key from JS, pass the inner value (e.g.
 
 ### `toJSON()`
 
-Each `#[wasm_struct]`/`#[wasm_enum]` wrapper exposes `toJSON()`. The output
+Each `#[wasm_data]`/`#[wasm_object]` wrapper exposes `toJSON()`. The output
 is JSON-compatible:
 
 - `HashMap`s are flattened to plain objects with stringified keys (so

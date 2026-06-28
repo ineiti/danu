@@ -158,6 +158,156 @@ const tests: readonly TestCase[] = [
     },
   ],
 
+  [
+    // wasm_data struct: fromJSON restores from a plain JS object (toJSON shape).
+    "struct_fromJSON_roundtrips",
+    () => {
+      const orig = new wasm.ResultDemo({ label: "persisted" });
+      const json = orig.toJSON();
+      const restored = wasm.ResultDemo.fromJSON(json);
+      assertEq(
+        restored instanceof wasm.ResultDemo,
+        true,
+        "fromJSON returns wrapper",
+      );
+      assertEq(restored.label, "persisted", "fromJSON kept label");
+    },
+  ],
+
+  [
+    // fromJSON also accepts a freshly-built plain object (the DB-row / network
+    // shape), not just the output of toJSON.
+    "struct_fromJSON_from_plain_object",
+    () => {
+      const d = wasm.Demo.fromJSON({
+        id: 11,
+        name: "fromrow",
+        datas: new Map(),
+      });
+      assertEq(d.id, 11, "id");
+      assertEq(d.name, "fromrow", "name");
+    },
+  ],
+
+  [
+    // wasm_data(constructor) struct: `new` takes wrapper-shaped input — a real
+    // AuthID wrapper instance for the complex field, native for the rest.
+    "ctor_demo_new_from_wrapper",
+    () => {
+      const inner = wasm.AuthID.fromJSON("deadbeef");
+      const d = new wasm.CtorDemo({ actor: inner, seq: 5 });
+      assertEq(d instanceof wasm.CtorDemo, true, "new returns wrapper");
+      assertEq(d.seq, 5, "native field");
+      assertEq(d.actor.value, "deadbeef", "complex field unwrapped from wrapper");
+    },
+  ],
+
+  [
+    // The same `new` is lenient: it also accepts a plain object for the
+    // complex field (gen_serde_from_js probes for toJSON, falls back to serde).
+    "ctor_demo_new_from_plain_object",
+    () => {
+      const d = new wasm.CtorDemo({
+        actor: "cafe" as unknown as wasm.AuthID,
+        seq: 9,
+      });
+      assertEq(d.seq, 9, "native field");
+      assertEq(d.actor.value, "cafe", "complex field from plain string");
+    },
+  ],
+
+  [
+    // wasm_data without (constructor) but with a private field: no generated
+    // `new`, fromJSON still restores ALL fields (private included), and the
+    // hand-written #[wasm_impl] constructor works.
+    "no_ctor_fromJSON_restores_private_field",
+    () => {
+      const made = wasm.NoCtor.new_with(wasm.AuthID.fromJSON("a1"), "sekret");
+      assertEq(made.token_str(), "sekret", "hand-written ctor + method");
+      const json = made.toJSON();
+      // wasm_data serializes private fields too (serde ignores visibility).
+      assertEq(
+        JSON.stringify(json).includes("sekret"),
+        true,
+        "toJSON includes private field",
+      );
+      const restored = wasm.NoCtor.fromJSON(json);
+      assertEq(
+        restored.token_str(),
+        "sekret",
+        "fromJSON restored private field",
+      );
+    },
+  ],
+
+  [
+    // Multi-field tuple wasm_data: toJSON emits a JSON array, fromJSON restores.
+    "tuple_struct_fromJSON_roundtrips",
+    () => {
+      const ev = wasm.OperationEvent.fromJSON([7, "Insert"]);
+      const json = ev.toJSON() as unknown as [number, string];
+      assertEq(Array.isArray(json), true, "toJSON is array");
+      assertEq(json[0], 7, "tuple field 0");
+      assertEq(json[1], "Insert", "tuple field 1");
+    },
+  ],
+
+  [
+    // Enum fromJSON: restore from the externally-tagged serde JSON that toJSON
+    // emits (complex enum).
+    "enum_fromJSON_roundtrips",
+    () => {
+      const orig = wasm.SimpleData.Text("hi");
+      const json = orig.toJSON();
+      const restored = wasm.SimpleData.fromJSON(json);
+      assertEq(restored.variant, "Text", "fromJSON kept variant");
+      assertEq(
+        (restored.toJSON() as unknown as { Text: string }).Text,
+        "hi",
+        "fromJSON kept payload",
+      );
+    },
+  ],
+
+  [
+    // Enum (constructor): the gated whole-object `new` takes the wrapper-shaped
+    // { variant, value } union and unwraps a wrapper value.
+    "enum_new_from_wrapper_union",
+    () => {
+      const id = wasm.ShardID.fromJSON("ff00");
+      const d = new wasm.SimpleData({ variant: "ID", value: id });
+      assertEq(d.variant, "ID", "variant set");
+      assertEq(
+        (d.toJSON() as unknown as { ID: string }).ID,
+        "ff00",
+        "wrapper value unwrapped into enum",
+      );
+      // Unit variant via the union (no value).
+      const empty = new wasm.SimpleData({ variant: "Empty" });
+      assertEq(empty.variant, "Empty", "unit variant via union");
+    },
+  ],
+
+  [
+    // wasm_object: output-only handle. toJSON omits the private field; no
+    // fromJSON / no new are generated.
+    "wasm_object_serializes_public_only",
+    () => {
+      const h = wasm.HandleDemo.make("widget", 21);
+      assertEq(h.label, "widget", "public getter");
+      assertEq(h.secret_doubled(), 42, "method sees private field");
+      const json = h.toJSON() as unknown as Record<string, unknown>;
+      assertEq(json.label, "widget", "toJSON has public field");
+      assertEq("secret" in json, false, "toJSON skips private field");
+      assertEq(
+        typeof (wasm.HandleDemo as unknown as { fromJSON?: unknown })
+          .fromJSON,
+        "undefined",
+        "wasm_object has no fromJSON",
+      );
+    },
+  ],
+
   // Add more cases here. Pattern:
   //   ['my_test_name', () => { /* assertions */ }],
 ];

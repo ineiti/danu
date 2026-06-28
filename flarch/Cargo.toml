@@ -96,3 +96,10 @@ web-sys = { version = "0.3", features = [
 # [dev-dependencies]
 # flexi_logger = "0.28"
 # wasm-bindgen-test = "0.3"
+
+# `getrandom`'s `js` feature is required to build this crate's wasm test binary
+# standalone (pulled in transitively via `rand`). Scoped to dev so it does not
+# affect the dependency surface of downstream wasm consumers, which enable the
+# feature themselves.
+[target.'cfg(target_family="wasm")'.dev-dependencies]
+getrandom = { version = "0.2", features = ["js"] }

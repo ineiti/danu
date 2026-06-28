@@ -36,7 +36,7 @@ pub fn as_u256_derive(input: TokenStream) -> TokenStream {
     let name = &input.ident;
 
     let expanded = quote! {
-        #[cfg_attr(target_family = "wasm", dawasm::wasm_struct_impl)]
+        #[cfg_attr(target_family = "wasm", dawasm::wasm_impl)]
         impl #name {
             pub fn rnd() -> Self {
                 Self(U256::rnd())

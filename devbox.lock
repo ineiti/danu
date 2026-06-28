@@ -321,7 +321,7 @@
     },
     "nodejs@18": {
       "last_modified": "2025-04-17T05:47:26Z",
-      "plugin_version": "0.0.2",
+      "plugin_version": "0.0.4",
       "resolved": "github:NixOS/nixpkgs/ebe4301cbd8f81c4f8d3244b3632338bbeb6d49c#nodejs_18",
       "source": "devbox-search",
       "version": "18.20.8",
