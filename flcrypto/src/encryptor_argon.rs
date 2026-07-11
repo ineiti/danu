@@ -37,6 +37,22 @@ impl Argon2KdfParams {
             p_cost: 1,
         }
     }
+
+    /// The params to use at a non-test call site: production [`Self::default`]
+    /// normally, or the weak [`Self::testing`] params when the `testing` feature
+    /// is enabled (crates enable it in their `[dev-dependencies]` so their tests
+    /// don't pay full Argon cost). Prefer this over hardcoding `testing()` in
+    /// non-test code.
+    pub fn auto() -> Self {
+        #[cfg(feature = "testing")]
+        {
+            Self::testing()
+        }
+        #[cfg(not(feature = "testing"))]
+        {
+            Self::default()
+        }
+    }
 }
 
 /// X25519 decryptor whose key pair is derived from a password via Argon2id.
@@ -188,6 +204,12 @@ impl EncryptorArgon {
     pub fn decryptor(&self, password: &str) -> anyhow::Result<Decryptor> {
         DecryptorArgon::from_password(password, self.salt, self.argon_params.clone())
     }
+
+    /// The public KDF descriptor `(params, salt)` needed to rebuild the matching
+    /// `DecryptorArgon` from a password. Neither value is secret.
+    pub fn kdf(&self) -> (Argon2KdfParams, [u8; 32]) {
+        (self.argon_params.clone(), self.salt)
+    }
 }
 
 impl Serialize for EncryptorArgon {
@@ -311,5 +333,16 @@ mod tests {
         let enc2: Encryptor = serde_yaml::from_str(&yaml)?;
         assert_eq!(enc.get_id(), enc2.get_id());
         Ok(())
+    }
+
+    /// Under the `testing` feature (enabled for this crate's own tests via the
+    /// dev-dep self-reference), `auto()` yields the weak test params; without it
+    /// it yields production `default()`.
+    #[test]
+    fn auto_uses_testing_params_under_feature() {
+        #[cfg(feature = "testing")]
+        assert_eq!(Argon2KdfParams::auto(), Argon2KdfParams::testing());
+        #[cfg(not(feature = "testing"))]
+        assert_eq!(Argon2KdfParams::auto(), Argon2KdfParams::default());
     }
 }
