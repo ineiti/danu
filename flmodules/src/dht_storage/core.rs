@@ -67,6 +67,26 @@ pub struct FloConfig {
     pub force_id: Option<U256>,
 }
 
+#[derive(VersionedSerde, Debug, Clone, PartialEq, Default)]
+pub struct FloConfigVS {
+    /// Use ID calculation from FloV1 for backwards compatibility.
+    pub v1_id: bool,
+    /// Linking a Flo to a foreign flo - how long and to whom it links.
+    pub cuckoo: Cuckoo,
+    /// Force the ID of the flow to be calculated using this hash.
+    pub force_id: Option<U256>,
+}
+
+impl From<FloConfig> for FloConfigVS {
+    fn from(flo_config: FloConfig) -> Self {
+        FloConfigVS {
+            v1_id: true,
+            cuckoo: flo_config.cuckoo,
+            force_id: flo_config.force_id,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum Cuckoo {
     Duration(u32),

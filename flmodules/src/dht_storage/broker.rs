@@ -21,6 +21,7 @@ use crate::{
     flo::{
         crypto::BadgeCond,
         flo::{Flo, FloError, FloID, FloWrapper, UpdateCondSign},
+        flo_v1::FloV1,
         realm::{GlobalID, RealmID},
         realm_view::RealmView,
     },
@@ -237,11 +238,21 @@ impl DHTStorage {
     #[async_recursion(?Send)]
     pub async fn convert(&mut self, cl: &ConditionLink, rid: &RealmID) -> Condition {
         match cl {
-            ConditionLink::Verifier(ver) => self
-                .get_flo::<Verifier>(&rid.global_id((*Flo::calc_flo_id(&*ver)).into()))
-                .await
-                .map(|v| Condition::Verifier(v.cache().clone()))
-                .unwrap_or(Condition::NotAvailable),
+            ConditionLink::Verifier(ver) => {
+                if let Ok(v) = self
+                    .get_flo::<Verifier>(&rid.global_id(
+                        (*Flo::calc_flo_id(&Flo::flo_type_calc::<Verifier>(), &*ver)).into(),
+                    ))
+                    .await
+                {
+                    Condition::Verifier(v.cache().clone())
+                } else {
+                    self.get_flo::<Verifier>(&rid.global_id((*FloV1::calc_flo_id(&*ver)).into()))
+                        .await
+                        .map(|v| Condition::Verifier(v.cache().clone()))
+                        .unwrap_or(Condition::NotAvailable)
+                }
+            }
             ConditionLink::Badge(version) => {
                 if let Ok(b) = self
                     .get_flo::<BadgeCond>(&rid.global_id((*version.get_id()).into()))

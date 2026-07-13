@@ -1,5 +1,6 @@
 use std::any::type_name;
 
+use anyhow::bail;
 use bytes::Bytes;
 use dawasm::wasm_data;
 use flarch::nodeids::U256;
@@ -14,8 +15,9 @@ use flcrypto::{
     tofrombytes::{TFBError, ToFromBytes},
 };
 
-use crate::dht_storage::core::{Cuckoo, FloConfig};
+use crate::dht_storage::core::{Cuckoo, FloConfigVS};
 
+use super::flo_v1::FloV1;
 use super::realm::{GlobalID, Realm, RealmID};
 
 #[derive(Debug, Error)]
@@ -34,6 +36,7 @@ pub enum FloError {
     SignerError(#[from] SignerError),
 }
 
+/// A FloID represents a unique data blob in one realm.
 #[derive(AsU256, Deserialize, Serialize, Clone, PartialEq, Eq, Hash)]
 #[wasm_data]
 pub struct FloID(U256);
@@ -44,41 +47,91 @@ pub struct FloID(U256);
 ///   - .update_ace - update the Version<AceID>
 #[serde_as]
 #[derive(VersionedSerde, Debug, Clone, PartialEq)]
+#[versions = "[FloV1]"]
 pub struct Flo {
     // In which realm this Flo resides.
     realm: RealmID,
     // What type this Flo is - should be a generic mime-type
     flo_type: String,
     // Does it allow storing of nearby Cuckoos?
-    flo_config: FloConfig,
+    flo_config: FloConfigVS,
+    // Allows for a random ID even for two Flos with the same data.
+    // Because ed25519 signatures use a nonce derived from the
+    // message, to avoid nonce-reuse.
+    nonce: U256,
     // The current data of the Flo
     #[serde_as(as = "Hex")]
     data: Bytes,
-    // The current version of the data, which increases independently
-    // from the cond version.
-    // When a new cond version is added, the data_version stays the same.
+    // The current version of the flo, which increases independently
+    // from the cond_acl version.
+    // When a new cond_acl version is added, the data_version stays the same.
+    // When the cond_write is updated, the data_version increases.
     data_version: u32,
-    // The data signature is verifiable by the latest cond.
+    // Because the V2 signatures cannot be directly derived from the V1 signatures,
+    // we keep them around until somebody updates them.
+    signature: FloSig,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum FloSig {
+    /// Only signs the Flo as a whole and every evolution of the Flo might
+    /// also include the signature.
+    V1(FloSigV1),
+    /// Separates the data updates from the access updates.
+    V2(FloSigV2),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloSigV1 {
+    // The data signature is verifiable by the latest cond_genesis or cond_update.
     data_signature: ConditionSignature,
-    // Allows for a random ID even for two Flos with the same data.
-    // Because I thought that ed25519 signatures have a random nonce, when in
-    // fact the implementation of ed25519-dalek uses a nonce derived from the
-    // message, probably to avoid nonce-reuse...
-    nonce: U256,
-    // The first condition of this Flo, together with a signature on itself.
+    // The first version of the cond_acl. Only the signers of the latest cond_acl
+    // can update the cond_write, or add a new cond_acl_update.
     cond_genesis: CondVersion,
-    // Every new version of the cond is signed by the signers of the previous
-    // cond.
+    // Every new version of the cond_acl is signed by the signers of the previous
+    // cond_acl.
     cond_update: Vec<CondVersion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloSigV2 {
+    // The data signature is verifiable by the latest cond_write.
+    data_signature: ConditionSignature,
+    // The actual write condition of this Flo, signed by the latest cond_acl.
+    cond_write: CondVersion,
+    // The first version of the cond_acl. Only the signers of the latest cond_acl
+    // can update the cond_write, or add a new cond_acl_update.
+    cond_acl_genesis: CondVersion,
+    // Every new version of the cond_acl is signed by the signers of the previous
+    // cond_acl.
+    cond_acl_update: Vec<CondVersion>,
+}
+
+impl From<FloV1> for Flo {
+    fn from(old: FloV1) -> Self {
+        Self {
+            realm: old.realm,
+            flo_type: old.flo_type,
+            flo_config: old.flo_config.into(),
+            data: old.data,
+            data_version: old.data_version,
+            nonce: old.nonce,
+            signature: FloSig::V1(FloSigV1 {
+                data_signature: old.data_signature,
+                cond_genesis: old.cond_genesis,
+                cond_update: old.cond_update,
+            }),
+        }
+    }
 }
 
 /// One version of the cond.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct CondVersion {
     // The new cond of this step.
-    cond: ConditionLink,
+    pub(crate) cond: ConditionLink,
     // The signature also holds the verifiers to verify the signature.
-    signatures: ConditionSignature,
+    pub(crate) signatures: ConditionSignature,
 }
 
 /// A convenience method to handle a type T together with its
@@ -90,82 +143,100 @@ pub struct FloWrapper<T> {
 }
 
 pub struct UpdateDataSign<T: Serialize + DeserializeOwned + Clone> {
-    digest: U256,
-    update: T,
-    signature: ConditionSignature,
+    pub(crate) digest: U256,
+    pub(crate) update: T,
+    pub(crate) signature: ConditionSignature,
 }
 
 pub struct UpdateCondSign {
-    cond: ConditionLink,
-    digest_data: U256,
-    digest_cond: U256,
-    signature_data: ConditionSignature,
-    signature_cond: ConditionSignature,
+    pub(crate) cond: ConditionLink,
+    pub(crate) digest_data: U256,
+    pub(crate) digest_cond: U256,
+    pub(crate) signature_data: ConditionSignature,
+    pub(crate) signature_cond: ConditionSignature,
 }
 
 impl Flo {
+    pub fn flo_type_calc<T: Serialize + DeserializeOwned>() -> String {
+        type_name::<T>().to_string()
+    }
+
     pub fn new<T: Serialize + DeserializeOwned>(
         realm: RealmID,
-        cond: ConditionLink,
-        data_cache: &T,
-        flo_config: FloConfig,
+        flo_config: FloConfigVS,
         nonce: U256,
-        cond_signature: ConditionSignature,
+        data_cache: &T,
         data_signature: ConditionSignature,
-    ) -> anyhow::Result<Self> {
+        cond_write: CondVersion,
+        cond_acl_genesis: CondVersion,
+    ) -> Self {
         let data = data_cache.to_rmp_bytes();
-        let flo_type = type_name::<T>().to_string();
-        Ok(Self {
+        let flo_type = Self::flo_type_calc::<T>();
+        Self {
             realm,
             flo_type,
             flo_config,
+            nonce,
             data,
             data_version: 0,
-            data_signature,
-            cond_update: vec![],
-            nonce,
-            cond_genesis: CondVersion {
-                cond,
-                signatures: cond_signature,
-            },
-        })
+            signature: FloSig::V2(FloSigV2 {
+                data_signature,
+                cond_write,
+                cond_acl_genesis,
+                cond_acl_update: vec![],
+            }),
+        }
     }
 
     pub fn new_signer<T: Serialize + DeserializeOwned>(
         realm: RealmID,
-        cond: Condition,
+        flo_config: FloConfigVS,
         data_cache: &T,
-        flo_config: FloConfig,
-        signers: &[&Signer],
+        cond_write: Condition,
+        cond_acl: Condition,
+        signers_write: &[&Signer],
+        signers_acl: &[&Signer],
     ) -> anyhow::Result<Self> {
-        let data = data_cache.to_rmp_bytes();
-        let flo_type = type_name::<T>().to_string();
-        let mut flo = Flo {
-            realm,
-            flo_type,
-            flo_config,
-            data,
-            data_version: 0,
-            data_signature: ConditionSignature::empty(),
-            nonce: U256::rnd(),
-            cond_genesis: CondVersion {
-                cond: cond.to_link(),
-                signatures: ConditionSignature::new(cond.clone()),
-            },
-            cond_update: vec![],
+        let cv = CondVersion {
+            cond: ConditionLink::Fail,
+            signatures: ConditionSignature::empty(),
         };
+        let mut flo = Flo::new(
+            realm,
+            flo_config,
+            U256::rnd(),
+            data_cache,
+            ConditionSignature::empty(),
+            cv.clone(),
+            cv,
+        );
         let digest = flo.digest_cond_genesis();
-        for sig in signers {
-            flo.cond_genesis.signatures.sign_digest(sig, &digest)?;
+        let FloSig::V2(mut signature) = flo.signature.clone() else {
+            bail!("Wrong signature");
+        };
+        for sig in signers_acl {
+            signature
+                .cond_acl_genesis
+                .signatures
+                .sign_digest(sig, &digest)?;
         }
-        flo.sign_data(cond, signers)?;
+        flo.sign_data(cond_acl, signers_acl)?;
 
         Ok(flo)
     }
 
     pub fn new_realm(cond: Condition, realm: &Realm, signers: &[&Signer]) -> anyhow::Result<Self> {
-        let mut f = Self::new_signer(RealmID::zero(), cond, realm, FloConfig::default(), signers)?;
+        let mut f = Self::new_signer(
+            RealmID::zero(),
+            FloConfigVS::default(),
+            realm,
+            cond.clone(),
+            cond,
+            signers,
+            signers,
+        )?;
         f.realm = (*f.flo_id()).into();
+        log::warn!("Creating realm w/o acl cond");
         Ok(f)
     }
 
@@ -182,12 +253,15 @@ impl Flo {
     }
 
     pub fn flo_id(&self) -> FloID {
-        Self::calc_flo_id(
-            self.flo_config
-                .force_id
-                .as_ref()
-                .unwrap_or(&self.digest_cond_genesis()),
-        )
+        let partial = self
+            .flo_config
+            .force_id
+            .unwrap_or(self.digest_cond_genesis());
+        if self.flo_config.v1_id {
+            FloV1::calc_flo_id(&partial)
+        } else {
+            Self::calc_flo_id(&self.flo_type(), &partial)
+        }
     }
 
     pub fn global_id(&self) -> GlobalID {
@@ -202,12 +276,15 @@ impl Flo {
         self.flo_type.clone()
     }
 
-    pub fn flo_config(&self) -> &FloConfig {
+    pub fn flo_config(&self) -> &FloConfigVS {
         &self.flo_config
     }
 
-    pub fn calc_flo_id(hash: &U256) -> FloID {
-        FloID::hash_domain_parts("ican.re.fledg.flmodules.flo.Flo", &[&hash.bytes()])
+    pub fn calc_flo_id(flo_type: &str, hash: &U256) -> FloID {
+        FloID::hash_domain_parts(
+            "ican.re.fledg.flmodules.flo.FloV2",
+            &[flo_type.as_bytes(), &hash.bytes()],
+        )
     }
 
     /// Returns an [UpdateDataSign] to collect all signatures necessary
@@ -269,7 +346,7 @@ impl Flo {
         cond_new: Condition,
     ) -> anyhow::Result<UpdateCondSign> {
         let mut next_version = self.clone();
-        next_version.cond_update.push(CondVersion {
+        next_version.cond_acl_update.push(CondVersion {
             cond: cond_new.to_link(),
             signatures: ConditionSignature::new(cond_old.clone()),
         });
@@ -277,7 +354,7 @@ impl Flo {
             cond: cond_new.to_link(),
             digest_cond: Self::digest_cond_update(
                 &self.flo_id(),
-                next_version.cond_update.len() as u32,
+                next_version.cond_acl_update.len() as u32,
                 &cond_new.to_link(),
             ),
             digest_data: next_version.digest_data(),
@@ -290,7 +367,7 @@ impl Flo {
     /// TODO: check that new signature is valid.
     pub fn update_cond(&self, update: UpdateCondSign) -> anyhow::Result<Flo> {
         let mut next_version = self.clone();
-        next_version.cond_update.push(CondVersion {
+        next_version.cond_acl_update.push(CondVersion {
             cond: update.cond,
             signatures: update.signature_cond,
         });
@@ -323,21 +400,21 @@ impl Flo {
     pub fn verify(&self) -> anyhow::Result<bool> {
         // Verify the genesis signature is correct
         if !self
-            .cond_genesis
+            .cond_write
             .signatures
             .verify_digest(&self.digest_cond_genesis())?
             || !self
-                .cond_genesis
+                .cond_write
                 .signatures
                 .condition
-                .equal_link(&self.cond_genesis.cond)
+                .equal_link(&self.cond_write.cond)
         {
             return Err(SignerError::SignatureMessageMismatch.into());
         }
 
         // Verify all cond updates are correct
-        let mut prev_cond = &self.cond_genesis.cond;
-        for (ver, cv) in self.cond_update.iter().enumerate() {
+        let mut prev_cond = &self.cond_write.cond;
+        for (ver, cv) in self.cond_acl_update.iter().enumerate() {
             let digest = &Self::digest_cond_update(&self.flo_id(), (ver + 1) as u32, &cv.cond);
             if !cv.signatures.condition.equal_link(prev_cond)
                 || !cv.signatures.verify_digest(digest)?
@@ -358,7 +435,7 @@ impl Flo {
     }
 
     fn latest_cond_version(&self) -> &CondVersion {
-        self.cond_update.last().unwrap_or(&self.cond_genesis)
+        self.cond_acl_update.last().unwrap_or(&self.cond_write)
     }
 
     fn sign_data(&mut self, cond: Condition, signers: &[&Signer]) -> anyhow::Result<()> {
@@ -376,7 +453,7 @@ impl Flo {
             &[
                 self.flo_type.as_ref(),
                 &self.flo_config.to_rmp_bytes(),
-                &self.cond_genesis.cond.to_rmp_bytes(),
+                &self.cond_write.cond.to_rmp_bytes(),
                 &self.nonce.bytes(),
             ],
         )
@@ -400,7 +477,7 @@ impl Flo {
                 &self.flo_id().bytes(),
                 &self.data,
                 &self.data_version.to_le_bytes(),
-                &self.cond_update.len().to_le_bytes(),
+                &self.cond_acl_update.len().to_le_bytes(),
             ],
         )
     }
@@ -413,7 +490,7 @@ impl<T: Serialize + DeserializeOwned + Clone> FloWrapper<T> {
         object: T,
         signers: &[&Signer],
     ) -> anyhow::Result<Self> {
-        Self::from_type_config(realm, cond, FloConfig::default(), object, signers)
+        Self::from_type_config(realm, cond, FloConfigVS::default(), object, signers)
     }
 
     pub fn from_type_cuckoo(
@@ -426,7 +503,8 @@ impl<T: Serialize + DeserializeOwned + Clone> FloWrapper<T> {
         Self::from_type_config(
             realm,
             cond,
-            FloConfig {
+            FloConfigVS {
+                v1_id: false,
                 cuckoo,
                 force_id: None,
             },
@@ -438,7 +516,7 @@ impl<T: Serialize + DeserializeOwned + Clone> FloWrapper<T> {
     pub fn from_type_config(
         realm: RealmID,
         cond: Condition,
-        config: FloConfig,
+        config: FloConfigVS,
         object: T,
         signers: &[&Signer],
     ) -> anyhow::Result<Self> {
@@ -451,7 +529,7 @@ impl<T: Serialize + DeserializeOwned + Clone> FloWrapper<T> {
             realm,
             Condition::Fail,
             &object,
-            FloConfig {
+            FloConfigVS {
                 cuckoo: Cuckoo::None,
                 force_id: Some(force_id),
             },
@@ -614,7 +692,7 @@ mod tests {
     fn force_id() -> anyhow::Result<()> {
         let fid = U256::rnd();
         let fw = FloWrapper::from_force_id(RealmID::rnd(), true, fid)?;
-        assert_eq!(fw.flo_id(), Flo::calc_flo_id(&fid));
+        assert_eq!(fw.flo_id(), Flo::calc_flo_id(&fw.flo.flo_type, &fid));
 
         Ok(())
     }
@@ -628,7 +706,15 @@ mod tests {
         let signers = &[&sig];
         let cond = Condition::Verifier(sig.verifier());
         let mut data = "first_data".to_string();
-        let flo = Flo::new_signer(rid, cond.clone(), &data, FloConfig::default(), signers)?;
+        let flo = Flo::new_signer(
+            rid,
+            FloConfigVS::default(),
+            &data,
+            cond.clone(),
+            cond.clone(),
+            signers,
+            signers,
+        )?;
 
         assert!(flo.verify()?);
         assert_eq!(0, flo.version());
@@ -645,7 +731,7 @@ mod tests {
         let flo2 = flo_new.update_cond_signers(cond.clone(), cond2.clone(), signers, signers2)?;
         assert!(flo2.verify()?);
         assert_eq!(1, flo2.version());
-        assert_eq!(1, flo2.cond_update.len());
+        assert_eq!(1, flo2.cond_acl_update.len());
 
         let sig3 = SignerEd25519::new();
         let signers3 = &[&sig3];
@@ -654,7 +740,7 @@ mod tests {
             .update_cond_signers(cond2.clone(), cond3.clone(), signers, signers3,)
             .is_err());
         let flo_new2 = flo2.update_cond_signers(cond2, cond3, signers2, signers3)?;
-        assert_eq!(2, flo_new2.cond_update.len());
+        assert_eq!(2, flo_new2.cond_acl_update.len());
 
         Ok(())
     }

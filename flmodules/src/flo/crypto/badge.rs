@@ -1,8 +1,13 @@
 use flcrypto::{
     access::{BadgeLink, ConditionLink},
-    signer::{Verifier, VerifierTrait},
+    signer::{KeyPairID, Verifier, VerifierTrait},
 };
 use serde::{Deserialize, Serialize};
+
+use crate::flo::{
+    flo::{Flo, FloID},
+    flo_v1::FloV1,
+};
 
 use super::super::{flo::FloWrapper, realm::RealmID};
 
@@ -36,6 +41,14 @@ impl FloBadge {
 }
 
 impl FloVerifier {
+    pub fn calc_id_v1(kp: &KeyPairID) -> FloID {
+        FloV1::calc_flo_id(kp)
+    }
+
+    pub fn calc_id(kp: &KeyPairID) -> FloID {
+        Flo::calc_flo_id(&Flo::flo_type_calc::<Verifier>(), kp)
+    }
+
     pub fn new(rid: RealmID, verifier: Verifier) -> Self {
         let force_id = *verifier.get_id();
         FloVerifier::from_force_id(rid, verifier, force_id).unwrap()
