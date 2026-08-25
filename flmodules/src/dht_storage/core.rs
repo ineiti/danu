@@ -59,32 +59,26 @@ impl DHTConfig {
 
 pub type FloCuckoo = (Flo, Vec<FloID>);
 
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
+/// The current Flo configuration. Plain (not `VersionedSerde`): it evolves
+/// alongside `Flo` itself, not independently — a future `Flo` version
+/// (`FloV3`, ...) that needs a new config shape gets its own frozen
+/// `FloConfigV2` living next to that historical `Flo` version, with the
+/// upgrade handled by that version's `From<FloVN> for Flo` impl, the same way
+/// `From<FloV1> for Flo` upgrades today's `FloConfigV1` (see `flo_v1.rs`).
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct FloConfig {
     /// Linking a Flo to a foreign flo - how long and to whom it links.
     pub cuckoo: Cuckoo,
-    /// Force the ID of the flow to be calculated using this hash.
-    pub force_id: Option<U256>,
+    /// How to calculate the ID
+    pub calc_id: FloConfigID,
 }
 
-#[derive(VersionedSerde, Debug, Clone, PartialEq, Default)]
-pub struct FloConfigVS {
-    /// Use ID calculation from FloV1 for backwards compatibility.
-    pub v1_id: bool,
-    /// Linking a Flo to a foreign flo - how long and to whom it links.
-    pub cuckoo: Cuckoo,
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub enum FloConfigID {
     /// Force the ID of the flow to be calculated using this hash.
-    pub force_id: Option<U256>,
-}
-
-impl From<FloConfig> for FloConfigVS {
-    fn from(flo_config: FloConfig) -> Self {
-        FloConfigVS {
-            v1_id: true,
-            cuckoo: flo_config.cuckoo,
-            force_id: flo_config.force_id,
-        }
-    }
+    ForceID(U256),
+    Nonce(U256),
+    V1(U256, Option<U256>),
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -434,19 +428,24 @@ mod tests {
         let data = &("".to_string());
         let fp = Flo::new_signer(
             rid.clone(),
-            Condition::Fail,
-            data,
             FloConfig::default(),
+            data,
+            Condition::Fail,
+            Condition::Fail,
+            &[],
             &[],
         )?;
         let fp_cuckoo = Flo::new_signer(
             rid.clone(),
-            Condition::Fail,
-            data,
             FloConfig {
+                v1_id: false,
                 cuckoo: Cuckoo::Parent(fp.flo_id()),
                 force_id: None,
             },
+            data,
+            Condition::Fail,
+            Condition::Fail,
+            &[],
             &[],
         )?;
         storage.put(fp.clone().into());
@@ -460,9 +459,11 @@ mod tests {
         loop {
             let flo = Flo::new_signer(
                 rid.clone(),
-                Condition::Fail,
-                &U256::zero(),
                 FloConfig::default(),
+                &U256::zero(),
+                Condition::Fail,
+                Condition::Fail,
+                &[],
                 &[],
             )
             .unwrap();
