@@ -1,3 +1,249 @@
+//! # Flo: conditions, signatures and versions
+//!
+//! A Flo is governed by two conditions:
+//!
+//! - the **admin condition** `A`: who may replace `A` itself or `W`.
+//! - the **write condition** `W`: who may change the data. Only `W` can
+//!   change the data, `A` can't.
+//!
+//! A Flo stores:
+//!
+//! ```text
+//! struct Flo {
+//!     flo_type: String,
+//!     flo_config: FloConfig,
+//!     admin_genesis: Conditions,                // A_0, C_0
+//!     admin_updates: Vec<Signed<Conditions>>,   // A_1..A_n, C_1..C_n
+//!     writer: Writer,
+//!     data: FloData,
+//! }
+//!
+//! struct Conditions {
+//!     admin: ConditionLink,                     // A_i
+//!     write: U256,                              // C_i
+//! }
+//!
+//! struct Signed<T> {
+//!     value: T,
+//!     signature: Signature,
+//! }
+//!
+//! struct Writer {
+//!     version: u64,                             // vw
+//!     cond: ConditionLink,                      // W
+//!     proof: WriterProof,
+//! }
+//!
+//! enum WriterProof {
+//!     Committed,                                // C == C_n
+//!     Signed(Signature),                        // by A_n
+//! }
+//!
+//! enum FloData {
+//!     Initial(Bytes),                           // D == D_0, vd = 0
+//!     Written {
+//!         initial: U256,                        // H(D_0)
+//!         version: u64,                         // vd >= 1
+//!         data: Bytes,                          // D
+//!         signature: Signature,                 // by W
+//!     },
+//!     V1 { version: u64, data: Bytes, signature: Signature },
+//! }
+//! ```
+//!
+//! The versions are:
+//!
+//! - `n = admin_updates.len()`: the admin version.
+//! - `vw`: the writer version, incremented each time `W` changes, never reset.
+//! - `vd`: the data version, reset to 0 each time `W` changes, incremented
+//!   each time `W` writes.
+//!
+//! `D_0` is the data at the moment the current `W` was set. The write
+//! commitment `C = H(vw, H(W), H(D_0))` binds the current `W` to its version
+//! and its initial data. `H(D_0)` is `H(D)` as long as `W` hasn't written,
+//! and `initial` afterwards.
+//!
+//! `H(domain, ...)` below is `U256::hash_domain_parts`. The data hash is
+//! `H(D) = H(flo_type, D)`. All other domains are distinct from the FloV1
+//! domains, so a V1 signature never verifies as a V2 signature and vice
+//! versa. Only the hashes which can't be recomputed are stored: `C_i` for
+//! each admin entry, and `H(D_0)` once `W` has written.
+//!
+//! `flo_type` is a fixed name declared by each stored type, never derived
+//! from the Rust path, so moving a type or changing the compiler can't
+//! change it. New types use the `ican.li.danu.` prefix. Types which were
+//! already stored by FloV1 keep the Rust path they had then, e.g.
+//! `flmodules::flo::realm::Realm`, because their signatures and IDs depend on
+//! it.
+//!
+//! A condition appearing in a Flo doesn't mean its signers agreed to it: only
+//! a signature shows that. The genesis isn't signed, so nothing shows that
+//! the signers of `A_0` agreed to the Flo. Data signed by `W` shows that `W`
+//! wrote it.
+//!
+//! ## Creating a Flo
+//!
+//! A Flo with admin condition `A_0`, write condition `W_0` and data `D_0`
+//! has `vw = 0`, `vd = 0`, `C_0 = H(0, H(W_0), H(D_0))`,
+//! `writer = { 0, W_0, Committed }` and `data = Initial(D_0)`. No signature
+//! is needed.
+//!
+//! `flo_config.calc_id` defines the `FloID`:
+//!
+//! - `FloConfigID::Nonce(nonce)`:
+//!   `FloID = H("ican.re.fledg.flmodules.flo.FloV2", flo_type, flo_config, admin_genesis)`.
+//!   So the `FloID` binds `A_0`, `W_0` and `D_0`, and the genesis can never
+//!   change. The nonce lets two Flos with the same genesis have different IDs.
+//! - `FloConfigID::V1 { .. }`: a converted FloV1, see
+//!   [Converting a FloV1](#converting-a-flov1).
+//!
+//! A Flo whose ID must be calculated from a known value uses a fixed nonce
+//! and puts that value into its genesis. A `FloVerifier` has
+//! `flo_type = "ican.re.fledg.flmodules.crypto.verifier_ed25519"`, the
+//! domain of the `KeyPairID`, the public key as data, `A_0 = W_0 = Fail` and
+//! `Nonce(0)`. Then `H(D_0) == KeyPairID`, so anybody knowing the `KeyPairID`
+//! can calculate the `FloID`. And any Flo with this `FloID` holds the public
+//! key of this `KeyPairID`, which can never change.
+//!
+//! ## Updating a Flo
+//!
+//! - **Data** `D -> D'`: `W` signs
+//!   `digest_data = H("flmodules::flo::data_v2", flo_id, vw, vd+1, H(D'))`.
+//!   `data = Written { H(D_0), vd+1, D', signature }`.
+//! - **Write condition** `W -> W'`: `A_n` signs
+//!   `digest_writer = H("flmodules::flo::writer", flo_id, n, C')` with
+//!   `C' = H(vw+1, H(W'), H(D))`.
+//!   `writer = { vw+1, W', Signed(signature) }` and `data = Initial(D)`: the
+//!   data doesn't change, it becomes the initial data of `W'`.
+//! - **Admin condition** `A_n -> A_n+1`: `A_n` signs
+//!   `digest_admin = H("flmodules::flo::admin_update", flo_id, n+1, Conditions_n+1)`
+//!   with `Conditions_n+1 = { A_n+1, C }` and the current `C`.
+//!   `writer.proof = Committed`, `data` is unchanged.
+//!
+//! An admin update needs neither the signers of `W` nor of `A_n+1`, and a
+//! change of `W` doesn't need the signers of `W'`. If `A_n+1` can't be
+//! satisfied, the Flo can't change its conditions anymore. The data
+//! signature is bound to `vw` and not to `n`, so it stays valid over admin
+//! updates.
+//!
+//! ## Verifying a Flo
+//!
+//! A reader holding only the current Flo checks, in this order:
+//!
+//! 1. **Genesis**: the `FloID` is calculated from `admin_genesis`.
+//! 2. **Admin updates**: for every `i` in `1..=n`, the signature of
+//!    `admin_updates[i-1]` has `A_i-1` as condition and verifies
+//!    `digest_admin(i, Conditions_i)`. So every admin condition was set by
+//!    its predecessor, back to `A_0`.
+//! 3. **Writer**: with `C = H(vw, H(W), H(D_0))`, one of
+//!    - `Committed` and `C == C_n`: `W` was committed by the current admin
+//!      condition;
+//!    - `Signed(signature)`, with `A_n` as condition, verifying
+//!      `digest_writer(n, C)`: `W` was set by the current admin condition.
+//! 4. **Data**: one of
+//!    - `Initial(D)`: `H(D)` is part of `C`, which was checked in 3.;
+//!    - `Written`: the signature has `W` as condition and verifies
+//!      `digest_data(vw, vd, H(D))`, and `vd >= 1`.
+//!
+//! `digest_writer` includes `n`, so a replaced `A_k` can't set a new `W`.
+//! A replaced `W` can't sign new data: its signature has the wrong condition
+//! or is bound to an older `vw`.
+//!
+//! Verification can't prove that a Flo is the latest one. An older Flo
+//! verifies as well, e.g. with a previous `W` signed by the same `A_n`, and
+//! so does a fork: the signers of a replaced `A_k` can still sign a
+//! different `Conditions_k+1` and build a chain of their own. Only storage
+//! can detect this.
+//!
+//! ## Storing a Flo
+//!
+//! Storage only knows `Flo`, never the stored type. A Flo's version is
+//! `(n, vw, vd)`, compared in this order.
+//!
+//! - **New Flo** (no Flo stored with this `FloID`): it is stored if the
+//!   verification above succeeds.
+//! - **Update** (a Flo with this `FloID` is stored): the new Flo replaces the
+//!   stored one if it verifies and
+//!   - has the same `admin_genesis`;
+//!   - the stored `admin_updates` are a prefix of its `admin_updates`;
+//!   - its version is higher than the stored one. For the same version, the
+//!     Flo with the lower hash wins, so that all nodes agree.
+//!
+//! Comparing `vw` before `vd` makes a replaced `W` lose: even if it signs
+//! data with a high `vd` on a node which missed the change of `W`, the Flo
+//! with the higher `vw` replaces it as soon as it reaches that node. A Flo
+//! whose conditions are `Fail` can never change, as nobody can sign anything
+//! new.
+//!
+//! A fork by the signers of a replaced `A_k` is only rejected by nodes which
+//! already store the original admin updates beyond `k`. Nodes which only
+//! know `A_0..A_k` keep whichever version reaches them first. If old admin
+//! keys may be compromised, the admin update must reach the nodes quickly:
+//! replacing the keys doesn't undo a fork that already exists.
+//!
+//! ## Converting a FloV1
+//!
+//! A `FloV1` has a single condition `C`, used both as admin and as write
+//! condition:
+//!
+//! - `cond_genesis = C_0`, signed by `C_0` over
+//!   `H("flmodules::flo::cond_genesis", flo_type, FloConfigV1, C_0, nonce)`;
+//! - `cond_update[i-1] = C_i`, signed by `C_i-1` over
+//!   `H("flmodules::flo::cond_update", flo_id, i, C_i)`;
+//! - `data_signature` by `C_m` over
+//!   `H("flmodules::flo::data", flo_id, data, dv, m)`, with
+//!   `m = cond_update.len()` serialized as `usize`;
+//! - `FloID = H("ican.re.fledg.flmodules.flo.Flo", force_id or genesis digest)`.
+//!
+//! `From<FloV1> for Flo` converts automatically and keeps the V1 update and
+//! data signatures: no signer is involved. The V1 genesis signature is
+//! dropped, as the V1 `FloID` either binds the genesis, or is a `force_id`
+//! which is only used by `FloVerifier`s with `Fail` conditions.
+//!
+//! - `admin_genesis = { C_0, 0 }`, `admin_updates[i-1] = { { C_i, 0 }, V1
+//!   signature }`: the `write` of converted entries is 0 and unused.
+//! - `writer = { m, C_m, Committed }`: the V1 condition is also the write
+//!   condition.
+//! - `data = V1 { dv, data, data_signature }`: the V1 data is `D_0` of `C_m`.
+//!
+//! `flo_config.calc_id = FloConfigID::V1 { nonce, force_id, admin_len: m }`
+//! records the minimal information needed to verify the V1 parts. `nonce`,
+//! `force_id` and `flo_config.cuckoo` rebuild the V1 genesis digest over
+//! `FloConfigV1 { cuckoo, force_id }` and the V1 `FloID`, so the `FloID` of
+//! a converted Flo never changes. `admin_len <= n` always holds.
+//!
+//! Verification of a converted Flo differs from a fresh Flo only here:
+//!
+//! 1. **Genesis**: V1 genesis digest and V1 `FloID`.
+//! 2. **Admin updates**: entries `i <= admin_len` verify the V1 digest,
+//!    entries `i > admin_len` verify `digest_admin`.
+//! 3. **Writer**: if `n == admin_len`, `Committed` means `vw == admin_len` and
+//!    `W == A_n`. Otherwise `C_n` is a V2 commitment.
+//! 4. **Data**: `V1` is only valid with `vw == admin_len`, and its signature
+//!    has `W` as condition and verifies the V1 data digest with
+//!    `m = admin_len`. `H(D_0) = H(D)` for `V1`.
+//!
+//! All operations on a converted Flo are the same as on a fresh Flo, so it
+//! can move to V2 one condition at a time:
+//!
+//! - **data update**: `W = C_m` signs `digest_data(m, dv+1, H(D'))`.
+//!   `data = Written { H(D_V1), dv+1, D', signature }`.
+//! - **write update**: `C_m` signs `digest_writer(m, C')` with
+//!   `C' = H(m+1, H(W'), H(D))`. `A` is still the V1 condition `C_m`.
+//! - **admin update**: `C_m` signs `digest_admin(m+1, { A_m+1, C })` with
+//!   `C = H(m, H(C_m), H(D_0))`. `W` is still the V1 condition `C_m`, and the
+//!   V1 data signature stays valid.
+//!
+//! A converted Flo thus behaves like a fresh Flo created with `W_0 = A_0`.
+//!
+//! The values in `FloConfigID::V1` can't be abused, since every wrong value
+//! fails verification:
+//!
+//! - `FloConfigID::V1` selects the V1 `FloID` formula, so dropping it, or
+//!   adding it to a fresh Flo, yields a different `FloID`.
+//! - A wrong `admin_len` checks a V1 entry against a V2 digest or vice versa.
+//! - `FloData::V1` is only accepted with `FloConfigID::V1`.
+
 use std::any::type_name;
 
 use bytes::Bytes;
