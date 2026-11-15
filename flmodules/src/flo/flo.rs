@@ -10,6 +10,7 @@
 //!
 //! ```text
 //! struct Flo {
+//!     realm: RealmID,                           // not part of the FloID
 //!     flo_type: String,
 //!     flo_config: FloConfig,
 //!     admin_genesis: Conditions,                // A_0, C_0
@@ -29,7 +30,7 @@
 //! }
 //!
 //! struct Writer {
-//!     version: u64,                             // vw
+//!     version: u32,                             // vw
 //!     cond: ConditionLink,                      // W
 //!     proof: WriterProof,
 //! }
@@ -43,11 +44,11 @@
 //!     Initial(Bytes),                           // D == D_0, vd = 0
 //!     Written {
 //!         initial: U256,                        // H(D_0)
-//!         version: u64,                         // vd >= 1
+//!         version: u32,                         // vd >= 1
 //!         data: Bytes,                          // D
 //!         signature: Signature,                 // by W
 //!     },
-//!     V1 { version: u64, data: Bytes, signature: Signature },
+//!     V1 { version: u32, data: Bytes, signature: Signature },
 //! }
 //! ```
 //!
@@ -63,18 +64,30 @@
 //! and its initial data. `H(D_0)` is `H(D)` as long as `W` hasn't written,
 //! and `initial` afterwards.
 //!
-//! `H(domain, ...)` below is `U256::hash_domain_parts`. The data hash is
-//! `H(D) = H(flo_type, D)`. All other domains are distinct from the FloV1
-//! domains, so a V1 signature never verifies as a V2 signature and vice
-//! versa. Only the hashes which can't be recomputed are stored: `C_i` for
+//! `Signature` is a `ConditionSignature`: the condition it fulfills together
+//! with the signatures. "Signed by `X`" means its condition is `X` and it
+//! verifies the digest.
+//!
+//! `H(domain, ...)` below is `U256::hash_domain_parts`, with these hashes:
+//!
+//! - `H(D) = H(flo_type, D)`;
+//! - `H(W) = H("flmodules::flo::condition", rmp(W))`;
+//! - `C = H("flmodules::flo::write_commitment", vw, H(W), H(D_0))`.
+//!
+//! All versions `n`, `vw` and `vd` are hashed as `u32` little endian, and
+//! structs as their rmp serialization. All domains are distinct from the
+//! FloV1 domains, so a V1 signature never verifies as a V2 signature and
+//! vice versa. Only the hashes which can't be recomputed are stored: `C_i` for
 //! each admin entry, and `H(D_0)` once `W` has written.
 //!
-//! `flo_type` is a fixed name declared by each stored type, never derived
-//! from the Rust path, so moving a type or changing the compiler can't
+//! `flo_type` is the fixed name `FloContent::FLO_TYPE` declared by each
+//! stored type, never derived from the Rust path, so moving a type or changing the compiler can't
 //! change it. New types use the `ican.li.danu.` prefix. Types which were
 //! already stored by FloV1 keep the Rust path they had then, e.g.
 //! `flmodules::flo::realm::Realm`, because their signatures and IDs depend on
-//! it.
+//! it. `FloContent::from_flo` reads the value from a Flo, and returns
+//! `FloError::InvalidFloType` for another `flo_type`, or
+//! `FloError::InvalidContent` if the data doesn't fit.
 //!
 //! A condition appearing in a Flo doesn't mean its signers agreed to it: only
 //! a signature shows that. The genesis isn't signed, so nothing shows that
@@ -157,14 +170,15 @@
 //!
 //! ## Storing a Flo
 //!
-//! Storage only knows `Flo`, never the stored type. A Flo's version is
-//! `(n, vw, vd)`, compared in this order.
+//! Storage only knows `Flo`, never the stored type. A Flo's version is the
+//! `FloRevision` `(n, vw, vd)`, compared in this order. Badges use `vd` as
+//! their version, which only increases as long as `W` doesn't change.
 //!
 //! - **New Flo** (no Flo stored with this `FloID`): it is stored if the
 //!   verification above succeeds.
 //! - **Update** (a Flo with this `FloID` is stored): the new Flo replaces the
 //!   stored one if it verifies and
-//!   - has the same `admin_genesis`;
+//!   - has the same `flo_type`, `flo_config` and `admin_genesis`;
 //!   - the stored `admin_updates` are a prefix of its `admin_updates`;
 //!   - its version is higher than the stored one. For the same version, the
 //!     Flo with the lower hash wins, so that all nodes agree.
@@ -192,7 +206,8 @@
 //!   `H("flmodules::flo::cond_update", flo_id, i, C_i)`;
 //! - `data_signature` by `C_m` over
 //!   `H("flmodules::flo::data", flo_id, data, dv, m)`, with
-//!   `m = cond_update.len()` serialized as `usize`;
+//!   `m = cond_update.len()` serialized as `usize`: 8 bytes natively, 4
+//!   bytes on wasm32. Both widths are accepted;
 //! - `FloID = H("ican.re.fledg.flmodules.flo.Flo", force_id or genesis digest)`.
 //!
 //! `From<FloV1> for Flo` converts automatically and keeps the V1 update and
@@ -214,14 +229,20 @@
 //!
 //! Verification of a converted Flo differs from a fresh Flo only here:
 //!
-//! 1. **Genesis**: V1 genesis digest and V1 `FloID`.
-//! 2. **Admin updates**: entries `i <= admin_len` verify the V1 digest,
-//!    entries `i > admin_len` verify `digest_admin`.
+//! 1. **Genesis**: V1 genesis digest and V1 `FloID`. `admin_genesis.write`
+//!    is 0.
+//! 2. **Admin updates**: entries `i <= admin_len` have `write == 0` and verify
+//!    the V1 digest, entries `i > admin_len` verify `digest_admin`.
 //! 3. **Writer**: if `n == admin_len`, `Committed` means `vw == admin_len` and
 //!    `W == A_n`. Otherwise `C_n` is a V2 commitment.
-//! 4. **Data**: `V1` is only valid with `vw == admin_len`, and its signature
-//!    has `W` as condition and verifies the V1 data digest with
-//!    `m = admin_len`. `H(D_0) = H(D)` for `V1`.
+//! 4. **Data**: `V1` is only valid with `vw == admin_len` and
+//!    `W == A_admin_len`, and its signature has `W` as condition and verifies
+//!    the V1 data digest with `m = admin_len`. `H(D_0) = H(D)` for `V1`.
+//!    A V1 Flo with a `force_id`, `admin_len == 0` and `W == Fail` can't be
+//!    signed, and its `FloID` doesn't bind its data. Its V1 data is only
+//!    accepted without a signature if `flo_type` is
+//!    `flcrypto::signer::Verifier` and the data is a `Verifier` whose
+//!    `KeyPairID` is the `force_id`.
 //!
 //! All operations on a converted Flo are the same as on a fresh Flo, so it
 //! can move to V2 one condition at a time:
@@ -244,7 +265,7 @@
 //! - A wrong `admin_len` checks a V1 entry against a V2 digest or vice versa.
 //! - `FloData::V1` is only accepted with `FloConfigID::V1`.
 
-use std::any::type_name;
+use std::fmt::Display;
 
 use bytes::Bytes;
 use dawasm::wasm_data;
@@ -256,14 +277,14 @@ use thiserror::Error;
 
 use flcrypto::{
     access::{Condition, ConditionLink, ConditionSignature, VersionSpec},
-    signer::{Signer, SignerError},
+    signer::{Signer, SignerError, Verifier, VerifierTrait},
     tofrombytes::{TFBError, ToFromBytes},
 };
 
 use crate::dht_storage::core::{Cuckoo, FloConfig, FloConfigID};
 
-use super::flo_v1::FloV1;
-use super::realm::{GlobalID, Realm, RealmID};
+use super::flo_v1::{FloConfigV1, FloV1, FLO_TYPE_VERIFIER_V1};
+use super::realm::{GlobalID, RealmID};
 
 #[derive(Debug, Error)]
 pub enum FloError {
@@ -275,10 +296,14 @@ pub enum FloError {
     Serialization(String),
     #[error("RMP serialization error {0}")]
     RmpSerialization(#[from] rmp_serde::encode::Error),
-    #[error("Expected content to be '{0:?}', but was '{1:?}")]
-    WrongContent(String, String),
+    #[error("Expected flo_type '{0}', but was '{1}'")]
+    InvalidFloType(String, String),
+    #[error("Invalid content for flo_type '{0}': {1}")]
+    InvalidContent(String, String),
     #[error("SignerError: {0}")]
     SignerError(#[from] SignerError),
+    #[error("Invalid Flo: {0}")]
+    Invalid(String),
 }
 
 /// A FloID represents a unique data blob in one realm.
@@ -286,74 +311,110 @@ pub enum FloError {
 #[wasm_data]
 pub struct FloID(U256);
 
-/// Flo defines the following actions:
-/// - ican.re.fledg.flmodules.flo.flo
-///   - .update_data - update the data
-///   - .update_ace - update the Version<AceID>
+/// A type which can be stored in a Flo.
+///
+/// `FLO_TYPE` is a fixed name, never derived from the Rust path. New types
+/// use the `ican.li.danu.` prefix, types which were already stored by FloV1
+/// keep the Rust path they had then.
+pub trait FloContent: Serialize + DeserializeOwned + Clone {
+    const FLO_TYPE: &'static str;
+
+    /// The data of the Flo holding this value.
+    fn to_flo_data(&self) -> Bytes {
+        self.to_rmp_bytes()
+    }
+
+    /// Reads the value from a Flo. Returns [FloError::InvalidFloType] if the
+    /// Flo holds another type, and [FloError::InvalidContent] if the content
+    /// doesn't fit.
+    fn from_flo(flo: &Flo) -> anyhow::Result<Self> {
+        flo.check_flo_type(Self::FLO_TYPE)?;
+        Self::from_rmp_bytes(Self::FLO_TYPE, flo.data())
+    }
+}
+
+/// The conditions stored for each admin version.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Conditions {
+    /// The admin condition `A_i`.
+    pub admin: ConditionLink,
+    /// The write commitment `C_i`.
+    pub write: U256,
+}
+
+/// A value together with a signature on it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Signed<T> {
+    pub value: T,
+    pub signature: ConditionSignature,
+}
+
+/// The current write condition `W`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Writer {
+    /// The writer version `vw`.
+    pub version: u32,
+    /// The write condition `W`.
+    pub cond: ConditionLink,
+    pub proof: WriterProof,
+}
+
+/// Shows that `W` was set by the current admin condition.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum WriterProof {
+    /// The write commitment is `C_n`.
+    Committed,
+    /// Signed by `A_n`.
+    Signed(ConditionSignature),
+}
+
+/// The data of the Flo.
+#[serde_as]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum FloData {
+    /// The initial data `D_0` of `W`, with `vd = 0`.
+    Initial(#[serde_as(as = "Hex")] Bytes),
+    /// Data written by `W`.
+    Written {
+        /// `H(D_0)`
+        initial: U256,
+        /// `vd >= 1`
+        version: u32,
+        #[serde_as(as = "Hex")]
+        data: Bytes,
+        signature: ConditionSignature,
+    },
+    /// The data of a converted FloV1.
+    V1 {
+        version: u32,
+        #[serde_as(as = "Hex")]
+        data: Bytes,
+        signature: ConditionSignature,
+    },
+}
+
+/// The version of a Flo: `(n, vw, vd)`, compared in this order.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FloRevision {
+    pub admin: u32,
+    pub writer: u32,
+    pub data: u32,
+}
+
+/// A Flo stores data, governed by an admin condition and a write condition.
+/// See the module documentation for the details.
 #[serde_as]
 #[derive(VersionedSerde, Debug, Clone, PartialEq)]
 #[versions = "[FloV1]"]
 pub struct Flo {
-    // In which realm this Flo resides.
-    realm: RealmID,
-    // What type this Flo is - should be a generic mime-type
-    flo_type: String,
-    // Does it allow storing of nearby Cuckoos?
-    flo_config: FloConfig,
-    // Allows for a random ID even for two Flos with the same data.
-    // Because ed25519 signatures use a nonce derived from the
-    // message, to avoid nonce-reuse.
-    nonce: U256,
-    // The current data of the Flo
-    #[serde_as(as = "Hex")]
-    data: Bytes,
-    // The current version of the flo, which increases independently
-    // from the cond_acl version.
-    // When a new cond_acl version is added, the data_version stays the same.
-    // When the cond_write is updated, the data_version increases.
-    data_version: u32,
-    // The data signature is verifiable by the latest cond_write.
-    data_signature: ConditionSignature,
-    // The actual write condition of this Flo, signed by the latest cond_acl.
-    cond_write: CondVersion,
-    // The first version of the cond_acl. Only the signers of the latest cond_acl
-    // can update the cond_write, or add a new cond_acl_update.
-    cond_acl_genesis: CondVersion,
-    // Every new version of the cond_acl is signed by the signers of the previous
-    // cond_acl.
-    cond_acl_update: Vec<CondVersion>,
-}
-
-/// Convert an old FloV1 to a new Flo.
-/// The new Flo is only converted definitively once a new cond_write and
-/// cond_acl_update is added.
-impl From<FloV1> for Flo {
-    fn from(old: FloV1) -> Self {
-        Self {
-            realm: old.realm,
-            flo_type: old.flo_type,
-            flo_config: FloConfig {
-                cuckoo: old.flo_config.cuckoo,
-                calc_id: FloConfigID::V1(old.nonce, old.flo_config.force_id),
-            },
-            nonce: old.nonce,
-            data: old.data,
-            data_version: old.data_version,
-            data_signature: old.data_signature,
-            cond_write: old.cond_genesis.clone(),
-            cond_acl_genesis: old.cond_genesis,
-            cond_acl_update: old.cond_update,
-        }
-    }
-}
-
-/// One version of the cond.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct CondVersion {
-    // The new cond of this step.
-    pub(crate) cond: ConditionLink,
-    // The signature also holds the verifiers to verify the signature.
-    pub(crate) signatures: ConditionSignature,
+    // In which realm this Flo resides. It is not part of the FloID.
+    pub(crate) realm: RealmID,
+    pub(crate) flo_type: String,
+    pub(crate) flo_config: FloConfig,
+    pub(crate) admin_genesis: Conditions,
+    pub(crate) admin_updates: Vec<Signed<Conditions>>,
+    pub(crate) writer: Writer,
+    pub(crate) data: FloData,
 }
 
 /// A convenience method to handle a type T together with its
@@ -364,150 +425,197 @@ pub struct FloWrapper<T> {
     object: T,
 }
 
-pub struct UpdateDataSign<T: Serialize + DeserializeOwned + Clone> {
+/// Collects the signatures of `W` for a data update.
+pub struct UpdateDataSign<T> {
     pub(crate) digest: U256,
     pub(crate) update: T,
     pub(crate) signature: ConditionSignature,
 }
 
-pub struct UpdateCondSign {
+/// Collects the signatures of `A_n` for a new write condition.
+pub struct UpdateWriterSign {
     pub(crate) cond: ConditionLink,
-    pub(crate) digest_data: U256,
-    pub(crate) digest_cond: U256,
-    pub(crate) signature_data: ConditionSignature,
-    pub(crate) signature_cond: ConditionSignature,
+    pub(crate) digest: U256,
+    pub(crate) signature: ConditionSignature,
 }
 
-impl Flo {
-    pub fn flo_type_calc<T: Serialize + DeserializeOwned>() -> String {
-        type_name::<T>().to_string()
-    }
+/// Collects the signatures of `A_n` for a new admin condition.
+pub struct UpdateAdminSign {
+    pub(crate) conditions: Conditions,
+    pub(crate) digest: U256,
+    pub(crate) signature: ConditionSignature,
+}
 
-    pub fn new<T: Serialize + DeserializeOwned>(
-        realm: RealmID,
-        flo_config: FloConfig,
-        nonce: U256,
-        data_cache: &T,
-        data_signature: ConditionSignature,
-        cond_write: CondVersion,
-        cond_acl_genesis: CondVersion,
-    ) -> Self {
-        let data = data_cache.to_rmp_bytes();
-        let flo_type = Self::flo_type_calc::<T>();
+impl FloRevision {
+    pub fn new(admin: u32, writer: u32, data: u32) -> Self {
         Self {
-            realm,
-            flo_type,
-            flo_config,
-            nonce,
+            admin,
+            writer,
             data,
-            data_version: 0,
-            data_signature,
-            cond_write,
-            cond_acl_genesis,
-            cond_acl_update: vec![],
         }
     }
+}
 
-    /// Creates and signs a new Flo: the ACL genesis (`cond_acl`) is signed by
-    /// `signers_acl`. If `cond_write` differs from `cond_acl`, it is
-    /// additionally, separately signed by `signers_write` (authorized by
-    /// `cond_acl`); if they're the same condition, `cond_write` reuses the
-    /// genesis `CondVersion` as-is — the single-ACL shape every caller uses
-    /// today, and the shape an upgraded `FloV1` has (see `From<FloV1>`). The
-    /// data is signed under `cond_write`.
-    pub fn new_signer<T: Serialize + DeserializeOwned>(
-        realm: RealmID,
-        flo_config: FloConfig,
-        data_cache: &T,
-        cond_write: Condition,
-        cond_acl: Condition,
-        signers_write: &[&Signer],
-        signers_acl: &[&Signer],
-    ) -> anyhow::Result<Self> {
-        let cond_acl_genesis = CondVersion {
-            cond: cond_acl.to_link(),
-            signatures: ConditionSignature::new(cond_acl.clone()),
-        };
-        let same_cond = cond_write.to_link() == cond_acl.to_link();
-        let mut flo = Flo::new(
-            realm,
-            flo_config,
-            U256::rnd(),
-            data_cache,
-            ConditionSignature::empty(),
-            cond_acl_genesis.clone(),
-            cond_acl_genesis,
-        );
+impl Display for FloRevision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.admin, self.writer, self.data)
+    }
+}
 
-        let digest_acl_genesis = flo.digest_cond_genesis();
-        for sig in signers_acl {
-            flo.cond_acl_genesis
-                .signatures
-                .sign_digest(sig, &digest_acl_genesis)?;
-        }
-        if same_cond {
-            flo.cond_write = flo.cond_acl_genesis.clone();
-        } else {
-            flo.cond_write = CondVersion {
-                cond: cond_write.to_link(),
-                signatures: ConditionSignature::new(cond_acl),
-            };
-            let digest_cond_write = flo.digest_cond_write();
-            for sig in signers_write {
-                flo.cond_write
-                    .signatures
-                    .sign_digest(sig, &digest_cond_write)?;
-            }
-        }
-
-        flo.sign_data(cond_write, signers_write)?;
-
-        Ok(flo)
+impl<T> UpdateDataSign<T> {
+    pub fn digest(&self) -> &U256 {
+        &self.digest
     }
 
-    pub fn new_realm(cond: Condition, realm: &Realm, signers: &[&Signer]) -> anyhow::Result<Self> {
-        let mut f = Self::new_signer(
-            RealmID::zero(),
-            FloConfig::default(),
-            realm,
-            cond.clone(),
-            cond,
-            signers,
-            signers,
-        )?;
-        f.realm = (*f.flo_id()).into();
-        log::warn!("Creating realm w/o acl cond");
-        Ok(f)
+    pub fn signature_mut(&mut self) -> &mut ConditionSignature {
+        &mut self.signature
+    }
+}
+
+impl UpdateWriterSign {
+    pub fn digest(&self) -> &U256 {
+        &self.digest
     }
 
+    pub fn signature_mut(&mut self) -> &mut ConditionSignature {
+        &mut self.signature
+    }
+}
+
+impl UpdateAdminSign {
+    pub fn digest(&self) -> &U256 {
+        &self.digest
+    }
+
+    pub fn signature_mut(&mut self) -> &mut ConditionSignature {
+        &mut self.signature
+    }
+}
+
+impl FloData {
     pub fn data(&self) -> &Bytes {
-        &self.data
-    }
-
-    /// The current write condition — who may update the data.
-    pub fn cond(&self) -> &ConditionLink {
-        &self.cond_write.cond
-    }
-
-    /// The current ACL condition — who may update `cond_write` (or the ACL
-    /// itself).
-    pub fn cond_acl(&self) -> &ConditionLink {
-        self.latest_cond_acl()
+        match self {
+            FloData::Initial(data) => data,
+            FloData::Written { data, .. } => data,
+            FloData::V1 { data, .. } => data,
+        }
     }
 
     pub fn version(&self) -> u32 {
-        self.data_version
+        match self {
+            FloData::Initial(_) => 0,
+            FloData::Written { version, .. } => *version,
+            FloData::V1 { version, .. } => *version,
+        }
+    }
+}
+
+impl Flo {
+    /// Creates a new Flo. No signature is needed.
+    pub fn new(
+        realm: RealmID,
+        flo_type: &str,
+        flo_config: FloConfig,
+        admin: ConditionLink,
+        write: ConditionLink,
+        data: Bytes,
+    ) -> Self {
+        let flo_type = flo_type.to_string();
+        let initial = Self::hash_data(&flo_type, &data);
+        Self {
+            realm,
+            flo_config,
+            admin_genesis: Conditions {
+                admin,
+                write: Self::write_commitment(0, &write, &initial),
+            },
+            admin_updates: vec![],
+            writer: Writer {
+                version: 0,
+                cond: write,
+                proof: WriterProof::Committed,
+            },
+            data: FloData::Initial(data),
+            flo_type,
+        }
+    }
+
+    /// Creates a new Flo holding `content`.
+    pub fn from_content<T: FloContent>(
+        realm: RealmID,
+        flo_config: FloConfig,
+        admin: ConditionLink,
+        write: ConditionLink,
+        content: &T,
+    ) -> Self {
+        Self::new(
+            realm,
+            T::FLO_TYPE,
+            flo_config,
+            admin,
+            write,
+            content.to_flo_data(),
+        )
+    }
+
+    /// The current data `D`.
+    pub fn data(&self) -> &Bytes {
+        self.data.data()
+    }
+
+    pub fn flo_data(&self) -> &FloData {
+        &self.data
+    }
+
+    /// The current write condition `W`: who may update the data.
+    pub fn cond(&self) -> &ConditionLink {
+        &self.writer.cond
+    }
+
+    /// The current admin condition `A_n`: who may update `W` and `A_n`.
+    pub fn cond_admin(&self) -> &ConditionLink {
+        self.admin_updates
+            .last()
+            .map(|s| &s.value.admin)
+            .unwrap_or(&self.admin_genesis.admin)
+    }
+
+    pub fn writer(&self) -> &Writer {
+        &self.writer
+    }
+
+    /// The version `(n, vw, vd)` of this Flo.
+    pub fn version(&self) -> FloRevision {
+        FloRevision::new(
+            self.admin_updates.len() as u32,
+            self.writer.version,
+            self.data.version(),
+        )
+    }
+
+    /// The data version `vd`, reset to 0 each time `W` changes.
+    pub fn data_version(&self) -> u32 {
+        self.data.version()
     }
 
     pub fn flo_id(&self) -> FloID {
-        let partial = self
-            .flo_config
-            .force_id
-            .unwrap_or(self.digest_cond_genesis());
-        if self.flo_config.v1_id {
-            FloV1::calc_flo_id(&partial)
-        } else {
-            Self::calc_flo_id(&self.flo_type(), &partial)
+        match &self.flo_config.calc_id {
+            FloConfigID::Nonce(_) => {
+                Self::calc_flo_id(&self.flo_type, &self.flo_config, &self.admin_genesis)
+            }
+            FloConfigID::V1 {
+                nonce, force_id, ..
+            } => FloV1::calc_flo_id(&force_id.unwrap_or_else(|| {
+                FloV1::digest_cond_genesis(
+                    &self.flo_type,
+                    &FloConfigV1 {
+                        cuckoo: self.flo_config.cuckoo.clone(),
+                        force_id: *force_id,
+                    },
+                    &self.admin_genesis.admin,
+                    nonce,
+                )
+            })),
         }
     }
 
@@ -527,54 +635,95 @@ impl Flo {
         &self.flo_config
     }
 
-    pub fn calc_flo_id(flo_type: &str, hash: &U256) -> FloID {
+    /// Returns [FloError::InvalidFloType] if this Flo doesn't hold `flo_type`.
+    pub fn check_flo_type(&self, flo_type: &str) -> anyhow::Result<()> {
+        if self.flo_type != flo_type {
+            return Err(FloError::InvalidFloType(flo_type.into(), self.flo_type.clone()).into());
+        }
+        Ok(())
+    }
+
+    /// The FloID of a fresh Flo with the given genesis.
+    pub fn calc_flo_id(
+        flo_type: &str,
+        flo_config: &FloConfig,
+        admin_genesis: &Conditions,
+    ) -> FloID {
         FloID::hash_domain_parts(
             "ican.re.fledg.flmodules.flo.FloV2",
-            &[flo_type.as_bytes(), &hash.bytes()],
+            &[
+                flo_type.as_bytes(),
+                &flo_config.to_rmp_bytes(),
+                &admin_genesis.to_rmp_bytes(),
+            ],
         )
     }
 
-    /// Returns an [UpdateDataSign] to collect all signatures necessary
-    /// for updating the data part of this Flo.
-    pub fn start_sign_data<T: Serialize + DeserializeOwned + Clone>(
+    /// The data hash `H(D) = H(flo_type, D)`.
+    pub fn hash_data(flo_type: &str, data: &[u8]) -> U256 {
+        U256::hash_domain_parts(flo_type, &[data])
+    }
+
+    /// The hash of a condition `H(W)`.
+    pub fn hash_cond(cond: &ConditionLink) -> U256 {
+        U256::hash_domain_parts("flmodules::flo::condition", &[&cond.to_rmp_bytes()])
+    }
+
+    /// The write commitment `C = H(vw, H(W), H(D_0))`.
+    pub fn write_commitment(version: u32, cond: &ConditionLink, initial: &U256) -> U256 {
+        U256::hash_domain_parts(
+            "flmodules::flo::write_commitment",
+            &[
+                &version.to_le_bytes(),
+                &Self::hash_cond(cond).bytes(),
+                &initial.bytes(),
+            ],
+        )
+    }
+
+    /// The hash of this Flo, used to choose between two Flos with the same
+    /// version.
+    pub fn hash(&self) -> U256 {
+        U256::hash_domain_parts("flmodules::flo::hash", &[&self.to_rmp_bytes()])
+    }
+
+    /// Returns an [UpdateDataSign] to collect the signatures of `W` for
+    /// the new data.
+    pub fn start_sign_data<T: FloContent>(
         &self,
         cond: Condition,
         update: T,
     ) -> anyhow::Result<UpdateDataSign<T>> {
-        let mut next_version = self.clone();
-        next_version.data = update.to_rmp_bytes();
-        next_version.data_version += 1;
-        return Ok(UpdateDataSign {
-            digest: next_version.digest_data(),
+        self.check_flo_type(T::FLO_TYPE)?;
+        let digest = self.digest_next_data(&update.to_flo_data());
+        Ok(UpdateDataSign {
+            digest,
             update,
             signature: ConditionSignature::new(cond),
-        });
+        })
     }
 
-    /// Updates the data of this Flow and returns a new Flo.
-    pub fn update_data<T: Serialize + DeserializeOwned + Clone>(
-        &self,
-        update: UpdateDataSign<T>,
-    ) -> anyhow::Result<Flo> {
-        if !update.signature.verify_digest(&update.digest)? {
+    /// Returns a new Flo with the data of `update`.
+    pub fn update_data<T: FloContent>(&self, update: UpdateDataSign<T>) -> anyhow::Result<Flo> {
+        self.check_flo_type(T::FLO_TYPE)?;
+        let data = update.update.to_flo_data();
+        let digest = self.digest_next_data(&data);
+        Self::check_signature(&update.signature, &self.writer.cond, &[digest])?;
+        if digest != update.digest {
             return Err(SignerError::SignatureMessageMismatch.into());
         }
-
-        let mut next_version = self.clone();
-        next_version.data = update.update.to_rmp_bytes();
-        next_version.data_signature = update.signature;
-        next_version.data_version += 1;
-        if next_version.digest_data() != update.digest {
-            return Err(SignerError::SignatureMessageMismatch.into());
-        }
-        Ok(next_version)
+        let mut next = self.clone();
+        next.data = FloData::Written {
+            initial: self.initial_hash(),
+            version: self.data.version() + 1,
+            data,
+            signature: update.signature,
+        };
+        Ok(next)
     }
 
-    /// Updates the data of this Flo, given the [Condition] and the new
-    /// data [T].
-    /// The signers will all be used to create a signature.
-    /// It returns the new Flo with the updated data and signature.
-    pub fn update_data_signers<T: Serialize + DeserializeOwned + Clone>(
+    /// Signs the new data with `signers`, which must fulfill `cond == W`.
+    pub fn update_data_signers<T: FloContent>(
         &self,
         cond: Condition,
         update: T,
@@ -585,267 +734,389 @@ impl Flo {
         self.update_data(up_sig)
     }
 
-    /// Returns an [UpdateCondSign] to collect the signatures necessary
-    /// to update the condition of this Flo.
-    pub fn start_sign_cond(
+    /// Returns an [UpdateWriterSign] to collect the signatures of
+    /// `admin == A_n` for the new write condition.
+    pub fn start_sign_writer(
         &self,
-        cond_old: Condition,
-        cond_new: Condition,
-    ) -> anyhow::Result<UpdateCondSign> {
-        let mut next_version = self.clone();
-        next_version.cond_acl_update.push(CondVersion {
-            cond: cond_new.to_link(),
-            signatures: ConditionSignature::new(cond_old.clone()),
-        });
-        return Ok(UpdateCondSign {
-            cond: cond_new.to_link(),
-            digest_cond: Self::digest_cond_update(
-                &self.flo_id(),
-                next_version.cond_acl_update.len() as u32,
-                &cond_new.to_link(),
-            ),
-            digest_data: next_version.digest_data(),
-            signature_data: ConditionSignature::new(cond_new),
-            signature_cond: ConditionSignature::new(cond_old),
-        });
+        admin: Condition,
+        cond: ConditionLink,
+    ) -> anyhow::Result<UpdateWriterSign> {
+        let digest = self.digest_next_writer(&cond);
+        Ok(UpdateWriterSign {
+            cond,
+            digest,
+            signature: ConditionSignature::new(admin),
+        })
     }
 
-    /// Updates the signing condition and returns the new Flo.
-    /// TODO: check that new signature is valid.
-    pub fn update_cond(&self, update: UpdateCondSign) -> anyhow::Result<Flo> {
-        let mut next_version = self.clone();
-        next_version.cond_acl_update.push(CondVersion {
+    /// Returns a new Flo with the write condition of `update`.
+    pub fn update_writer(&self, update: UpdateWriterSign) -> anyhow::Result<Flo> {
+        let digest = self.digest_next_writer(&update.cond);
+        Self::check_signature(&update.signature, self.cond_admin(), &[digest])?;
+        if digest != update.digest {
+            return Err(SignerError::SignatureMessageMismatch.into());
+        }
+        let mut next = self.clone();
+        next.writer = Writer {
+            version: self.writer.version + 1,
             cond: update.cond,
-            signatures: update.signature_cond,
-        });
-        next_version.data_signature = update.signature_data;
-        Ok(next_version)
+            proof: WriterProof::Signed(update.signature),
+        };
+        next.data = FloData::Initial(self.data().clone());
+        Ok(next)
     }
 
-    /// Updates signs a new condition by the previous signers, and returns
-    /// the new Flo.
-    pub fn update_cond_signers(
+    /// Signs the new write condition with `signers`, which must fulfill
+    /// `admin == A_n`.
+    pub fn update_writer_signers(
         &self,
-        cond_old: Condition,
-        cond_new: Condition,
-        signers_old: &[&Signer],
-        signers_new: &[&Signer],
+        admin: Condition,
+        cond: ConditionLink,
+        signers: &[&Signer],
     ) -> anyhow::Result<Flo> {
-        let mut update = self.start_sign_cond(cond_old, cond_new)?;
-        update
-            .signature_cond
-            .signers_digest(signers_old, &update.digest_cond)?;
-        update
-            .signature_data
-            .signers_digest(signers_new, &update.digest_data)?;
-
-        self.update_cond(update)
+        let mut update = self.start_sign_writer(admin, cond)?;
+        update.signature.signers_digest(signers, &update.digest)?;
+        self.update_writer(update)
     }
 
-    /// Returns true if the signature is correct, else it returns false or a
-    /// more specific error why the signature is wrong.
+    /// Returns an [UpdateAdminSign] to collect the signatures of
+    /// `admin == A_n` for the new admin condition.
+    pub fn start_sign_admin(
+        &self,
+        admin: Condition,
+        cond: ConditionLink,
+    ) -> anyhow::Result<UpdateAdminSign> {
+        let conditions = Conditions {
+            admin: cond,
+            write: self.commitment(),
+        };
+        let digest = Self::digest_admin(&self.flo_id(), self.admin_version() + 1, &conditions);
+        Ok(UpdateAdminSign {
+            conditions,
+            digest,
+            signature: ConditionSignature::new(admin),
+        })
+    }
+
+    /// Returns a new Flo with the admin condition of `update`.
+    pub fn update_admin(&self, update: UpdateAdminSign) -> anyhow::Result<Flo> {
+        if update.conditions.write != self.commitment() {
+            return Err(
+                FloError::Invalid("admin update with wrong write commitment".into()).into(),
+            );
+        }
+        let digest =
+            Self::digest_admin(&self.flo_id(), self.admin_version() + 1, &update.conditions);
+        Self::check_signature(&update.signature, self.cond_admin(), &[digest])?;
+        if digest != update.digest {
+            return Err(SignerError::SignatureMessageMismatch.into());
+        }
+        let mut next = self.clone();
+        next.admin_updates.push(Signed {
+            value: update.conditions,
+            signature: update.signature,
+        });
+        next.writer.proof = WriterProof::Committed;
+        Ok(next)
+    }
+
+    /// Signs the new admin condition with `signers`, which must fulfill
+    /// `admin == A_n`.
+    pub fn update_admin_signers(
+        &self,
+        admin: Condition,
+        cond: ConditionLink,
+        signers: &[&Signer],
+    ) -> anyhow::Result<Flo> {
+        let mut update = self.start_sign_admin(admin, cond)?;
+        update.signature.signers_digest(signers, &update.digest)?;
+        self.update_admin(update)
+    }
+
+    /// Returns Ok(true) if this Flo verifies, else an error why it doesn't.
     pub fn verify(&self) -> anyhow::Result<bool> {
-        // Verify the ACL genesis is self-signed and self-anchored.
-        if !self
-            .cond_acl_genesis
-            .signatures
-            .verify_digest(&self.digest_cond_genesis())?
-            || !self
-                .cond_acl_genesis
-                .signatures
-                .condition
-                .equal_link(&self.cond_acl_genesis.cond)
-        {
-            return Err(SignerError::SignatureMessageMismatch.into());
-        }
+        let flo_id = self.flo_id();
+        let n = self.admin_version();
+        let invalid = |msg: &str| Err(FloError::Invalid(msg.into()).into());
 
-        // Verify all ACL updates chain correctly from the genesis.
-        let mut prev_acl = &self.cond_acl_genesis.cond;
-        for (ver, cv) in self.cond_acl_update.iter().enumerate() {
-            let digest = &Self::digest_cond_update(&self.flo_id(), (ver + 1) as u32, &cv.cond);
-            if !cv.signatures.condition.equal_link(prev_acl)
-                || !cv.signatures.verify_digest(digest)?
-            {
-                return Err(SignerError::SignatureMessageMismatch.into());
+        // 1. Genesis: the FloID is calculated from the genesis, only the V1
+        // values need to be checked.
+        let v1 = match &self.flo_config.calc_id {
+            FloConfigID::Nonce(_) => None,
+            FloConfigID::V1 {
+                admin_len,
+                force_id,
+                ..
+            } => {
+                if *admin_len > n {
+                    return invalid("admin_len > n");
+                }
+                if self.admin_genesis.write != U256::zero() {
+                    return invalid("V1 genesis with write commitment");
+                }
+                Some((*admin_len, *force_id))
             }
-            prev_acl = &cv.cond;
+        };
+        let admin_len = v1.map(|(len, _)| len);
+
+        // 2. Admin updates: every admin condition was set by its predecessor.
+        let mut admin = &self.admin_genesis.admin;
+        for (idx, entry) in self.admin_updates.iter().enumerate() {
+            let i = idx as u32 + 1;
+            let digest = if admin_len.is_some_and(|len| i <= len) {
+                if entry.value.write != U256::zero() {
+                    return invalid("V1 admin update with write commitment");
+                }
+                FloV1::digest_cond_update(&flo_id, i, &entry.value.admin)
+            } else {
+                Self::digest_admin(&flo_id, i, &entry.value)
+            };
+            Self::check_signature(&entry.signature, admin, &[digest])?;
+            admin = &entry.value.admin;
         }
 
-        // Verify cond_write is authorized by the ACL genesis. There is no
-        // update path for cond_write alone yet (only cond_acl_update, checked
-        // above), so cond_write's authorizer is always cond_acl_genesis, not
-        // the current (possibly-since-advanced) ACL. When cond_write equals
-        // cond_acl_genesis exactly — every current constructor produces this,
-        // and it's what an upgraded FloV1 looks like (see `From<FloV1>`) —
-        // step 1 already verified this signature, so skip the redundant check.
-        if self.cond_write != self.cond_acl_genesis {
-            if !self
-                .cond_write
-                .signatures
-                .condition
-                .equal_link(&self.cond_acl_genesis.cond)
-                || !self
-                    .cond_write
-                    .signatures
-                    .verify_digest(&self.digest_cond_write())?
-            {
-                return Err(SignerError::SignatureMessageMismatch.into());
+        // 3. Writer: W was set by the current admin condition.
+        match &self.writer.proof {
+            WriterProof::Committed => {
+                if admin_len == Some(n) {
+                    if self.writer.version != n || &self.writer.cond != admin {
+                        return invalid("V1 writer is not the V1 condition");
+                    }
+                } else if self.commitment() != self.admin_commitment() {
+                    return invalid("writer doesn't match the write commitment");
+                }
+            }
+            WriterProof::Signed(signature) => {
+                let digest = Self::digest_writer(&flo_id, n, &self.commitment());
+                Self::check_signature(signature, admin, &[digest])?;
             }
         }
 
-        // Finally verify the latest data is signed under cond_write.
-        if !self
-            .data_signature
-            .condition
-            .equal_link(&self.cond_write.cond)
-            || !self.data_signature.verify_digest(&self.digest_data())?
-        {
-            return Err(SignerError::SignatureMessageMismatch.into());
+        // 4. Data: written by W.
+        match &self.data {
+            FloData::Initial(_) => {}
+            FloData::Written {
+                version,
+                data,
+                signature,
+                ..
+            } => {
+                if *version == 0 {
+                    return invalid("written data with version 0");
+                }
+                let digest = Self::digest_data(
+                    &flo_id,
+                    self.writer.version,
+                    *version,
+                    &Self::hash_data(&self.flo_type, data),
+                );
+                Self::check_signature(signature, &self.writer.cond, &[digest])?;
+            }
+            FloData::V1 {
+                version,
+                data,
+                signature,
+            } => {
+                let Some((admin_len, force_id)) = v1 else {
+                    return invalid("V1 data in a V2 Flo");
+                };
+                if self.writer.version != admin_len
+                    || &self.writer.cond != self.admin_cond_at(admin_len)
+                {
+                    return invalid("V1 data with a V2 writer");
+                }
+                match force_id {
+                    Some(force_id) if admin_len == 0 && self.writer.cond == ConditionLink::Fail => {
+                        Self::check_v1_verifier(&self.flo_type, data, &force_id)?
+                    }
+                    _ => {
+                        let digests = FloV1::digest_data(&flo_id, data, *version, admin_len);
+                        Self::check_signature(signature, &self.writer.cond, &digests)?;
+                    }
+                }
+            }
         }
 
         Ok(true)
     }
 
-    fn latest_cond_acl(&self) -> &ConditionLink {
-        self.cond_acl_update
-            .last()
-            .map(|cv| &cv.cond)
-            .unwrap_or(&self.cond_acl_genesis.cond)
+    /// Returns true if this Flo verifies and replaces the `stored` Flo.
+    pub fn can_replace(&self, stored: &Flo) -> bool {
+        self.flo_id() == stored.flo_id()
+            && self.flo_type == stored.flo_type
+            && self.flo_config == stored.flo_config
+            && self.admin_genesis == stored.admin_genesis
+            && self.admin_updates.starts_with(&stored.admin_updates)
+            && match self.version().cmp(&stored.version()) {
+                std::cmp::Ordering::Greater => true,
+                std::cmp::Ordering::Equal => self.hash() < stored.hash(),
+                std::cmp::Ordering::Less => false,
+            }
+            && self.verify().is_ok()
     }
 
-    fn sign_data(&mut self, cond: Condition, signers: &[&Signer]) -> anyhow::Result<()> {
-        let digest = self.digest_data();
-        self.data_signature = ConditionSignature::new(cond);
-        for signer in signers {
-            self.data_signature.sign_digest(signer, &digest)?;
+    /// The admin version `n`.
+    fn admin_version(&self) -> u32 {
+        self.admin_updates.len() as u32
+    }
+
+    /// The admin condition `A_i`.
+    fn admin_cond_at(&self, i: u32) -> &ConditionLink {
+        match i {
+            0 => &self.admin_genesis.admin,
+            _ => &self.admin_updates[i as usize - 1].value.admin,
+        }
+    }
+
+    /// The write commitment `C_n` of the current admin condition.
+    fn admin_commitment(&self) -> U256 {
+        self.admin_updates
+            .last()
+            .map(|s| s.value.write)
+            .unwrap_or(self.admin_genesis.write)
+    }
+
+    /// `H(D_0)`: the hash of the data when the current `W` was set.
+    fn initial_hash(&self) -> U256 {
+        match &self.data {
+            FloData::Written { initial, .. } => *initial,
+            FloData::Initial(data) | FloData::V1 { data, .. } => {
+                Self::hash_data(&self.flo_type, data)
+            }
+        }
+    }
+
+    /// The write commitment `C = H(vw, H(W), H(D_0))` of the current writer.
+    fn commitment(&self) -> U256 {
+        Self::write_commitment(self.writer.version, &self.writer.cond, &self.initial_hash())
+    }
+
+    fn digest_next_data(&self, data: &Bytes) -> U256 {
+        Self::digest_data(
+            &self.flo_id(),
+            self.writer.version,
+            self.data.version() + 1,
+            &Self::hash_data(&self.flo_type, data),
+        )
+    }
+
+    fn digest_next_writer(&self, cond: &ConditionLink) -> U256 {
+        let commitment = Self::write_commitment(
+            self.writer.version + 1,
+            cond,
+            &Self::hash_data(&self.flo_type, self.data()),
+        );
+        Self::digest_writer(&self.flo_id(), self.admin_version(), &commitment)
+    }
+
+    /// A V1 Flo with a forced ID and Fail conditions can't be signed, and its
+    /// FloID doesn't bind its data. It is only accepted for a Verifier whose
+    /// KeyPairID is the forced ID.
+    fn check_v1_verifier(flo_type: &str, data: &Bytes, force_id: &U256) -> anyhow::Result<()> {
+        if flo_type != FLO_TYPE_VERIFIER_V1 {
+            return Err(
+                FloError::InvalidFloType(FLO_TYPE_VERIFIER_V1.into(), flo_type.into()).into(),
+            );
+        }
+        let verifier = Verifier::from_rmp_bytes(FLO_TYPE_VERIFIER_V1, data)?;
+        if *verifier.get_id() != *force_id {
+            return Err(FloError::InvalidContent(
+                FLO_TYPE_VERIFIER_V1.into(),
+                "public key doesn't fit the forced ID".into(),
+            )
+            .into());
         }
         Ok(())
     }
 
-    /// Digest of the immutable genesis: binds `cond_acl_genesis` (never
-    /// changes after creation), not `cond_write` (which `update_cond_signers`
-    /// mutates) — `flo_id()` is derived from this digest, so anchoring it to a
-    /// mutable field would change the FloID whenever the write cond changes.
-    ///
-    /// For an upgraded `FloV1` (`flo_config.v1_id == true`), this must
-    /// reproduce V1's `digest_cond_genesis` bit-for-bit — including hashing
-    /// `flo_config` as the frozen `FloConfigV1` shape, not the live
-    /// `FloConfig` (a different type with a different field set) —
-    /// otherwise every pre-existing Flo's genesis signature stops verifying
-    /// the moment it's loaded through `From<FloV1> for Flo`.
-    fn digest_cond_genesis(&self) -> U256 {
-        let flo_config_bytes = if self.flo_config.v1_id {
-            super::flo_v1::FloConfigV1 {
-                cuckoo: self.flo_config.cuckoo.clone(),
-                force_id: self.flo_config.force_id,
-            }
-            .to_rmp_bytes()
-        } else {
-            self.flo_config.to_rmp_bytes()
-        };
-        U256::hash_domain_parts(
-            "flmodules::flo::cond_genesis",
-            &[
-                self.flo_type.as_ref(),
-                &flo_config_bytes,
-                &self.cond_acl_genesis.cond.to_rmp_bytes(),
-                &self.nonce.bytes(),
-            ],
-        )
+    /// Checks that `signature` has `cond` as condition and verifies one of the
+    /// `digests`.
+    fn check_signature(
+        signature: &ConditionSignature,
+        cond: &ConditionLink,
+        digests: &[U256],
+    ) -> anyhow::Result<()> {
+        if !signature.condition.equal_link(cond) {
+            return Err(SignerError::SignatureMessageMismatch.into());
+        }
+        // verify_digest returns an error if a signature doesn't match.
+        if digests
+            .iter()
+            .any(|digest| matches!(signature.verify_digest(digest), Ok(true)))
+        {
+            return Ok(());
+        }
+        Err(SignerError::SignatureMessageMismatch.into())
     }
 
-    /// Digest binding `cond_write` to this Flo. No update path exists yet for
-    /// `cond_write` alone (only `start_sign_cond`/`update_cond`, which touch
-    /// `cond_acl_update`) — so there's nothing to replay-protect against yet.
-    /// Add a monotonic counter here (mirroring `digest_cond_update`) when a
-    /// `cond_write`-update path is introduced; that's also when it'll be clear
-    /// whether the counter belongs on `Flo` or rides `cond_acl_update.len()`.
-    fn digest_cond_write(&self) -> U256 {
+    fn digest_data(id: &FloID, writer: u32, data_version: u32, data_hash: &U256) -> U256 {
         U256::hash_domain_parts(
-            "flmodules::flo::cond_write",
-            &[&self.flo_id().bytes(), &self.cond_write.cond.to_rmp_bytes()],
-        )
-    }
-
-    fn digest_cond_update(id: &FloID, cond_version: u32, cond: &ConditionLink) -> U256 {
-        U256::hash_domain_parts(
-            "flmodules::flo::cond_update",
+            "flmodules::flo::data_v2",
             &[
                 &id.bytes(),
-                &cond_version.to_le_bytes(),
-                &cond.to_rmp_bytes(),
+                &writer.to_le_bytes(),
+                &data_version.to_le_bytes(),
+                &data_hash.bytes(),
             ],
         )
     }
 
-    fn digest_data(&self) -> U256 {
+    fn digest_writer(id: &FloID, admin_version: u32, commitment: &U256) -> U256 {
         U256::hash_domain_parts(
-            "flmodules::flo::data",
+            "flmodules::flo::writer",
             &[
-                &self.flo_id().bytes(),
-                &self.data,
-                &self.data_version.to_le_bytes(),
-                &self.cond_acl_update.len().to_le_bytes(),
+                &id.bytes(),
+                &admin_version.to_le_bytes(),
+                &commitment.bytes(),
+            ],
+        )
+    }
+
+    fn digest_admin(id: &FloID, admin_version: u32, conditions: &Conditions) -> U256 {
+        U256::hash_domain_parts(
+            "flmodules::flo::admin_update",
+            &[
+                &id.bytes(),
+                &admin_version.to_le_bytes(),
+                &conditions.to_rmp_bytes(),
             ],
         )
     }
 }
 
-impl<T: Serialize + DeserializeOwned + Clone> FloWrapper<T> {
-    pub fn from_type(
-        realm: RealmID,
-        cond: Condition,
-        object: T,
-        signers: &[&Signer],
-    ) -> anyhow::Result<Self> {
-        Self::from_type_config(realm, cond, FloConfig::default(), object, signers)
+impl<T: FloContent> FloWrapper<T> {
+    /// Creates a new Flo with `cond` as admin and write condition.
+    pub fn from_type(realm: RealmID, cond: ConditionLink, object: T) -> anyhow::Result<Self> {
+        Self::from_type_config(realm, cond, FloConfig::new(Cuckoo::None), object)
     }
 
     pub fn from_type_cuckoo(
         realm: RealmID,
-        cond: Condition,
+        cond: ConditionLink,
         cuckoo: Cuckoo,
         object: T,
-        signers: &[&Signer],
     ) -> anyhow::Result<Self> {
-        Self::from_type_config(
-            realm,
-            cond,
-            FloConfig {
-                v1_id: false,
-                cuckoo,
-                force_id: None,
-            },
-            object,
-            signers,
-        )
+        Self::from_type_config(realm, cond, FloConfig::new(cuckoo), object)
     }
 
     pub fn from_type_config(
         realm: RealmID,
-        cond: Condition,
+        cond: ConditionLink,
         config: FloConfig,
         object: T,
-        signers: &[&Signer],
     ) -> anyhow::Result<Self> {
-        let flo = Flo::new_signer(realm, config, &object, cond.clone(), cond, signers, signers)?;
-        Ok(Self { flo, object })
+        Self::from_type_conds(realm, config, cond.clone(), cond, object)
     }
 
-    pub fn from_force_id(realm: RealmID, object: T, force_id: U256) -> anyhow::Result<Self> {
-        let flo = Flo::new_signer(
-            realm,
-            FloConfig {
-                v1_id: false,
-                cuckoo: Cuckoo::None,
-                force_id: Some(force_id),
-            },
-            &object,
-            Condition::Fail,
-            Condition::Fail,
-            &[],
-            &[],
-        )?;
+    /// Creates a new Flo with different admin and write conditions.
+    pub fn from_type_conds(
+        realm: RealmID,
+        config: FloConfig,
+        admin: ConditionLink,
+        write: ConditionLink,
+        object: T,
+    ) -> anyhow::Result<Self> {
+        let flo = Flo::from_content(realm, config, admin, write, &object);
         Ok(Self { flo, object })
     }
 
@@ -861,16 +1132,26 @@ impl<T: Serialize + DeserializeOwned + Clone> FloWrapper<T> {
         &self.flo
     }
 
+    /// The current write condition `W`.
     pub fn cond(&self) -> &ConditionLink {
         self.flo.cond()
     }
 
-    pub fn data(&self) -> &Bytes {
-        &self.flo.data
+    /// The current admin condition `A_n`.
+    pub fn cond_admin(&self) -> &ConditionLink {
+        self.flo.cond_admin()
     }
 
-    pub fn version(&self) -> u32 {
-        self.flo.data_version as u32
+    pub fn data(&self) -> &Bytes {
+        self.flo.data()
+    }
+
+    pub fn version(&self) -> FloRevision {
+        self.flo.version()
+    }
+
+    pub fn data_version(&self) -> u32 {
+        self.flo.data_version()
     }
 
     pub fn flo_id(&self) -> FloID {
@@ -878,11 +1159,11 @@ impl<T: Serialize + DeserializeOwned + Clone> FloWrapper<T> {
     }
 
     pub fn global_id(&self) -> GlobalID {
-        GlobalID::new(self.flo.realm.clone(), self.flo_id())
+        self.flo.global_id()
     }
 
     pub fn realm_id(&self) -> RealmID {
-        self.flo.realm.clone()
+        self.flo.realm_id()
     }
 
     pub fn edit(&self, edit: impl FnOnce(&mut T)) -> T {
@@ -900,12 +1181,20 @@ impl<T: Serialize + DeserializeOwned + Clone> FloWrapper<T> {
         self.flo.start_sign_data(cond, update)
     }
 
-    pub fn start_sign_cond(
+    pub fn start_sign_writer(
         &self,
-        cond_old: Condition,
-        cond_new: Condition,
-    ) -> anyhow::Result<UpdateCondSign> {
-        self.flo.start_sign_cond(cond_old, cond_new)
+        admin: Condition,
+        cond: ConditionLink,
+    ) -> anyhow::Result<UpdateWriterSign> {
+        self.flo.start_sign_writer(admin, cond)
+    }
+
+    pub fn start_sign_admin(
+        &self,
+        admin: Condition,
+        cond: ConditionLink,
+    ) -> anyhow::Result<UpdateAdminSign> {
+        self.flo.start_sign_admin(admin, cond)
     }
 
     pub fn edit_data_signers(
@@ -915,144 +1204,476 @@ impl<T: Serialize + DeserializeOwned + Clone> FloWrapper<T> {
         signers: &[&Signer],
     ) -> anyhow::Result<Self> {
         let update = self.edit(edit);
-        let mut new_fw = self.clone();
-        new_fw.flo = self
+        let flo = self
             .flo
             .update_data_signers(cond, update.clone(), signers)?;
-        new_fw.object = update;
-        Ok(new_fw)
+        Ok(Self {
+            flo,
+            object: update,
+        })
     }
 
-    pub fn update_cond_signers(
-        &mut self,
-        cond_old: Condition,
-        cond_new: Condition,
-        signers_old: &[&Signer],
-        signers_new: &[&Signer],
-    ) -> anyhow::Result<Flo> {
-        self.flo
-            .update_cond_signers(cond_old, cond_new, signers_old, signers_new)
+    pub fn update_data(&self, update: UpdateDataSign<T>) -> anyhow::Result<Self> {
+        let object = update.update.clone();
+        let flo = self.flo.update_data(update)?;
+        Ok(Self { flo, object })
     }
 
-    pub fn update_data(&mut self, update: UpdateDataSign<T>) -> anyhow::Result<Self> {
-        let mut new_fw = self.clone();
-        new_fw.object = update.update.clone();
-        new_fw.flo = self.flo.update_data(update)?;
-        Ok(new_fw)
+    pub fn update_writer(&self, update: UpdateWriterSign) -> anyhow::Result<Self> {
+        self.with_flo(self.flo.update_writer(update)?)
     }
 
-    pub fn update_cond(&mut self, update: UpdateCondSign) -> anyhow::Result<Self> {
-        let mut new_fw = self.clone();
-        new_fw.flo = self.flo.update_cond(update)?;
-        Ok(new_fw)
+    pub fn update_writer_signers(
+        &self,
+        admin: Condition,
+        cond: ConditionLink,
+        signers: &[&Signer],
+    ) -> anyhow::Result<Self> {
+        self.with_flo(self.flo.update_writer_signers(admin, cond, signers)?)
+    }
+
+    pub fn update_admin(&self, update: UpdateAdminSign) -> anyhow::Result<Self> {
+        self.with_flo(self.flo.update_admin(update)?)
+    }
+
+    pub fn update_admin_signers(
+        &self,
+        admin: Condition,
+        cond: ConditionLink,
+        signers: &[&Signer],
+    ) -> anyhow::Result<Self> {
+        self.with_flo(self.flo.update_admin_signers(admin, cond, signers)?)
     }
 
     pub fn verify(&self) -> anyhow::Result<bool> {
         self.flo.verify()
     }
 
+    /// Badges use the data version `vd`, which is only increasing as long as
+    /// `W` doesn't change.
     pub fn fits_version<ID: Serialize + Clone + AsRef<[u8]> + PartialEq>(
         &self,
         ver: &VersionSpec<ID>,
     ) -> bool {
-        ver.get_id().as_ref() == self.flo_id().as_ref() && ver.accepts(self.version())
+        ver.get_id().as_ref() == self.flo_id().as_ref() && ver.accepts(self.data_version())
     }
 
     pub fn hash(&self) -> U256 {
         U256::hash_domain_parts("FloWrapper", &[&self.flo.to_rmp_bytes()])
     }
-}
 
-impl<T: Serialize + DeserializeOwned> TryFrom<Flo> for FloWrapper<T> {
-    type Error = anyhow::Error;
+    /// Moves this Flo to another realm. The realm is not part of the FloID.
+    pub(crate) fn with_realm(mut self, realm: RealmID) -> Self {
+        self.flo.realm = realm;
+        self
+    }
 
-    fn try_from(flo: Flo) -> anyhow::Result<Self> {
-        let flo_type = type_name::<T>();
-        if flo.flo_type != flo_type {
-            return Err(FloError::WrongContent(flo_type.to_string(), flo.flo_type).into());
-        }
-
-        let cache = T::from_rmp_bytes(flo_type, &flo.data)?;
-
-        Ok(Self { flo, object: cache })
+    fn with_flo(&self, flo: Flo) -> anyhow::Result<Self> {
+        Ok(Self {
+            flo,
+            object: self.object.clone(),
+        })
     }
 }
 
-impl<T: Serialize + DeserializeOwned + Clone> From<FloWrapper<T>> for Flo {
+impl<T: FloContent> TryFrom<Flo> for FloWrapper<T> {
+    type Error = anyhow::Error;
+
+    fn try_from(flo: Flo) -> anyhow::Result<Self> {
+        let object = T::from_flo(&flo)?;
+        Ok(Self { flo, object })
+    }
+}
+
+impl<T> From<FloWrapper<T>> for Flo {
     fn from(value: FloWrapper<T>) -> Self {
         value.flo
     }
 }
 
-impl<T: Serialize + DeserializeOwned + Clone> From<&FloWrapper<T>> for Flo {
+impl<T> From<&FloWrapper<T>> for Flo {
     fn from(value: &FloWrapper<T>) -> Self {
         value.flo.clone()
     }
 }
 
+impl FloContent for String {
+    const FLO_TYPE: &'static str = "ican.li.danu.string";
+}
+
+impl FloContent for bool {
+    const FLO_TYPE: &'static str = "ican.li.danu.bool";
+}
+
+impl FloContent for U256 {
+    const FLO_TYPE: &'static str = "ican.li.danu.u256";
+}
+
+/// Convert a FloV1 to a Flo, keeping the V1 signatures.
+impl From<FloV1> for Flo {
+    fn from(old: FloV1) -> Self {
+        let admin_len = old.cond_update.len() as u32;
+        let cond = old
+            .cond_update
+            .last()
+            .unwrap_or(&old.cond_genesis)
+            .cond
+            .clone();
+        Self {
+            realm: old.realm,
+            flo_type: old.flo_type,
+            flo_config: FloConfig {
+                cuckoo: old.flo_config.cuckoo,
+                calc_id: FloConfigID::V1 {
+                    nonce: old.nonce,
+                    force_id: old.flo_config.force_id,
+                    admin_len,
+                },
+            },
+            admin_genesis: Conditions {
+                admin: old.cond_genesis.cond,
+                write: U256::zero(),
+            },
+            admin_updates: old
+                .cond_update
+                .into_iter()
+                .map(|cv| Signed {
+                    value: Conditions {
+                        admin: cv.cond,
+                        write: U256::zero(),
+                    },
+                    signature: cv.signatures,
+                })
+                .collect(),
+            writer: Writer {
+                version: admin_len,
+                cond,
+                proof: WriterProof::Committed,
+            },
+            data: FloData::V1 {
+                version: old.data_version,
+                data: old.data,
+                signature: old.data_signature,
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::error::Error;
-
-    use flarch::start_logging_filter_level;
     use flcrypto::{signer::SignerTrait, signer_ed25519::SignerEd25519};
 
     use super::*;
 
-    #[test]
-    fn force_id() -> anyhow::Result<()> {
-        let fid = U256::rnd();
-        let fw = FloWrapper::from_force_id(RealmID::rnd(), true, fid)?;
-        assert_eq!(fw.flo_id(), Flo::calc_flo_id(&fw.flo.flo_type, &fid));
+    struct Actor {
+        signer: Signer,
+    }
 
+    impl Actor {
+        fn new() -> Self {
+            Self {
+                signer: SignerEd25519::new(),
+            }
+        }
+        fn cond(&self) -> Condition {
+            Condition::Verifier(self.signer.verifier())
+        }
+        fn link(&self) -> ConditionLink {
+            self.cond().to_link()
+        }
+        fn s(&self) -> [&Signer; 1] {
+            [&self.signer]
+        }
+    }
+
+    fn new_flo(admin: &Actor, write: &Actor, data: &str) -> FloWrapper<String> {
+        FloWrapper::from_type_conds(
+            RealmID::rnd(),
+            FloConfig::new(Cuckoo::None),
+            admin.link(),
+            write.link(),
+            data.to_string(),
+        )
+        .unwrap()
+    }
+
+    fn set(fw: &FloWrapper<String>, w: &Actor, data: &str) -> anyhow::Result<FloWrapper<String>> {
+        fw.edit_data_signers(w.cond(), |d| *d = data.into(), &w.s())
+    }
+
+    #[test]
+    fn create() -> anyhow::Result<()> {
+        let (a, w) = (Actor::new(), Actor::new());
+        let fw = new_flo(&a, &w, "zero");
+        fw.verify()?;
+        assert_eq!(FloRevision::new(0, 0, 0), fw.version());
+        assert_eq!(&a.link(), fw.cond_admin());
+        assert_eq!(&w.link(), fw.cond());
+        assert_eq!(String::FLO_TYPE, fw.flo().flo_type());
+        assert_eq!(
+            &FloData::Initial("zero".to_string().to_rmp_bytes()),
+            fw.flo().flo_data()
+        );
+
+        // The FloID binds A_0, W_0 and D_0.
+        let flo = fw.flo();
+        let genesis = Conditions {
+            admin: a.link(),
+            write: Flo::write_commitment(
+                0,
+                &w.link(),
+                &Flo::hash_data(String::FLO_TYPE, flo.data()),
+            ),
+        };
+        assert_eq!(
+            Flo::calc_flo_id(String::FLO_TYPE, flo.flo_config(), &genesis),
+            fw.flo_id()
+        );
+        let mut other = flo.clone();
+        other.data = FloData::Initial("other".to_string().to_rmp_bytes());
+        assert!(other.verify().is_err());
+        let mut other = flo.clone();
+        other.writer.cond = a.link();
+        assert!(other.verify().is_err());
         Ok(())
     }
 
-    #[tokio::test]
-    async fn test_update_data() -> Result<(), Box<dyn Error>> {
-        start_logging_filter_level(vec![], log::LevelFilter::Debug);
-
-        let rid = RealmID::rnd();
-        let sig = SignerEd25519::new();
-        let signers = &[&sig];
-        let cond = Condition::Verifier(sig.verifier());
-        let mut data = "first_data".to_string();
-        let flo = Flo::new_signer(
-            rid,
-            FloConfig::default(),
-            &data,
-            cond.clone(),
-            cond.clone(),
-            signers,
-            signers,
+    #[test]
+    fn badge_writer() -> anyhow::Result<()> {
+        use flcrypto::access::{Badge, BadgeID};
+        let (a, w) = (Actor::new(), Actor::new());
+        let id = BadgeID::rnd();
+        let badge = Condition::Badge(
+            VersionSpec::Minimal(id.clone(), 0),
+            Badge {
+                id,
+                version: 0,
+                condition: Box::new(w.cond()),
+            },
+        );
+        let fw = FloWrapper::from_type_conds(
+            RealmID::rnd(),
+            FloConfig::new(Cuckoo::None),
+            a.link(),
+            badge.to_link(),
+            "zero".to_string(),
         )?;
+        let fw = fw.edit_data_signers(badge, |d| *d = "one".into(), &w.s())?;
+        fw.verify()?;
+        Ok(())
+    }
 
-        assert!(flo.verify()?);
-        assert_eq!(0, flo.version());
+    #[test]
+    fn nonce_changes_id() {
+        let (a, w) = (Actor::new(), Actor::new());
+        assert_ne!(new_flo(&a, &w, "d").flo_id(), new_flo(&a, &w, "d").flo_id());
+    }
 
-        data = "second_data".to_string();
-        let flo_new = flo.update_data_signers(cond.clone(), data.clone(), signers)?;
-        assert!(flo_new.verify()?);
-        assert_eq!(1, flo_new.version());
-        assert_eq!(data.to_rmp_bytes(), flo_new.data);
+    #[test]
+    fn data_update() -> anyhow::Result<()> {
+        let (a, w) = (Actor::new(), Actor::new());
+        let fw = new_flo(&a, &w, "zero");
+        let fw1 = set(&fw, &w, "one")?;
+        fw1.verify()?;
+        assert_eq!(fw.flo_id(), fw1.flo_id());
+        assert_eq!(FloRevision::new(0, 0, 1), fw1.version());
+        assert_eq!("one", fw1.cache());
+        let fw2 = set(&fw1, &w, "two")?;
+        fw2.verify()?;
+        assert_eq!(FloRevision::new(0, 0, 2), fw2.version());
 
-        let sig2 = SignerEd25519::new();
-        let signers2 = &[&sig2];
-        let cond2 = Condition::Verifier(sig2.verifier());
-        let flo2 = flo_new.update_cond_signers(cond.clone(), cond2.clone(), signers, signers2)?;
-        assert!(flo2.verify()?);
-        assert_eq!(1, flo2.version());
-        assert_eq!(1, flo2.cond_acl_update.len());
+        // The admin condition can't change the data.
+        assert!(set(&fw, &a, "admin").is_err());
+        // A wrong signature doesn't verify.
+        let mut flo = fw2.flo().clone();
+        if let FloData::Written { data, .. } = &mut flo.data {
+            *data = "three".to_string().to_rmp_bytes();
+        }
+        assert!(flo.verify().is_err());
+        Ok(())
+    }
 
-        let sig3 = SignerEd25519::new();
-        let signers3 = &[&sig3];
-        let cond3 = Condition::Verifier(sig3.verifier());
-        assert!(flo2
-            .update_cond_signers(cond2.clone(), cond3.clone(), signers, signers3,)
+    #[test]
+    fn writer_update() -> anyhow::Result<()> {
+        let (a, w, w2) = (Actor::new(), Actor::new(), Actor::new());
+        let fw = set(&new_flo(&a, &w, "zero"), &w, "one")?;
+
+        // W can't change W.
+        assert!(fw
+            .update_writer_signers(w.cond(), w2.link(), &w.s())
             .is_err());
-        let flo_new2 = flo2.update_cond_signers(cond2, cond3, signers2, signers3)?;
-        assert_eq!(2, flo_new2.cond_acl_update.len());
 
+        let fw2 = fw.update_writer_signers(a.cond(), w2.link(), &a.s())?;
+        fw2.verify()?;
+        assert_eq!(fw.flo_id(), fw2.flo_id());
+        assert_eq!(FloRevision::new(0, 1, 0), fw2.version());
+        assert_eq!(&w2.link(), fw2.cond());
+        assert_eq!(fw.data(), fw2.data());
+
+        // The old W can't write anymore.
+        assert!(set(&fw2, &w, "old").is_err());
+        let fw3 = set(&fw2, &w2, "two")?;
+        fw3.verify()?;
+        assert_eq!(FloRevision::new(0, 1, 1), fw3.version());
+
+        // An old data signature doesn't verify with the new W.
+        let mut flo = fw3.flo().clone();
+        flo.data = fw.flo().data.clone();
+        assert!(flo.verify().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn admin_update() -> anyhow::Result<()> {
+        let (a, a2, w, w2) = (Actor::new(), Actor::new(), Actor::new(), Actor::new());
+        let fw = set(&new_flo(&a, &w, "zero"), &w, "one")?;
+
+        // W can't change A.
+        assert!(fw
+            .update_admin_signers(w.cond(), a2.link(), &w.s())
+            .is_err());
+
+        let fw2 = fw.update_admin_signers(a.cond(), a2.link(), &a.s())?;
+        fw2.verify()?;
+        assert_eq!(fw.flo_id(), fw2.flo_id());
+        assert_eq!(FloRevision::new(1, 0, 1), fw2.version());
+        assert_eq!(&a2.link(), fw2.cond_admin());
+        // The data signature stays valid.
+        assert_eq!(fw.flo().data, fw2.flo().data);
+        let fw3 = set(&fw2, &w, "two")?;
+        fw3.verify()?;
+
+        // The replaced admin can't change W or A anymore.
+        assert!(fw3
+            .update_writer_signers(a.cond(), w2.link(), &a.s())
+            .is_err());
+        assert!(fw3
+            .update_admin_signers(a.cond(), a.link(), &a.s())
+            .is_err());
+
+        // A writer signed by the replaced admin doesn't verify.
+        let old_writer = fw.update_writer_signers(a.cond(), w2.link(), &a.s())?;
+        let mut flo = fw3.flo().clone();
+        flo.writer = old_writer.flo().writer.clone();
+        flo.data = old_writer.flo().data.clone();
+        assert!(flo.verify().is_err());
+
+        // The new admin can change W.
+        let fw4 = fw3.update_writer_signers(a2.cond(), w2.link(), &a2.s())?;
+        fw4.verify()?;
+        assert_eq!(FloRevision::new(1, 1, 0), fw4.version());
+
+        // A signed writer becomes committed with an admin update.
+        let fw5 = fw4.update_admin_signers(a2.cond(), a.link(), &a2.s())?;
+        fw5.verify()?;
+        assert_eq!(WriterProof::Committed, fw5.flo().writer.proof);
+        assert_eq!(&w2.link(), fw5.cond());
+        Ok(())
+    }
+
+    #[test]
+    fn no_signers_needed_from_new_conditions() -> anyhow::Result<()> {
+        let a = Actor::new();
+        let fw = new_flo(&a, &a, "zero");
+        let fw = fw.update_writer_signers(a.cond(), ConditionLink::Fail, &a.s())?;
+        fw.verify()?;
+        let fw = fw.update_admin_signers(a.cond(), ConditionLink::Fail, &a.s())?;
+        fw.verify()?;
+        assert!(fw.update_admin_signers(a.cond(), a.link(), &a.s()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn v1_data_not_accepted_for_v2() -> anyhow::Result<()> {
+        let w = Actor::new();
+        let fw = set(&new_flo(&w, &w, "zero"), &w, "one")?;
+        let mut flo = fw.flo().clone();
+        let FloData::Written {
+            version,
+            data,
+            signature,
+            ..
+        } = flo.data.clone()
+        else {
+            panic!("not written");
+        };
+        flo.data = FloData::V1 {
+            version,
+            data,
+            signature,
+        };
+        assert!(flo.verify().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn serialize() -> anyhow::Result<()> {
+        let (a, w) = (Actor::new(), Actor::new());
+        let fw = set(&new_flo(&a, &w, "zero"), &w, "one")?;
+        let fw = fw.update_admin_signers(a.cond(), w.link(), &a.s())?;
+        let flo = Flo::from_rmp_bytes("flo", &fw.flo().to_rmp_bytes())?;
+        assert_eq!(fw.flo(), &flo);
+        let flo: Flo = serde_json::from_str(&serde_json::to_string(fw.flo())?)?;
+        assert_eq!(fw.flo(), &flo);
+        let fw2: FloWrapper<String> = flo.try_into()?;
+        assert_eq!(fw, fw2);
+        Ok(())
+    }
+
+    #[test]
+    fn wrong_flo_type() {
+        let a = Actor::new();
+        let flo = new_flo(&a, &a, "zero").flo().clone();
+        let err = FloWrapper::<bool>::try_from(flo).unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<FloError>(),
+            Some(FloError::InvalidFloType(_, _))
+        ));
+    }
+
+    #[test]
+    fn replace() -> anyhow::Result<()> {
+        let (a, a2, w, w2) = (Actor::new(), Actor::new(), Actor::new(), Actor::new());
+        let fw0 = new_flo(&a, &w, "zero");
+        let fw1 = set(&fw0, &w, "one")?;
+        assert!(fw1.flo().can_replace(fw0.flo()));
+        assert!(!fw0.flo().can_replace(fw1.flo()));
+        assert!(!fw1.flo().can_replace(fw1.flo()));
+
+        // Same version: the lower hash wins.
+        let fw1b = set(&fw0, &w, "one-b")?;
+        assert_ne!(
+            fw1.flo().can_replace(fw1b.flo()),
+            fw1b.flo().can_replace(fw1.flo())
+        );
+
+        // A Flo which doesn't verify never replaces.
+        let mut bad = fw1.flo().clone();
+        bad.data = FloData::Initial("bad".to_string().to_rmp_bytes());
+        assert!(!bad.can_replace(fw0.flo()));
+
+        // A different genesis never replaces.
+        let other = set(&new_flo(&a, &w, "zero"), &w, "one")?;
+        let other = set(&other, &w, "two")?;
+        assert!(!other.flo().can_replace(fw0.flo()));
+
+        // A replaced W loses against a higher vw, even with a higher vd.
+        let fw_w2 = fw1.update_writer_signers(a.cond(), w2.link(), &a.s())?;
+        let mut fw_w = fw1.clone();
+        for i in 0..5 {
+            fw_w = set(&fw_w, &w, &format!("{i}"))?;
+        }
+        assert!(fw_w2.flo().can_replace(fw_w.flo()));
+        assert!(!fw_w.flo().can_replace(fw_w2.flo()));
+
+        // A fork by a replaced admin is rejected once the original admin
+        // updates are stored.
+        let fw_a2 = fw1.update_admin_signers(a.cond(), a2.link(), &a.s())?;
+        let fork = fw1.update_admin_signers(a.cond(), w2.link(), &a.s())?;
+        let fork = fork.update_admin_signers(w2.cond(), a.link(), &w2.s())?;
+        fork.verify()?;
+        assert!(fork.flo().can_replace(fw1.flo()));
+        assert!(!fork.flo().can_replace(fw_a2.flo()));
         Ok(())
     }
 }

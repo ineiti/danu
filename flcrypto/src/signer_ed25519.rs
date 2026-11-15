@@ -89,10 +89,27 @@ impl VerifierTrait for VerifierEd25519 {
     }
 
     fn get_id(&self) -> KeyPairID {
-        KeyPairID::hash_domain_parts(
-            "ican.re.fledg.flmodules.crypto.verifier_ed25519",
-            &[self.verifier.as_bytes()],
-        )
+        KeyPairID::hash_domain_parts(Self::ID_DOMAIN, &[self.verifier.as_bytes()])
+    }
+}
+
+impl VerifierEd25519 {
+    /// The domain used to calculate the [KeyPairID] from the public key.
+    pub const ID_DOMAIN: &'static str = "ican.re.fledg.flmodules.crypto.verifier_ed25519";
+
+    /// The raw 32 bytes of the public key.
+    pub fn to_bytes(&self) -> [u8; 32] {
+        self.verifier.to_bytes()
+    }
+
+    /// Creates a verifier from the raw 32 bytes of the public key.
+    pub fn from_bytes(bytes: &[u8]) -> anyhow::Result<Self> {
+        let bytes: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("Invalid ed25519 key length: {}", bytes.len()))?;
+        Ok(Self {
+            verifier: ed25519_dalek::VerifyingKey::from_bytes(&bytes)?,
+        })
     }
 }
 
@@ -116,6 +133,20 @@ mod tests {
         assert!(verifier.verify(&msg1, &sig2).is_err());
         assert!(verifier.verify(&msg2, &sig1).is_err());
 
+        Ok(())
+    }
+
+    #[test]
+    fn raw_bytes() -> anyhow::Result<()> {
+        let Verifier::Ed25519(ver) = SignerEd25519::new().verifier();
+        let bytes = ver.to_bytes();
+        assert_eq!(32, bytes.len());
+        assert_eq!(ver, VerifierEd25519::from_bytes(&bytes)?);
+        assert_eq!(
+            ver.get_id(),
+            KeyPairID::hash_domain_parts(VerifierEd25519::ID_DOMAIN, &[&bytes])
+        );
+        assert!(VerifierEd25519::from_bytes(&bytes[1..]).is_err());
         Ok(())
     }
 

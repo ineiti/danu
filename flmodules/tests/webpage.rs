@@ -61,7 +61,12 @@ async fn page_simple() -> anyhow::Result<()> {
     simul.sync_check(&realm).await?;
 
     log::info!("Creating a Tag");
-    let root_tag = FloBlobTag::new(realm.realm_id(), Condition::Fail, "root_tag", None, &[])?;
+    let root_tag = FloBlobTag::new(
+        realm.realm_id(),
+        Condition::Fail.to_link(),
+        "root_tag",
+        None,
+    )?;
     realm.edit_data_signers(
         root_wallet.get_badge_cond(),
         |r| r.set_service("tag", root_tag.flo_id()),
@@ -73,18 +78,17 @@ async fn page_simple() -> anyhow::Result<()> {
     let mut node_4 = simul.new_node().await?;
     simul.sync_check(&realm).await?;
 
-    let sub_tag = FloBlobTag::new(realm.realm_id(), Condition::Fail, "sub_tag", None, &[])?;
+    let sub_tag = FloBlobTag::new(realm.realm_id(), Condition::Fail.to_link(), "sub_tag", None)?;
     node_4.dht_storage.store_flo(sub_tag.clone().into())?;
     simul.sync_check(&sub_tag).await?;
 
     log::info!("Storing webpage");
     let homepage = FloBlobPage::new(
         realm.realm_id(),
-        node_4.wallet.get_badge_cond(),
+        node_4.wallet.get_badge_cond().to_link(),
         "/",
         INDEX_HTML.into(),
         None,
-        &[&node_4.wallet.get_signer()],
     )?;
     realm.edit_data_signers(
         root_wallet.get_badge_cond(),
@@ -138,13 +142,11 @@ async fn page_full() -> anyhow::Result<()> {
         INDEX_HTML.to_string(),
         None,
         wallet_root.get_badge_cond(),
-        root_signers_val.clone(),
     )
     .root_tag(
         "fledger".to_string(),
         None,
         wallet_root.get_badge_cond(),
-        root_signers_val.clone(),
     );
     let rv_root = rv_builder.build().await?;
     let root_page = rv_root.get_root_page().expect("Getting root page");
@@ -182,7 +184,6 @@ async fn page_full() -> anyhow::Result<()> {
             None,
             wallet_root.get_badge_cond(),
             Cuckoo::Parent(root_tag.flo_id()),
-            root_signers,
         )?;
         log::trace!("IDs: {} - {}", cuckoo_page.flo_id(), cuckoo_tag.flo_id());
         simul.sync_check(&cuckoo_tag).await?;

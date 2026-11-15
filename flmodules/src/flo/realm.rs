@@ -2,13 +2,13 @@ use std::collections::HashMap;
 
 use dawasm::wasm_data;
 use flarch::nodeids::U256;
-use flcrypto::{access::Condition, signer::Signer};
+use flcrypto::access::ConditionLink;
 use flmacro::AsU256;
 use serde::{Deserialize, Serialize};
 
 use crate::dht_storage::core::RealmConfig;
 
-use super::flo::{Flo, FloID, FloWrapper};
+use super::flo::{FloContent, FloID, FloWrapper};
 
 pub type FloRealm = FloWrapper<Realm>;
 
@@ -56,14 +56,16 @@ impl Realm {
     }
 }
 
+impl FloContent for Realm {
+    const FLO_TYPE: &'static str = "flmodules::flo::realm::Realm";
+}
+
 impl FloRealm {
-    pub fn new(
-        name: &str,
-        cond: Condition,
-        config: RealmConfig,
-        signers: &[&Signer],
-    ) -> anyhow::Result<Self> {
-        Flo::new_realm(cond, &Realm::new(name.into(), config), signers)?.try_into()
+    /// Creates a new realm, whose RealmID is its FloID.
+    pub fn new(name: &str, cond: ConditionLink, config: RealmConfig) -> anyhow::Result<Self> {
+        let fr = Self::from_type(RealmID::zero(), cond, Realm::new(name.into(), config))?;
+        let rid = (*fr.flo_id()).into();
+        Ok(fr.with_realm(rid))
     }
 }
 
@@ -102,7 +104,12 @@ impl Default for RealmID {
 #[cfg(test)]
 mod tests {
     use flarch::start_logging_filter_level;
-    use flcrypto::{signer::SignerTrait, signer_ed25519::SignerEd25519, tofrombytes::ToFromBytes};
+    use flcrypto::{
+        access::Condition, signer::SignerTrait, signer_ed25519::SignerEd25519,
+        tofrombytes::ToFromBytes,
+    };
+
+    use crate::flo::flo::Flo;
 
     use super::*;
 
@@ -119,7 +126,7 @@ mod tests {
         );
         let signer = SignerEd25519::new();
         let cond = Condition::Verifier(signer.verifier());
-        let fr = FloRealm::from_type(RealmID::rnd(), cond.clone(), realm, &[&signer])?;
+        let fr = FloRealm::from_type(RealmID::rnd(), cond.clone().to_link(), realm)?;
         let fr2 = fr.edit_data_signers(
             cond,
             |realm| realm.set_service("http", FloID::rnd()),

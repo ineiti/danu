@@ -1,5 +1,5 @@
 use flcrypto::{
-    access::Condition,
+    access::{Condition, ConditionLink},
     encryptor::{
         Decryptor, DecryptorTrait, Encryptor, EncryptorError, EncryptorID, EncryptorTrait,
     },
@@ -9,7 +9,10 @@ use flcrypto::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    super::{flo::FloWrapper, realm::RealmID},
+    super::{
+        flo::{FloContent, FloWrapper},
+        realm::RealmID,
+    },
     encryption::EncryptedData,
 };
 
@@ -44,6 +47,10 @@ pub struct AccountSecrets {
 
 pub type FloAccount = FloWrapper<Account>;
 
+impl FloContent for Account {
+    const FLO_TYPE: &'static str = "flmodules::flo::crypto::account::Account";
+}
+
 impl FloAccount {
     /// Create a new `FloAccount` from `AccountSecrets`.
     ///
@@ -55,8 +62,7 @@ impl FloAccount {
         realm: RealmID,
         alias: &str,
         secrets: AccountSecrets,
-        cond: Condition,
-        signers: &[&Signer],
+        cond: ConditionLink,
     ) -> anyhow::Result<Self> {
         let encryptors = secrets_encryptors(&secrets)?;
         let encrypted = EncryptedData::new(&encryptors, &secrets.to_rmp_bytes())?;
@@ -66,7 +72,7 @@ impl FloAccount {
             encryptors: secrets.decryptors.iter().map(|d| d.encryptor()).collect(),
             encrypted,
         };
-        FloWrapper::from_type(realm, cond, account, signers)
+        FloWrapper::from_type(realm, cond, account)
     }
 
     /// Decrypt and return the account's private keys using the provided decryptor.
@@ -255,13 +261,13 @@ mod tests {
 
     #[test]
     fn account_new_encrypt_decrypt() -> anyhow::Result<()> {
-        let (signer, cond) = make_signer_cond();
+        let (_, cond) = make_signer_cond();
         let realm = RealmID::rnd();
         let secrets = make_secrets("pass123")?;
         let x25519_enc_id = secrets.decryptors[0].encryptor().get_id();
         let sig_id = secrets.signers[0].get_id();
 
-        let flo_account = FloAccount::create(realm, "alice", secrets, cond, &[&signer])?;
+        let flo_account = FloAccount::create(realm, "alice", secrets, cond.to_link())?;
 
         let decryptor = flo_account.cache().password_decryptor("pass123")?;
         let recovered = flo_account.decrypt_secrets(&decryptor)?;
@@ -273,10 +279,10 @@ mod tests {
 
     #[test]
     fn account_wrong_password_fails() -> anyhow::Result<()> {
-        let (signer, cond) = make_signer_cond();
+        let (_, cond) = make_signer_cond();
         let realm = RealmID::rnd();
         let flo_account =
-            FloAccount::create(realm, "bob", make_secrets("correct")?, cond, &[&signer])?;
+            FloAccount::create(realm, "bob", make_secrets("correct")?, cond.to_link())?;
 
         let bad_dec = flo_account.cache().password_decryptor("wrong")?;
         assert!(flo_account.decrypt_secrets(&bad_dec).is_err());
@@ -285,23 +291,23 @@ mod tests {
 
     #[test]
     fn account_alias_in_clear() -> anyhow::Result<()> {
-        let (signer, cond) = make_signer_cond();
+        let (_, cond) = make_signer_cond();
         let realm = RealmID::rnd();
         let flo_account =
-            FloAccount::create(realm, "carol", make_secrets("pass")?, cond, &[&signer])?;
+            FloAccount::create(realm, "carol", make_secrets("pass")?, cond.to_link())?;
         assert_eq!(flo_account.alias(), "carol");
         Ok(())
     }
 
     #[test]
     fn account_cache_has_keys() -> anyhow::Result<()> {
-        let (signer, cond) = make_signer_cond();
+        let (_, cond) = make_signer_cond();
         let realm = RealmID::rnd();
         let secrets = make_secrets("pass")?;
         let x25519_enc_id = secrets.decryptors[0].encryptor().get_id();
         let sig_id = secrets.signers[0].get_id();
 
-        let flo_account = FloAccount::create(realm, "dave", secrets, cond, &[&signer])?;
+        let flo_account = FloAccount::create(realm, "dave", secrets, cond.to_link())?;
         let account = flo_account.cache();
 
         assert_eq!(account.encryptors[0].get_id(), x25519_enc_id);
@@ -314,7 +320,7 @@ mod tests {
         let (signer, cond) = make_signer_cond();
         let realm = RealmID::rnd();
         let secrets = make_secrets("pass")?;
-        let flo_account = FloAccount::create(realm, "alice", secrets, cond.clone(), &[&signer])?;
+        let flo_account = FloAccount::create(realm, "alice", secrets, cond.clone().to_link())?;
 
         let new_x25519 = DecryptorX25519::new();
         let new_enc_id = new_x25519.encryptor().get_id();
@@ -339,7 +345,7 @@ mod tests {
         let realm = RealmID::rnd();
         let secrets = make_secrets("pass")?;
         let x25519_id = secrets.decryptors[0].encryptor().get_id();
-        let flo_account = FloAccount::create(realm, "bob", secrets, cond.clone(), &[&signer])?;
+        let flo_account = FloAccount::create(realm, "bob", secrets, cond.clone().to_link())?;
 
         let existing = flo_account.cache().password_decryptor("pass")?;
         let updated = flo_account.secret_rm(&existing, &x25519_id, cond, &[&signer])?;
@@ -360,7 +366,7 @@ mod tests {
         let (signer, cond) = make_signer_cond();
         let realm = RealmID::rnd();
         let secrets = make_secrets("pass")?;
-        let flo_account = FloAccount::create(realm, "carol", secrets, cond.clone(), &[&signer])?;
+        let flo_account = FloAccount::create(realm, "carol", secrets, cond.clone().to_link())?;
 
         let new_signer = SignerEd25519::new();
         let new_signer_id = new_signer.get_id();
@@ -389,7 +395,7 @@ mod tests {
         let realm = RealmID::rnd();
         let secrets = make_secrets("pass")?;
         let old_signer_id = secrets.signers[0].get_id();
-        let flo_account = FloAccount::create(realm, "dave", secrets, cond.clone(), &[&signer])?;
+        let flo_account = FloAccount::create(realm, "dave", secrets, cond.clone().to_link())?;
 
         let existing = flo_account.cache().password_decryptor("pass")?;
         let updated = flo_account.signer_rm(&existing, &old_signer_id, cond, &[&signer])?;
@@ -415,7 +421,7 @@ mod tests {
         let realm = RealmID::rnd();
         let secrets = make_secrets("pass")?;
 
-        let flo_account = FloAccount::create(realm, "eve", secrets, cond.clone(), &[&signer])?;
+        let flo_account = FloAccount::create(realm, "eve", secrets, cond.clone().to_link())?;
 
         // New X25519 + new signer, but reuse the old Argon decryptor (same password →
         // same EncryptorID) so the auth check can open a current slot.

@@ -3,19 +3,34 @@ use std::collections::HashMap;
 use bytes::Bytes;
 use dawasm::wasm_data;
 use flarch::nodeids::U256;
-use flcrypto::{access::Condition, signer::Signer};
+use flcrypto::access::ConditionLink;
 use flmacro::AsU256;
 use serde::{Deserialize, Serialize};
 
 use crate::dht_storage::core::Cuckoo;
 
-use super::{flo::FloWrapper, realm::RealmID};
+use super::{
+    flo::{FloContent, FloWrapper},
+    realm::RealmID,
+};
 
 #[derive(AsU256, Serialize, Deserialize, Clone, PartialEq, Eq, Hash)]
 #[wasm_data]
 pub struct BlobID(U256);
 
 pub type FloBlob = FloWrapper<Blob>;
+
+impl FloContent for Blob {
+    const FLO_TYPE: &'static str = "flmodules::flo::blob::Blob";
+}
+
+impl FloContent for BlobPage {
+    const FLO_TYPE: &'static str = "flmodules::flo::blob::BlobPage";
+}
+
+impl FloContent for BlobTag {
+    const FLO_TYPE: &'static str = "flmodules::flo::blob::BlobTag";
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct Blob {
@@ -38,23 +53,21 @@ pub type FloBlobTag = FloWrapper<BlobTag>;
 impl FloBlobPage {
     pub fn new(
         realm: RealmID,
-        cond: Condition,
+        cond: ConditionLink,
         path: &str,
         index: Bytes,
         parent: Option<BlobID>,
-        signers: &[&Signer],
     ) -> anyhow::Result<Self> {
-        Self::new_cuckoo(realm, cond, path, index, parent, Cuckoo::None, signers)
+        Self::new_cuckoo(realm, cond, path, index, parent, Cuckoo::None)
     }
 
     pub fn new_cuckoo(
         realm: RealmID,
-        cond: Condition,
+        cond: ConditionLink,
         path: &str,
         index: Bytes,
         parent: Option<BlobID>,
         cuckoo: Cuckoo,
-        signers: &[&Signer],
     ) -> anyhow::Result<Self> {
         let links = parent
             .map(|p| [("parents".to_string(), vec![p])].into_iter().collect())
@@ -69,7 +82,6 @@ impl FloBlobPage {
                 datas: [("index.html".to_string(), index)].into(),
                 values: [("path".to_string(), path.into())].into(),
             }),
-            signers,
         )
     }
 
@@ -137,21 +149,19 @@ impl BlobPath for FloBlobPage {}
 impl FloBlobTag {
     pub fn new(
         realm: RealmID,
-        cond: Condition,
+        cond: ConditionLink,
         name: &str,
         parent: Option<BlobID>,
-        signers: &[&Signer],
     ) -> anyhow::Result<Self> {
-        Self::new_cuckoo(realm, cond, name, parent, Cuckoo::None, signers)
+        Self::new_cuckoo(realm, cond, name, parent, Cuckoo::None)
     }
 
     pub fn new_cuckoo(
         realm: RealmID,
-        cond: Condition,
+        cond: ConditionLink,
         name: &str,
         parent: Option<BlobID>,
         cuckoo: Cuckoo,
-        signers: &[&Signer],
     ) -> anyhow::Result<Self> {
         let links = parent
             .map(|p| [("parents".to_string(), vec![p])].into_iter().collect())
@@ -166,7 +176,6 @@ impl FloBlobTag {
                 datas: HashMap::new(),
                 values: [("name".to_string(), name.into())].into(),
             }),
-            signers,
         )
     }
 
@@ -349,14 +358,17 @@ mod tests {
     #[test]
     fn test_update() -> anyhow::Result<()> {
         let mut wallet = Wallet::new();
-        FloBadge::from_type(RealmID::rnd(), Condition::Fail, wallet.get_badge(), &[])?;
+        FloBadge::from_type(
+            RealmID::rnd(),
+            Condition::Fail.to_link(),
+            wallet.get_badge(),
+        )?;
         let flb = FloBlobPage::new(
             RealmID::rnd(),
-            Condition::Verifier(wallet.get_verifier()),
+            Condition::Verifier(wallet.get_verifier()).to_link(),
             "",
             Bytes::from(""),
             None,
-            &[&wallet.get_signer()],
         )?;
 
         let flb2 = flb.edit_data_signers(
@@ -365,7 +377,7 @@ mod tests {
             &[&mut wallet.get_signer()],
         )?;
 
-        assert_eq!(1, flb2.version());
+        assert_eq!(1, flb2.data_version());
 
         let flb3 = flb2.edit_data_signers(
             Condition::Verifier(wallet.get_verifier()),
@@ -376,7 +388,7 @@ mod tests {
             &[&mut wallet.get_signer()],
         )?;
 
-        assert_eq!(2, flb3.version());
+        assert_eq!(2, flb3.data_version());
 
         Ok(())
     }

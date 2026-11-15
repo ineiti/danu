@@ -64,16 +64,15 @@ impl RealmHandler {
             .then(|| Condition::Pass)
             .unwrap_or(Condition::Verifier(signer.verifier()));
         let signers = vec![signer];
-        RealmViewBuilder::new(f.ds.clone(), name, cond.clone(), signers.clone())
+        RealmViewBuilder::new(f.ds.clone(), name, cond.clone(), signers)
             .config(config)
             .root_http(
                 "danu".to_string(),
                 INDEX_HTML.to_string(),
                 None,
                 cond.clone(),
-                signers.clone(),
             )
-            .root_tag("danu".to_string(), None, cond.clone(), signers)
+            .root_tag("danu".to_string(), None, cond.clone())
             .build()
             .await?;
 

@@ -7,7 +7,7 @@ use crate::{
     },
     flo::{
         blob::{BlobFamily, BlobID, BlobPage, BlobPathFamily, BlobTag, FloBlobPage, FloBlobTag},
-        flo::{FloError, FloID, FloWrapper},
+        flo::{FloContent, FloError, FloID, FloWrapper},
         realm::{FloRealm, Realm, RealmID},
         realm_storage::RealmStorage,
     },
@@ -19,7 +19,6 @@ use flcrypto::{
     signer::{Signer, SignerError, SignerTrait, VerifierTrait},
 };
 use regex::Regex;
-use serde::{de::DeserializeOwned, Serialize};
 use thiserror::Error;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -124,12 +123,11 @@ impl RealmView {
     ) -> anyhow::Result<FloBlobPage> {
         let fp = FloBlobPage::new_cuckoo(
             self.realm.realm_id(),
-            cond,
+            cond.to_link(),
             path,
             Bytes::from(content),
             parent.clone(),
             cuckoo.clone(),
-            signers,
         )?;
         self.store_page(fp.clone())?;
         if let Some(parent_page) = parent.clone().and_then(|p| self.pages.storage.get_mut(&p)) {
@@ -170,7 +168,6 @@ impl RealmView {
         name: &str,
         parent: Option<BlobID>,
         cond: Condition,
-        signers: &[&Signer],
     ) -> anyhow::Result<FloBlobTag> {
         Ok(Self::create_tag_cuckoo(
             self,
@@ -178,7 +175,6 @@ impl RealmView {
             parent,
             cond,
             Cuckoo::None,
-            signers,
         )?)
     }
 
@@ -188,10 +184,9 @@ impl RealmView {
         parent: Option<BlobID>,
         cond: Condition,
         cuckoo: Cuckoo,
-        signers: &[&Signer],
     ) -> anyhow::Result<FloBlobTag> {
         let ft =
-            FloBlobTag::new_cuckoo(self.realm.realm_id(), cond, name, parent, cuckoo, signers)?;
+            FloBlobTag::new_cuckoo(self.realm.realm_id(), cond.to_link(), name, parent, cuckoo)?;
         self.store_tag(ft.clone())?;
         Ok(ft)
     }
@@ -377,7 +372,7 @@ impl RealmView {
         Ok(self.dht_storage.broker.get_tap_out().await?)
     }
 
-    pub async fn get_cond<T: Serialize + DeserializeOwned + Clone + std::fmt::Debug>(
+    pub async fn get_cond<T: FloContent + std::fmt::Debug>(
         &mut self,
         flo: &FloWrapper<T>,
     ) -> Condition {
@@ -414,7 +409,6 @@ struct RVBuilderBlob {
     parent: Option<BlobID>,
     cond: Condition,
     cuckoo: Cuckoo,
-    signers: Vec<Signer>,
 }
 
 impl RealmViewBuilder {
@@ -449,9 +443,8 @@ impl RealmViewBuilder {
         content: String,
         parent: Option<BlobID>,
         cond: Condition,
-        signers: Vec<Signer>,
     ) -> Self {
-        Self::root_http_cuckoo(self, path, content, parent, cond, Cuckoo::None, signers)
+        Self::root_http_cuckoo(self, path, content, parent, cond, Cuckoo::None)
     }
 
     pub fn root_http_cuckoo(
@@ -461,7 +454,6 @@ impl RealmViewBuilder {
         parent: Option<BlobID>,
         cond: Condition,
         cuckoo: Cuckoo,
-        signers: Vec<Signer>,
     ) -> Self {
         self.page = Some(RVBuilderBlob {
             path_name: path,
@@ -469,19 +461,12 @@ impl RealmViewBuilder {
             parent,
             cond,
             cuckoo,
-            signers,
         });
         self
     }
 
-    pub fn root_tag(
-        self,
-        name: String,
-        parent: Option<BlobID>,
-        cond: Condition,
-        signers: Vec<Signer>,
-    ) -> Self {
-        Self::root_tag_cuckoo(self, name, parent, cond, Cuckoo::None, signers)
+    pub fn root_tag(self, name: String, parent: Option<BlobID>, cond: Condition) -> Self {
+        Self::root_tag_cuckoo(self, name, parent, cond, Cuckoo::None)
     }
 
     pub fn root_tag_cuckoo(
@@ -490,7 +475,6 @@ impl RealmViewBuilder {
         parent: Option<BlobID>,
         cond: Condition,
         cuckoo: Cuckoo,
-        signers: Vec<Signer>,
     ) -> Self {
         self.tag = Some(RVBuilderBlob {
             path_name: name,
@@ -498,7 +482,6 @@ impl RealmViewBuilder {
             parent,
             cond,
             cuckoo,
-            signers,
         });
         self
     }
@@ -506,28 +489,25 @@ impl RealmViewBuilder {
     pub async fn build(mut self) -> anyhow::Result<RealmView> {
         let p = self.page.ok_or(anyhow::anyhow!("Need root page"))?;
         let t = self.tag.ok_or(anyhow::anyhow!("Need root tag"))?;
-        let realm_signers = &self.signers.iter().collect::<Vec<&Signer>>();
-        let realm = FloRealm::new(&self.name, self.cond.clone(), self.config, realm_signers)?;
+        let realm = FloRealm::new(&self.name, self.cond.to_link(), self.config)?;
         self.dht_storage.store_flo(realm.clone().into())?;
 
         let ft = FloBlobTag::new_cuckoo(
             realm.realm_id(),
-            t.cond,
+            t.cond.to_link(),
             &t.path_name,
             t.parent,
             t.cuckoo,
-            &t.signers.iter().collect::<Vec<&Signer>>(),
         )?;
         self.dht_storage.store_flo(ft.clone().into())?;
 
         let fp = FloBlobPage::new_cuckoo(
             realm.realm_id(),
-            p.cond,
+            p.cond.to_link(),
             &p.path_name,
             Bytes::from(p.content.unwrap()),
             p.parent.clone(),
             p.cuckoo,
-            &p.signers.iter().collect::<Vec<&Signer>>(),
         )?;
         self.dht_storage.store_flo(fp.clone().into())?;
 
@@ -537,7 +517,7 @@ impl RealmViewBuilder {
                 r.set_service("http", fp.flo_id());
                 r.set_service("tag", ft.flo_id());
             },
-            &realm_signers,
+            &self.signers.iter().collect::<Vec<&Signer>>(),
         )?;
         self.dht_storage.store_flo(realm.clone().into())?;
 
@@ -566,12 +546,11 @@ mod tests {
     ) -> FloBlobPage {
         let page = FloBlobPage::new_cuckoo(
             rs.realm.clone(),
-            Condition::Pass,
+            Condition::Pass.to_link(),
             path.into(),
             Bytes::from("<html></html>"),
             parent.clone(),
             cuckoo,
-            &[],
         )
         .expect("creating new page");
         if let Some(c) = page.flo().flo_config().cuckoo_parent() {

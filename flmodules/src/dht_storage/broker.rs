@@ -9,7 +9,7 @@ use flcrypto::{
     access::{Condition, ConditionLink},
     signer::{SignerError, Verifier},
 };
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::{
     select,
@@ -19,9 +19,8 @@ use tokio::{
 use crate::{
     dht_router::broker::BrokerDHTRouter,
     flo::{
-        crypto::BadgeCond,
-        flo::{Flo, FloError, FloID, FloWrapper, UpdateCondSign},
-        flo_v1::FloV1,
+        crypto::{BadgeCond, FloVerifier},
+        flo::{Flo, FloContent, FloError, FloID, FloWrapper, UpdateAdminSign, UpdateWriterSign},
         realm::{GlobalID, RealmID},
         realm_view::RealmView,
     },
@@ -176,14 +175,11 @@ impl DHTStorage {
             .await?)
     }
 
-    pub async fn get_flo<T: Serialize + DeserializeOwned + Clone>(
-        &mut self,
-        id: &GlobalID,
-    ) -> anyhow::Result<FloWrapper<T>> {
+    pub async fn get_flo<T: FloContent>(&mut self, id: &GlobalID) -> anyhow::Result<FloWrapper<T>> {
         Ok(self.get_flo_timeout(id, self.timeout).await?)
     }
 
-    pub async fn get_flo_timeout<T: Serialize + DeserializeOwned + Clone>(
+    pub async fn get_flo_timeout<T: FloContent>(
         &mut self,
         id: &GlobalID,
         timeout: u64,
@@ -240,14 +236,12 @@ impl DHTStorage {
         match cl {
             ConditionLink::Verifier(ver) => {
                 if let Ok(v) = self
-                    .get_flo::<Verifier>(&rid.global_id(
-                        (*Flo::calc_flo_id(&Flo::flo_type_calc::<Verifier>(), &*ver)).into(),
-                    ))
+                    .get_flo::<Verifier>(&rid.global_id(FloVerifier::calc_id(ver)))
                     .await
                 {
                     Condition::Verifier(v.cache().clone())
                 } else {
-                    self.get_flo::<Verifier>(&rid.global_id((*FloV1::calc_flo_id(&*ver)).into()))
+                    self.get_flo::<Verifier>(&rid.global_id(FloVerifier::calc_id_v1(ver)))
                         .await
                         .map(|v| Condition::Verifier(v.cache().clone()))
                         .unwrap_or(Condition::NotAvailable)
@@ -283,15 +277,24 @@ impl DHTStorage {
         }
     }
 
-    pub async fn start_sign_cond<T: Serialize + DeserializeOwned + Clone>(
+    /// Starts signing a new admin condition `cl` for `fw`.
+    pub async fn start_sign_admin<T: FloContent>(
         &mut self,
         fw: &FloWrapper<T>,
         cl: &ConditionLink,
-    ) -> anyhow::Result<UpdateCondSign> {
-        let rid = fw.realm_id();
-        let cond_old = self.convert(fw.cond(), &rid).await;
-        let cond_new = self.convert(cl, &rid).await;
-        fw.start_sign_cond(cond_old, cond_new)
+    ) -> anyhow::Result<UpdateAdminSign> {
+        let admin = self.convert(fw.cond_admin(), &fw.realm_id()).await;
+        fw.start_sign_admin(admin, cl.clone())
+    }
+
+    /// Starts signing a new write condition `cl` for `fw`.
+    pub async fn start_sign_writer<T: FloContent>(
+        &mut self,
+        fw: &FloWrapper<T>,
+        cl: &ConditionLink,
+    ) -> anyhow::Result<UpdateWriterSign> {
+        let admin = self.convert(fw.cond_admin(), &fw.realm_id()).await;
+        fw.start_sign_writer(admin, cl.clone())
     }
 
     pub async fn get_realm_view(&mut self, rid: RealmID) -> anyhow::Result<RealmView> {
@@ -368,12 +371,11 @@ mod tests {
                 nodes: vec![],
                 realm: FloRealm::new(
                     "root",
-                    wallet.get_badge_cond(),
+                    wallet.get_badge_cond().to_link(),
                     RealmConfig {
                         max_space: 1e6 as u64,
                         max_flo_size: 1e4 as u32,
                     },
-                    &[&wallet.get_signer()],
                 )?,
                 _wallet: wallet,
             })
@@ -463,17 +465,11 @@ mod tests {
         ds_0.store_flo(router.realm.clone().into())?;
         router.sync_all().await?;
 
-        let t0 = FloTesting::new_cuckoo(
-            router.realm.realm_id(),
-            "test0",
-            Cuckoo::Duration(100000),
-            &router._wallet.get_signer(),
-        );
+        let t0 = FloTesting::new_cuckoo(router.realm.realm_id(), "test0", Cuckoo::Duration(100000));
         let t1 = FloTesting::new_cuckoo(
             router.realm.realm_id(),
             "test1",
             Cuckoo::Parent(t0.flo_id()),
-            &router._wallet.get_signer(),
         );
 
         ds_0.store_flo(t0.flo().clone())?;

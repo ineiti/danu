@@ -14,7 +14,7 @@ use thiserror::Error;
 use crate::{
     dht_router::kademlia::KNode,
     flo::{
-        flo::{Flo, FloID},
+        flo::{Flo, FloID, FloRevision},
         realm::{FloRealm, RealmID},
     },
 };
@@ -30,7 +30,7 @@ pub struct RealmConfig {
 pub struct FloMeta {
     pub id: FloID,
     pub cuckoos: u32,
-    pub version: u32,
+    pub version: FloRevision,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -73,12 +73,35 @@ pub struct FloConfig {
     pub calc_id: FloConfigID,
 }
 
+/// How the [FloID] of a Flo is calculated, see the documentation of
+/// [crate::flo::flo].
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum FloConfigID {
-    /// Force the ID of the flow to be calculated using this hash.
-    ForceID(U256),
+    /// A fresh Flo: the nonce allows two Flos with the same genesis to have
+    /// different IDs.
     Nonce(U256),
-    V1(U256, Option<U256>),
+    /// A Flo converted from a FloV1, with the information needed to verify
+    /// the V1 parts.
+    V1 {
+        nonce: U256,
+        force_id: Option<U256>,
+        admin_len: u32,
+    },
+}
+
+impl FloConfig {
+    /// A config with a random nonce.
+    pub fn new(cuckoo: Cuckoo) -> Self {
+        Self::nonce(cuckoo, U256::rnd())
+    }
+
+    /// A config with the given nonce.
+    pub fn nonce(cuckoo: Cuckoo, nonce: U256) -> Self {
+        Self {
+            cuckoo,
+            calc_id: FloConfigID::Nonce(nonce),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -130,6 +153,7 @@ pub enum CoreError {
 
 impl RealmStorage {
     pub fn new(dht_config: DHTConfig, realm: FloRealm) -> anyhow::Result<Self> {
+        realm.verify()?;
         let realm_config = realm.cache().get_config();
         let realm_id = realm.flo().realm_id();
         let mut s = Self {
@@ -232,6 +256,11 @@ impl RealmStorage {
             return false;
         }
 
+        if let Err(e) = flo.verify() {
+            log::warn!("Not storing flo {} which doesn't verify: {e}", flo.flo_id());
+            return false;
+        }
+
         let flo_id = flo.flo_id();
         flo.flo_config()
             .cuckoo_parent()
@@ -239,7 +268,7 @@ impl RealmStorage {
 
         let mut is_new_flo = true;
         if let Some(old) = self.flos.get(&flo.flo_id()) {
-            if old.version() < flo.version() {
+            if flo.can_replace(&old.flo) {
                 self.put(flo);
             } else {
                 is_new_flo = false;
@@ -363,7 +392,7 @@ impl From<Flo> for FloStorage {
 }
 
 impl FloStorage {
-    fn version(&self) -> u32 {
+    fn version(&self) -> FloRevision {
         self.flo.version()
     }
 }
@@ -404,7 +433,11 @@ mod tests {
     use std::str::FromStr;
 
     use flarch::start_logging_filter_level;
-    use flcrypto::access::Condition;
+    use flcrypto::{
+        access::{Condition, ConditionLink},
+        signer::SignerTrait,
+        signer_ed25519::SignerEd25519,
+    };
 
     use crate::flo::blob::{Blob, BlobPath, FloBlob};
 
@@ -415,39 +448,30 @@ mod tests {
         let root = U256::from_str("00").unwrap();
         let fr = FloRealm::new(
             "root",
-            Condition::Fail,
+            Condition::Fail.to_link(),
             RealmConfig {
                 max_space: 1000000,
                 max_flo_size: 1000,
             },
-            &[],
         )?;
         let rid = fr.realm_id();
         let mut storage = RealmStorage::new(DHTConfig::default(root.into()), fr.clone())?;
 
         let data = &("".to_string());
-        let fp = Flo::new_signer(
+        let fp = Flo::from_content(
             rid.clone(),
-            FloConfig::default(),
+            FloConfig::new(Cuckoo::None),
+            ConditionLink::Fail,
+            ConditionLink::Fail,
             data,
-            Condition::Fail,
-            Condition::Fail,
-            &[],
-            &[],
-        )?;
-        let fp_cuckoo = Flo::new_signer(
+        );
+        let fp_cuckoo = Flo::from_content(
             rid.clone(),
-            FloConfig {
-                v1_id: false,
-                cuckoo: Cuckoo::Parent(fp.flo_id()),
-                force_id: None,
-            },
+            FloConfig::new(Cuckoo::Parent(fp.flo_id())),
+            ConditionLink::Fail,
+            ConditionLink::Fail,
             data,
-            Condition::Fail,
-            Condition::Fail,
-            &[],
-            &[],
-        )?;
+        );
         storage.put(fp.clone().into());
         storage.put(fp_cuckoo.into());
         assert!(storage.get_cuckoo_ids(&fp.flo_id()).is_some());
@@ -457,16 +481,13 @@ mod tests {
 
     fn get_flo_depth(root: &NodeID, rid: &RealmID, depth: usize) -> Flo {
         loop {
-            let flo = Flo::new_signer(
+            let flo = Flo::from_content(
                 rid.clone(),
-                FloConfig::default(),
+                FloConfig::new(Cuckoo::None),
+                ConditionLink::Fail,
+                ConditionLink::Fail,
                 &U256::zero(),
-                Condition::Fail,
-                Condition::Fail,
-                &[],
-                &[],
-            )
-            .unwrap();
+            );
             let nd = KNode::get_depth(root, &*flo.flo_id());
             if nd == depth {
                 return flo;
@@ -478,12 +499,11 @@ mod tests {
         loop {
             let fr = FloRealm::new(
                 "root".into(),
-                Condition::Fail,
+                Condition::Fail.to_link(),
                 RealmConfig {
                     max_space: 1000,
                     max_flo_size: 1000,
                 },
-                &[],
             )
             .unwrap();
             let nd = KNode::get_depth(root, &*fr.flo_id());
@@ -570,17 +590,16 @@ mod tests {
         let root = U256::from_str("00").unwrap();
         let realm = FloRealm::new(
             "name",
-            Condition::Fail,
+            Condition::Fail.to_link(),
             RealmConfig {
                 max_space: 1e6 as u64,
                 max_flo_size: 1e6 as u32,
             },
-            &[],
         )?;
         let rid = realm.realm_id();
         let mut storage = RealmStorage::new(DHTConfig::default(root), realm)?;
 
-        let fw = FloBlob::from_type(rid.clone(), Condition::Pass, Blob::new("test"), &[])?;
+        let fw = FloBlob::from_type(rid.clone(), Condition::Pass.to_link(), Blob::new("test"))?;
         storage.put(fw.flo().clone());
 
         let fid = fw.flo_id();
@@ -588,7 +607,7 @@ mod tests {
             Some(vec![fid.clone()]),
             storage.sync_available(&vec![FloMeta {
                 id: fid.clone(),
-                version: 1,
+                version: FloRevision::new(0, 0, 1),
                 cuckoos: 0,
             }])
         );
@@ -600,11 +619,115 @@ mod tests {
             None,
             storage.sync_available(&vec![FloMeta {
                 id: fid.clone(),
-                version: 1,
+                version: FloRevision::new(0, 0, 1),
                 cuckoos: 0,
             }])
         );
 
+        Ok(())
+    }
+
+    fn storage_with_realm() -> anyhow::Result<(RealmStorage, RealmID)> {
+        let realm = FloRealm::new(
+            "name",
+            Condition::Fail.to_link(),
+            RealmConfig {
+                max_space: 1e6 as u64,
+                max_flo_size: 1e6 as u32,
+            },
+        )?;
+        let rid = realm.realm_id();
+        let root = U256::from_str("00").unwrap();
+        Ok((RealmStorage::new(DHTConfig::default(root), realm)?, rid))
+    }
+
+    fn stored(storage: &RealmStorage, fw: &FloBlob) -> Option<Flo> {
+        storage.flos.get(&fw.flo_id()).map(|fs| fs.flo.clone())
+    }
+
+    #[test]
+    fn new_realm_verifies() -> anyhow::Result<()> {
+        let signer = SignerEd25519::new();
+        let cond = Condition::Verifier(signer.verifier());
+        let config = RealmConfig {
+            max_space: 1e6 as u64,
+            max_flo_size: 1e6 as u32,
+        };
+        let realm = FloRealm::new("name", cond.to_link(), config.clone())?;
+        let realm =
+            realm.edit_data_signers(cond, |r| r.set_service("a", FloID::rnd()), &[&signer])?;
+        let root = U256::from_str("00").unwrap();
+        assert!(RealmStorage::new(DHTConfig::default(root), realm.clone()).is_ok());
+
+        let mut flo = realm.flo().clone();
+        if let crate::flo::flo::FloData::Written { data, .. } = &mut flo.data {
+            *data = crate::flo::realm::Realm::new("other".into(), config).to_rmp_bytes();
+        }
+        let tampered: FloRealm = flo.try_into()?;
+        assert!(RealmStorage::new(DHTConfig::default(root), tampered).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn upsert_verifies_new() -> anyhow::Result<()> {
+        let (mut storage, rid) = storage_with_realm()?;
+        let signer = SignerEd25519::new();
+        let cond = Condition::Verifier(signer.verifier());
+        let fw = FloBlob::from_type(rid, cond.to_link(), Blob::new("test"))?;
+        let fw = fw.edit_data_signers(cond, |b| b.set_path("path".into()), &[&signer])?;
+
+        let mut bad = fw.flo().clone();
+        bad.data = crate::flo::flo::FloData::Initial(Blob::new("other").to_rmp_bytes());
+        assert!(!storage.upsert_flo(bad));
+        assert_eq!(None, stored(&storage, &fw));
+
+        assert!(storage.upsert_flo(fw.flo().clone()));
+        assert_eq!(Some(fw.flo().clone()), stored(&storage, &fw));
+        Ok(())
+    }
+
+    #[test]
+    fn upsert_replaces_by_version() -> anyhow::Result<()> {
+        let (mut storage, rid) = storage_with_realm()?;
+        let (s_a, s_w, s_w2) = (
+            SignerEd25519::new(),
+            SignerEd25519::new(),
+            SignerEd25519::new(),
+        );
+        let (c_a, c_w, c_w2) = (
+            Condition::Verifier(s_a.verifier()),
+            Condition::Verifier(s_w.verifier()),
+            Condition::Verifier(s_w2.verifier()),
+        );
+        let fw = FloBlob::from_type_conds(
+            rid,
+            FloConfig::new(Cuckoo::None),
+            c_a.to_link(),
+            c_w.to_link(),
+            Blob::new("test"),
+        )?;
+        let fw1 = fw.edit_data_signers(c_w.clone(), |b| b.set_path("1".into()), &[&s_w])?;
+        assert!(storage.upsert_flo(fw1.flo().clone()));
+        assert!(!storage.upsert_flo(fw.flo().clone()));
+        assert_eq!(Some(fw1.flo().clone()), stored(&storage, &fw));
+
+        // The new W wins against the replaced W, even with a higher vd.
+        let fw_w2 = fw1.update_writer_signers(c_a.clone(), c_w2.to_link(), &[&s_a])?;
+        let mut fw_w = fw1.clone();
+        for i in 0..3 {
+            fw_w = fw_w.edit_data_signers(c_w.clone(), |b| b.set_path(format!("{i}")), &[&s_w])?;
+        }
+        assert!(storage.upsert_flo(fw_w2.flo().clone()));
+        assert!(!storage.upsert_flo(fw_w.flo().clone()));
+        assert_eq!(Some(fw_w2.flo().clone()), stored(&storage, &fw));
+
+        // A fork of the admin updates is rejected.
+        let fw_a = fw_w2.update_admin_signers(c_a.clone(), c_w2.to_link(), &[&s_a])?;
+        assert!(storage.upsert_flo(fw_a.flo().clone()));
+        let fork = fw_w2.update_admin_signers(c_a.clone(), c_w.to_link(), &[&s_a])?;
+        let fork = fork.update_admin_signers(c_w.clone(), c_a.to_link(), &[&s_w])?;
+        assert!(!storage.upsert_flo(fork.flo().clone()));
+        assert_eq!(Some(fw_a.flo().clone()), stored(&storage, &fw));
         Ok(())
     }
 }

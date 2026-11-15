@@ -44,9 +44,8 @@ async fn dht_large() -> anyhow::Result<()> {
         "a".repeat(html_size),
         None,
         Condition::Pass,
-        vec![],
     )
-    .root_tag("fledger".to_string(), None, Condition::Pass, vec![]);
+    .root_tag("fledger".to_string(), None, Condition::Pass);
     let mut rv_root = rv_builder.build().await?;
     let root_page = rv_root.get_root_page().expect("Getting root page").clone();
     let root_tag = rv_root.get_root_tag().expect("Getting root tag");

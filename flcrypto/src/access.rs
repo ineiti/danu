@@ -209,10 +209,13 @@ impl Condition {
             ConditionLink::Badge(version_spec) => {
                 matches!(self, Condition::Badge(ver_spec, badge)
                 if BadgeLink{ id: badge.id.clone(), version: badge.version, condition: badge.condition.to_link() }
-                    .fits_version(version_spec.clone()) && badge.condition.equal_link(cond_link) && version_spec == ver_spec)
+                    .fits_version(version_spec.clone()) && version_spec == ver_spec)
             }
-            ConditionLink::NofT(_, condition_links) => {
-                condition_links.iter().all(|cl| self.equal_link(cl))
+            ConditionLink::NofT(t, condition_links) => {
+                matches!(self, Condition::NofT(st, conds)
+                if st == t
+                    && conds.len() == condition_links.len()
+                    && conds.iter().zip(condition_links).all(|(c, cl)| c.equal_link(cl)))
             }
             ConditionLink::Pass => matches!(self, Condition::Pass),
             ConditionLink::Fail => matches!(self, Condition::Fail),
@@ -565,6 +568,48 @@ mod tests {
         assert!(cond_sig2.verify_msg(&msg)?);
 
         Ok(())
+    }
+
+    #[test]
+    fn equal_link_noft() {
+        use crate::signer::SignerTrait;
+        let c = |_| Condition::Verifier(SignerEd25519::new().verifier());
+        let (a, b, d) = (c(0), c(1), c(2));
+        let noft = Condition::NofT(1, vec![a.clone(), b.clone()]);
+        assert!(noft.equal_link(&noft.to_link()));
+        assert!(!noft.equal_link(&Condition::NofT(2, vec![a.clone(), b.clone()]).to_link()));
+        assert!(!noft.equal_link(&Condition::NofT(1, vec![a.clone(), d.clone()]).to_link()));
+        assert!(!noft.equal_link(&Condition::NofT(1, vec![a.clone()]).to_link()));
+        assert!(!noft.equal_link(&a.to_link()));
+        assert!(!a.equal_link(&noft.to_link()));
+    }
+
+    #[test]
+    fn equal_link_badge() {
+        use crate::signer::SignerTrait;
+        let inner = Condition::Verifier(SignerEd25519::new().verifier());
+        let id = BadgeID::rnd();
+        let badge = |spec: VersionSpec<BadgeID>, version: u32| {
+            Condition::Badge(
+                spec,
+                Badge {
+                    id: id.clone(),
+                    version,
+                    condition: Box::new(inner.clone()),
+                },
+            )
+        };
+        let b = badge(VersionSpec::Minimal(id.clone(), 1), 2);
+        assert!(b.equal_link(&b.to_link()));
+        assert!(!b.equal_link(&ConditionLink::Badge(VersionSpec::Minimal(id.clone(), 3))));
+        assert!(!b.equal_link(&ConditionLink::Badge(VersionSpec::Minimal(
+            BadgeID::rnd(),
+            1
+        ))));
+        assert!(!b.equal_link(&inner.to_link()));
+        // The badge must fit its own version spec.
+        let old = badge(VersionSpec::Minimal(id.clone(), 3), 2);
+        assert!(!old.equal_link(&old.to_link()));
     }
 
     #[test]

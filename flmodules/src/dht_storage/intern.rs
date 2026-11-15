@@ -546,7 +546,7 @@ impl MessageNeighbour {
 #[cfg(test)]
 mod tests {
     use flarch::{data_storage::DataStorageTemp, start_logging};
-    use flcrypto::{access::Condition, signer_ed25519::SignerEd25519};
+    use flcrypto::access::Condition;
 
     use crate::{
         flo::realm::Realm,
@@ -576,7 +576,7 @@ mod tests {
     fn serialize() -> anyhow::Result<()> {
         let fr = FloRealm::from_type(
             RealmID::rnd(),
-            Condition::Pass,
+            Condition::Pass.to_link(),
             Realm::new(
                 "root".into(),
                 RealmConfig {
@@ -584,7 +584,6 @@ mod tests {
                     max_flo_size: 1000,
                 },
             ),
-            &[],
         )?;
 
         let out = NetworkWrapper::wrap_yaml(
@@ -612,7 +611,7 @@ mod tests {
         );
         let fr = FloRealm::from_type(
             RealmID::rnd(),
-            Condition::Pass,
+            Condition::Pass.to_link(),
             Realm::new(
                 "root".into(),
                 RealmConfig {
@@ -620,20 +619,13 @@ mod tests {
                     max_flo_size: 1000,
                 },
             ),
-            &[],
         )?;
         msg.msg_dht_storage(DHTStorageIn::StoreFlo(fr.clone().into()));
 
-        let signer = SignerEd25519::new();
-        let fb_root =
-            FloTesting::new_cuckoo(fr.realm_id(), "data", Cuckoo::Duration(100000), &signer);
+        let fb_root = FloTesting::new_cuckoo(fr.realm_id(), "data", Cuckoo::Duration(100000));
         msg.msg_dht_storage(DHTStorageIn::StoreFlo(fb_root.clone().into()));
-        let fb_cu = FloTesting::new_cuckoo(
-            fr.realm_id(),
-            "data2",
-            Cuckoo::Parent(fb_root.flo_id()),
-            &signer,
-        );
+        let fb_cu =
+            FloTesting::new_cuckoo(fr.realm_id(), "data2", Cuckoo::Parent(fb_root.flo_id()));
         let ans = msg.msg_dht_storage(DHTStorageIn::StoreFlo(fb_cu.clone().into()));
         log::info!("{ans:?}");
 

@@ -11,9 +11,12 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
-use flcrypto::access::Condition;
+use flcrypto::access::{Condition, ConditionLink};
 
-use super::super::{flo::FloWrapper, realm::RealmID};
+use super::super::{
+    flo::{FloContent, FloWrapper},
+    realm::RealmID,
+};
 
 /// Self-contained encrypted Flo.
 ///
@@ -83,6 +86,10 @@ impl EncryptedData {
 
 pub type FloEncrypted = FloWrapper<EncryptedData>;
 
+impl FloContent for EncryptedData {
+    const FLO_TYPE: &'static str = "flmodules::flo::crypto::encryption::EncryptedData";
+}
+
 impl FloEncrypted {
     /// Create a new `FloEncrypted`.
     ///
@@ -91,11 +98,10 @@ impl FloEncrypted {
     /// stored without encryption.
     pub fn new(
         realm: RealmID,
-        cond: Condition,
+        cond: ConditionLink,
         encryptors: &[Encryptor],
         to_encrypt: &[u8],
         clear: Bytes,
-        signers: &[&Signer],
     ) -> anyhow::Result<Self> {
         let sym_key = gen_sym_key();
         let slots = EncryptorSlots::encrypt(encryptors, &sym_key)?;
@@ -105,7 +111,7 @@ impl FloEncrypted {
             clear,
             ciphertext,
         };
-        FloWrapper::from_type(realm, cond, enc_data, signers)
+        FloWrapper::from_type(realm, cond, enc_data)
     }
 
     /// Decrypt the ciphertext using the provided decryptor.
@@ -195,11 +201,11 @@ mod tests {
     #[test]
     fn encrypted_flo_new_and_decrypt() -> anyhow::Result<()> {
         let (dec, enc) = make_dec();
-        let (signer, cond) = make_signer_cond();
+        let (_, cond) = make_signer_cond();
         let realm = RealmID::rnd();
         let plaintext = b"hello encrypted flo";
 
-        let flo_enc = FloEncrypted::new(realm, cond, &[enc], plaintext, Bytes::new(), &[&signer])?;
+        let flo_enc = FloEncrypted::new(realm, cond.to_link(), &[enc], plaintext, Bytes::new())?;
 
         let recovered = flo_enc.decrypt(&dec)?;
         assert_eq!(recovered.as_ref(), plaintext);
@@ -209,11 +215,11 @@ mod tests {
     #[test]
     fn encrypted_flo_clear_accessible() -> anyhow::Result<()> {
         let (_, enc) = make_dec();
-        let (signer, cond) = make_signer_cond();
+        let (_, cond) = make_signer_cond();
         let realm = RealmID::rnd();
         let clear = Bytes::from("public metadata");
 
-        let flo_enc = FloEncrypted::new(realm, cond, &[enc], b"secret", clear.clone(), &[&signer])?;
+        let flo_enc = FloEncrypted::new(realm, cond.to_link(), &[enc], b"secret", clear.clone())?;
 
         assert_eq!(flo_enc.cache().clear, clear);
         Ok(())
@@ -223,10 +229,10 @@ mod tests {
     fn encrypted_flo_wrong_decryptor_fails() -> anyhow::Result<()> {
         let (_, enc) = make_dec();
         let (dec_wrong, _) = make_dec();
-        let (signer, cond) = make_signer_cond();
+        let (_, cond) = make_signer_cond();
         let realm = RealmID::rnd();
 
-        let flo_enc = FloEncrypted::new(realm, cond, &[enc], b"secret", Bytes::new(), &[&signer])?;
+        let flo_enc = FloEncrypted::new(realm, cond.to_link(), &[enc], b"secret", Bytes::new())?;
 
         assert!(flo_enc.decrypt(&dec_wrong).is_err());
         Ok(())
@@ -236,17 +242,16 @@ mod tests {
     fn encrypted_flo_two_encryptors() -> anyhow::Result<()> {
         let (dec0, enc0) = make_dec();
         let (dec1, enc1) = make_dec();
-        let (signer, cond) = make_signer_cond();
+        let (_, cond) = make_signer_cond();
         let realm = RealmID::rnd();
         let plaintext = b"two encryptors test";
 
         let flo_enc = FloEncrypted::new(
             realm,
-            cond,
+            cond.to_link(),
             &[enc0, enc1],
             plaintext,
             Bytes::new(),
-            &[&signer],
         )?;
 
         assert_eq!(flo_enc.decrypt(&dec0)?.as_ref(), plaintext);
@@ -264,11 +269,10 @@ mod tests {
 
         let flo_enc = FloEncrypted::new(
             realm.clone(),
-            cond.clone(),
+            cond.clone().to_link(),
             &[enc0],
             plaintext,
             Bytes::new(),
-            &[&signer],
         )?;
 
         // Add enc1 to the slots using dec0
@@ -290,11 +294,10 @@ mod tests {
 
         let flo_enc = FloEncrypted::new(
             realm.clone(),
-            cond.clone(),
+            cond.clone().to_link(),
             &[enc0, enc1],
             b"data",
             Bytes::new(),
-            &[&signer],
         )?;
 
         let new_slots = flo_enc.cache().slots.remove(&dec1.get_id());

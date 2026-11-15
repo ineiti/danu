@@ -7,7 +7,7 @@ use flmodules::{
     dht_storage::{broker::DHTStorageOut, core::Cuckoo},
     flo::{
         blob::{BlobAccess, BlobFamily, BlobID, BlobPath, FloBlobPage},
-        flo::FloID,
+        flo::{FloID, FloRevision},
         realm_view::RealmView,
     },
 };
@@ -304,7 +304,7 @@ impl Pages {
     fn set_editor_id_buttons(
         &mut self,
         id: Option<FloID>,
-        version: Option<u32>,
+        version: Option<FloRevision>,
         create: bool,
         update: bool,
         reset: bool,

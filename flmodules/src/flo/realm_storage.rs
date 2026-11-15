@@ -1,19 +1,18 @@
 use std::{collections::HashMap, fmt::Debug, iter::once};
 
 use async_trait::async_trait;
-use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
     dht_storage::broker::DHTStorage,
     flo::{
         blob::{BlobFamily, BlobID, BlobPath},
-        flo::{FloID, FloWrapper},
+        flo::{FloContent, FloID, FloWrapper},
         realm::{FloRealm, GlobalID, RealmID},
     },
 };
 
 #[async_trait(?Send)]
-pub trait DHTFetcher<T: Serialize + DeserializeOwned + Clone>: std::fmt::Debug {
+pub trait DHTFetcher<T: FloContent>: std::fmt::Debug {
     async fn get_cuckoos(&mut self, id: &GlobalID) -> anyhow::Result<Vec<FloID>>;
     async fn get_flo(&mut self, id: &GlobalID) -> anyhow::Result<FloWrapper<T>>;
 }
@@ -27,7 +26,7 @@ pub struct RealmStorage<T> {
     pub cuckoos: HashMap<BlobID, Vec<BlobID>>,
 }
 
-impl<T: Serialize + DeserializeOwned + Clone + std::fmt::Debug> RealmStorage<T>
+impl<T: FloContent + std::fmt::Debug> RealmStorage<T>
 where
     FloWrapper<T>: BlobPath + BlobFamily,
 {
@@ -144,14 +143,14 @@ pub struct DHTFetcherStorage {
     pub ds: DHTStorage,
 }
 
-impl<T: Serialize + DeserializeOwned + Clone> From<DHTStorage> for Box<dyn DHTFetcher<T>> {
+impl<T: FloContent> From<DHTStorage> for Box<dyn DHTFetcher<T>> {
     fn from(ds: DHTStorage) -> Self {
         Box::new(DHTFetcherStorage { ds })
     }
 }
 
 #[async_trait(?Send)]
-impl<T: Serialize + DeserializeOwned + Clone> DHTFetcher<T> for DHTFetcherStorage {
+impl<T: FloContent> DHTFetcher<T> for DHTFetcherStorage {
     async fn get_cuckoos(&mut self, id: &GlobalID) -> anyhow::Result<Vec<FloID>> {
         self.ds.get_cuckoos(id).await
     }

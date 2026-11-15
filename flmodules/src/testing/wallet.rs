@@ -1,7 +1,7 @@
 use flarch::{broker::Broker, broker::BrokerError};
 use flcrypto::{
-    access::Condition,
-    signer::{Signer, SignerTrait, Verifier, VerifierTrait},
+    access::{Condition, ConditionLink},
+    signer::{Signer, SignerTrait, Verifier},
     signer_ed25519::SignerEd25519,
 };
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ use crate::dht_storage::{
 
 use crate::flo::{
     crypto::{BadgeCond, FloBadge, FloVerifier},
-    flo::{FloError, FloWrapper},
+    flo::{FloContent, FloError, FloWrapper},
     realm::{FloRealm, RealmID},
 };
 
@@ -24,6 +24,10 @@ pub struct Testing {
 }
 
 pub type FloTesting = FloWrapper<Testing>;
+
+impl FloContent for Testing {
+    const FLO_TYPE: &'static str = "flmodules::testing::wallet::Testing";
+}
 
 #[derive(Error, Debug)]
 pub enum WalletError {
@@ -61,11 +65,8 @@ impl Wallet {
 
     pub fn get_verifier_flo(&mut self) -> FloVerifier {
         let verifier = self.get_verifier();
-        let force_id = *verifier.get_id();
         self.verifier_flo
-            .get_or_insert(
-                FloVerifier::from_force_id(self.realm_id.clone(), verifier, force_id).unwrap(),
-            )
+            .get_or_insert(FloVerifier::new(self.realm_id.clone(), verifier))
             .clone()
     }
 
@@ -86,25 +87,22 @@ impl Wallet {
     pub fn get_badge_flo(&mut self) -> FloBadge {
         let badge = self.get_badge();
         let badge_rules = self.get_badge_cond();
-        let signer = self.get_signer();
         self.badge_flo
             .get_or_insert(
-                FloBadge::from_type(self.realm_id.clone(), badge_rules, badge, &[&signer]).unwrap(),
+                FloBadge::from_type(self.realm_id.clone(), badge_rules.to_link(), badge).unwrap(),
             )
             .clone()
     }
 
     pub fn create_realm(&mut self, name: &str, max_space: u64, max_flo_size: u32) -> FloRealm {
         let cond = self.get_badge_cond();
-        let signer = self.get_signer();
         FloRealm::new(
             name,
-            cond,
+            cond.to_link(),
             RealmConfig {
                 max_space,
                 max_flo_size,
             },
-            &[&signer],
         )
         .unwrap()
     }
@@ -150,27 +148,25 @@ impl Clone for Wallet {
 }
 
 impl FloTesting {
-    pub fn new(rid: RealmID, data: &str, signer: &Signer) -> Self {
+    pub fn new(rid: RealmID, data: &str) -> Self {
         FloWrapper::from_type(
             rid,
-            Condition::Pass,
+            ConditionLink::Pass,
             Testing {
                 data: data.to_string(),
             },
-            &[signer],
         )
         .unwrap()
     }
 
-    pub fn new_cuckoo(rid: RealmID, data: &str, cuckoo: Cuckoo, signer: &Signer) -> Self {
+    pub fn new_cuckoo(rid: RealmID, data: &str, cuckoo: Cuckoo) -> Self {
         FloWrapper::from_type_cuckoo(
             rid,
-            Condition::Pass,
+            ConditionLink::Pass,
             cuckoo,
             Testing {
                 data: data.to_string(),
             },
-            &[signer],
         )
         .unwrap()
     }

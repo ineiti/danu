@@ -16,17 +16,16 @@ use flmodules::{
     dht_storage::{broker::DHTStorageIn, core::FloCuckoo},
     flo::{
         blob::{self, BlobFamily, BlobPath},
-        flo::{self, Flo, FloWrapper},
+        flo::{self, Flo, FloContent, FloWrapper},
         realm::{GlobalID, Realm, RealmID},
     },
 };
-use serde::{de::DeserializeOwned, Serialize};
+
 use tokio::sync::watch;
 use wasm_bindgen::prelude::wasm_bindgen;
 use web_sys::ReadableStream;
 
 use crate::{
-    daflo::FloBlobPage,
     error::WasmError,
     ids::FloID,
     proxy::{
@@ -63,16 +62,17 @@ impl RealmObserver {
 #[wasm_bindgen]
 impl RealmObserver {
     pub async fn get_flo_page_id(&mut self, id: FloID) -> Result<ReadableStream, WasmError> {
-        self.get_flo::<FloBlobPage>(FloIDPath::ID(id.into())).await
+        self.get_flo::<blob::BlobPage>(FloIDPath::ID(id.into()))
+            .await
     }
 
     pub async fn get_flo_page_path(&mut self, path: String) -> Result<ReadableStream, WasmError> {
-        self.get_flo::<FloBlobPage>(FloIDPath::Path(path)).await
+        self.get_flo::<blob::BlobPage>(FloIDPath::Path(path)).await
     }
 }
 
 impl RealmObserver {
-    async fn get_flo<T: std::fmt::Debug + Clone + Serialize + DeserializeOwned + 'static>(
+    async fn get_flo<T: std::fmt::Debug + FloContent + 'static>(
         &mut self,
         fip: FloIDPath,
     ) -> Result<ReadableStream, WasmError> {
@@ -135,7 +135,7 @@ impl Intern {
         self.get_flo_cuckoos(gid).map(|(flo, _)| flo)
     }
 
-    fn get_flo_wrapper<T: std::fmt::Debug + Clone + Serialize + DeserializeOwned>(
+    fn get_flo_wrapper<T: std::fmt::Debug + FloContent>(
         &mut self,
         gid: &GlobalID,
     ) -> anyhow::Result<FloWrapper<T>> {
@@ -358,34 +358,31 @@ mod tests {
         // Create the realm
         let fr = FloRealm::new(
             "test-realm",
-            cond.clone(),
+            cond.clone().to_link(),
             RealmConfig {
                 max_space: 1_000_000,
                 max_flo_size: 10_000,
             },
-            &[&signer],
         )?;
         let realm_id = fr.realm_id();
 
         // Create the root page for the html service (path: "root")
         let root_page = FloBlobPage::new(
             realm_id.clone(),
-            cond.clone(),
+            cond.clone().to_link(),
             "root",
             Bytes::from("<html>root</html>"),
             None,
-            &[&signer],
         )?;
         let root_id = root_page.flo_id();
 
         // Create a child page (path: "about")
         let about_page = FloBlobPage::new(
             realm_id.clone(),
-            cond.clone(),
+            cond.clone().to_link(),
             "about",
             Bytes::from("<html>about</html>"),
             None,
-            &[&signer],
         )?;
         let about_id = about_page.flo_id();
 

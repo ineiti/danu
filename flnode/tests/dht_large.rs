@@ -77,12 +77,11 @@ async fn dht_large() -> anyhow::Result<()> {
 
     let realm = FloRealm::new(
         "root",
-        Condition::Pass,
+        Condition::Pass.to_link(),
         RealmConfig {
             max_space: 1_000_000,
             max_flo_size: 10_000,
         },
-        &[],
     )?;
     nodes[0]
         .dht_storage

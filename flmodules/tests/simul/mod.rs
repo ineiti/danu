@@ -4,7 +4,10 @@ use flarch::data_storage::{DataStorage, DataStorageTemp};
 use flmodules::{
     dht_router::{broker::DHTRouter, kademlia},
     dht_storage::{broker::DHTStorage, core::DHTConfig},
-    flo::{flo::FloWrapper, realm::RealmID},
+    flo::{
+        flo::{FloContent, FloWrapper},
+        realm::RealmID,
+    },
     nodeconfig::NodeConfig,
     router::broker::BrokerRouter,
     testing::{
@@ -14,7 +17,6 @@ use flmodules::{
     timer::{Timer, TimerMessage},
 };
 use itertools::Itertools;
-use serde::{de::DeserializeOwned, Serialize};
 
 #[derive(Clone)]
 pub struct Node {
@@ -174,10 +176,7 @@ impl Simul {
         }
     }
 
-    pub async fn sync_check<T: Serialize + DeserializeOwned + Clone>(
-        &mut self,
-        fw: &FloWrapper<T>,
-    ) -> anyhow::Result<usize> {
+    pub async fn sync_check<T: FloContent>(&mut self, fw: &FloWrapper<T>) -> anyhow::Result<usize> {
         let id = &fw.global_id();
         let version = fw.version();
         for step in 0..self.steps {
@@ -216,7 +215,7 @@ impl Simul {
         Err(anyhow::anyhow!("Didn't succeed to sync all"))
     }
 
-    pub async fn sync_check_cuckoos<T: Serialize + DeserializeOwned + Clone>(
+    pub async fn sync_check_cuckoos<T: FloContent>(
         &mut self,
         fw: &FloWrapper<T>,
         cuckoos: usize,
