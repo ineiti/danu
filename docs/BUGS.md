@@ -5,7 +5,7 @@
 ### BUG-1: Badge signatures don't bind the Badge's condition
 
 - **Severity:** critical, allows unauthorized updates of any Flo guarded by a Badge.
-- **Status:** found by reading the code, no exploit has been run.
+- **Status:** open. Reproduced by `forged_badge_condition_is_rejected`, ignored until fixed.
 - **Where:** `Condition::equal_link` in `flcrypto/src/access.rs:209`, called by
   `Flo::check_signature` in `flmodules/src/flo/flo.rs:1039`.
 
@@ -25,12 +25,23 @@ inner condition with the condition stored in the Badge's Flo.
 older version of its condition, as long as that version still fits the `VersionSpec`.
 With `Minimal(id, v)`, every version from `v` on fits.
 
+**Agreed rule:** signatures made before a Badge update stay valid against the Badge
+version they name. New writes must name the latest version the node knows.
+
 **Fix requirements:**
 
-- Verification resolves each Badge from the stored Badge Flo and rejects a signature
-  whose inner condition differs from it. `Flo::verify` has no storage access today, so
-  this check needs a resolver, or has to run in the storage layer before an upsert.
+- Verification runs in `RealmStorage`, for both a new Flo and a replacement. `Flo::verify`
+  stays a structural check, as it has no storage access.
 - The check applies recursively, to Badges nested in a Badge or in an `NofT`.
-- The rules for a Badge that is not available locally, and for signatures made before
-  a Badge update, are defined explicitly. Otherwise nodes accept different Flos.
+- The Badge version only grows. Today it is the data version, which resets to 0 when the
+  Badge's writer changes.
+- The Badge history is verifiable on its own. Only the genesis is bound by the FloID, and
+  storage keeps only the latest data, so each later entry needs its own signature.
+  Otherwise a node can't check a self-governed Badge it has never seen.
+- Badges that govern each other are verified together, entry by entry.
+- A joining node can verify a realm Flo signed through a Badge.
+- Badges are not evicted while stored Flos depend on them.
 - A regression test covers both the forged condition and the removed member.
+
+**Known limit of the rule:** a removed member can still create a new version of a Flo
+for a node which doesn't hold that Flo yet, so nodes can diverge until they sync.

@@ -133,9 +133,61 @@ impl<T: Serialize + Clone + AsRef<[u8]>> VersionSpec<T> {
     }
 }
 
+/// Limits the Badges followed while resolving a [ConditionLink], as the content
+/// of a Badge is untrusted: it can contain itself, or expand exponentially.
+#[derive(Debug)]
+pub struct BadgeGuard {
+    path: Vec<BadgeID>,
+    remaining: u32,
+}
+
+impl BadgeGuard {
+    /// The maximum nesting of Badges.
+    pub const MAX_DEPTH: usize = 16;
+    /// The maximum number of Badges resolved for one [ConditionLink].
+    pub const MAX_BADGES: u32 = 1024;
+
+    pub fn new() -> Self {
+        Self {
+            path: vec![],
+            remaining: Self::MAX_BADGES,
+        }
+    }
+
+    /// Returns false if `id` must not be followed. If it returns true,
+    /// [BadgeGuard::leave] must be called once the Badge is resolved.
+    pub fn enter(&mut self, id: &BadgeID) -> bool {
+        if self.remaining == 0 || self.path.len() >= Self::MAX_DEPTH || self.path.contains(id) {
+            return false;
+        }
+        self.remaining -= 1;
+        self.path.push(id.clone());
+        true
+    }
+
+    pub fn leave(&mut self) {
+        self.path.pop();
+    }
+}
+
+impl Default for BadgeGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ConditionLink {
-    #[async_recursion(?Send)]
     pub async fn to_condition<B, V>(&self, gb: &B, gv: &V) -> Condition
+    where
+        B: AsyncFn(VersionSpec<BadgeID>) -> Option<BadgeLink>,
+        V: AsyncFn(KeyPairID) -> Option<Verifier>,
+    {
+        self.to_condition_guarded(gb, gv, &mut BadgeGuard::new())
+            .await
+    }
+
+    #[async_recursion(?Send)]
+    async fn to_condition_guarded<B, V>(&self, gb: &B, gv: &V, guard: &mut BadgeGuard) -> Condition
     where
         B: AsyncFn(VersionSpec<BadgeID>) -> Option<BadgeLink>,
         V: AsyncFn(KeyPairID) -> Option<Verifier>,
@@ -146,23 +198,30 @@ impl ConditionLink {
                 .map(|v| Condition::Verifier(v))
                 .unwrap_or(Condition::NotAvailable),
             ConditionLink::Badge(version) => {
-                if let Some(b) = gb(version.clone()).await {
+                if !guard.enter(&version.get_id()) {
+                    return Condition::NotAvailable;
+                }
+                let cond = if let Some(b) = gb(version.clone()).await {
                     Condition::Badge(
                         version.clone(),
                         Badge {
                             id: b.id,
                             version: b.version,
-                            condition: Box::new(b.condition.to_condition(gb, gv).await),
+                            condition: Box::new(
+                                b.condition.to_condition_guarded(gb, gv, guard).await,
+                            ),
                         },
                     )
                 } else {
                     Condition::NotAvailable
-                }
+                };
+                guard.leave();
+                cond
             }
             ConditionLink::NofT(thr, vec) => {
                 let mut conds = vec![];
                 for cond in vec {
-                    conds.push(cond.to_condition(gb, gv).await)
+                    conds.push(cond.to_condition_guarded(gb, gv, guard).await)
                 }
                 Condition::NofT(*thr, conds)
             }
@@ -208,8 +267,9 @@ impl Condition {
             }
             ConditionLink::Badge(version_spec) => {
                 matches!(self, Condition::Badge(ver_spec, badge)
-                if BadgeLink{ id: badge.id.clone(), version: badge.version, condition: badge.condition.to_link() }
-                    .fits_version(version_spec.clone()) && version_spec == ver_spec)
+                if version_spec == ver_spec
+                    && version_spec.get_id() == badge.id
+                    && version_spec.accepts(badge.version))
             }
             ConditionLink::NofT(t, condition_links) => {
                 matches!(self, Condition::NofT(st, conds)
@@ -233,7 +293,8 @@ impl Condition {
                     .map(|cond| cond.to_link())
                     .collect::<Vec<_>>(),
             ),
-            Condition::NotAvailable => todo!(),
+            // Like Fail, a missing condition can never be fulfilled.
+            Condition::NotAvailable => ConditionLink::Fail,
             Condition::Pass => ConditionLink::Pass,
             Condition::Fail => ConditionLink::Fail,
         }
@@ -610,6 +671,67 @@ mod tests {
         // The badge must fit its own version spec.
         let old = badge(VersionSpec::Minimal(id.clone(), 3), 2);
         assert!(!old.equal_link(&old.to_link()));
+    }
+
+    /// A received signature can hold anything, so comparing it must not panic.
+    #[test]
+    fn equal_link_unavailable_badge() {
+        let id = BadgeID::rnd();
+        let spec = VersionSpec::Minimal(id.clone(), 0);
+        let cond = Condition::Badge(
+            spec.clone(),
+            Badge {
+                id,
+                version: 0,
+                condition: Box::new(Condition::NotAvailable),
+            },
+        );
+        assert!(cond.equal_link(&ConditionLink::Badge(spec)));
+        assert_eq!(Condition::NotAvailable.to_link(), ConditionLink::Fail);
+    }
+
+    #[test]
+    fn badge_guard_limits() {
+        let mut guard = BadgeGuard::new();
+        let ids: Vec<_> = (0..=BadgeGuard::MAX_DEPTH)
+            .map(|_| BadgeID::rnd())
+            .collect();
+        for id in &ids[..BadgeGuard::MAX_DEPTH] {
+            assert!(guard.enter(id));
+        }
+        assert!(!guard.enter(&ids[BadgeGuard::MAX_DEPTH]));
+
+        let mut guard = BadgeGuard::new();
+        for _ in 0..BadgeGuard::MAX_BADGES {
+            assert!(guard.enter(&BadgeID::rnd()));
+            guard.leave();
+        }
+        assert!(!guard.enter(&BadgeID::rnd()));
+    }
+
+    #[tokio::test]
+    async fn badge_cycle_terminates() {
+        let id = BadgeID::rnd();
+        let spec = VersionSpec::Minimal(id.clone(), 0);
+        let link = ConditionLink::Badge(spec.clone());
+        let badge = BadgeLink {
+            id,
+            version: 0,
+            condition: link.clone(),
+        };
+        let cond = link
+            .to_condition(
+                &|_: VersionSpec<BadgeID>| {
+                    let badge = badge.clone();
+                    async move { Some(badge) }
+                },
+                &|_: KeyPairID| async move { None },
+            )
+            .await;
+        let Condition::Badge(_, inner) = cond else {
+            panic!("expected the outer Badge");
+        };
+        assert_eq!(*inner.condition, Condition::NotAvailable);
     }
 
     #[test]

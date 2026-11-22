@@ -6,7 +6,7 @@ use flarch::{
     tasks::{spawn_local, wait_ms},
 };
 use flcrypto::{
-    access::{Condition, ConditionLink},
+    access::{BadgeGuard, Condition, ConditionLink},
     signer::{SignerError, Verifier},
 };
 use serde::{Deserialize, Serialize};
@@ -231,8 +231,17 @@ impl DHTStorage {
         Ok(self.broker.emit_msg_in(DHTStorageIn::SyncFromNeighbors)?)
     }
 
-    #[async_recursion(?Send)]
     pub async fn convert(&mut self, cl: &ConditionLink, rid: &RealmID) -> Condition {
+        self.convert_guarded(cl, rid, &mut BadgeGuard::new()).await
+    }
+
+    #[async_recursion(?Send)]
+    async fn convert_guarded(
+        &mut self,
+        cl: &ConditionLink,
+        rid: &RealmID,
+        guard: &mut BadgeGuard,
+    ) -> Condition {
         match cl {
             ConditionLink::Verifier(ver) => {
                 if let Ok(v) = self
@@ -248,7 +257,10 @@ impl DHTStorage {
                 }
             }
             ConditionLink::Badge(version) => {
-                if let Ok(b) = self
+                if !guard.enter(&version.get_id()) {
+                    return Condition::NotAvailable;
+                }
+                let cond = if let Ok(b) = self
                     .get_flo::<BadgeCond>(&rid.global_id((*version.get_id()).into()))
                     .await
                 {
@@ -258,17 +270,21 @@ impl DHTStorage {
                         flcrypto::access::Badge {
                             id: bl.id,
                             version: bl.version,
-                            condition: Box::new(self.convert(&bl.condition, rid).await),
+                            condition: Box::new(
+                                self.convert_guarded(&bl.condition, rid, guard).await,
+                            ),
                         },
                     )
                 } else {
                     Condition::NotAvailable
-                }
+                };
+                guard.leave();
+                cond
             }
             ConditionLink::NofT(thr, vec) => {
                 let mut conds = vec![];
                 for cond in vec {
-                    conds.push(self.convert(cond, rid).await)
+                    conds.push(self.convert_guarded(cond, rid, guard).await)
                 }
                 Condition::NofT(*thr, conds)
             }
