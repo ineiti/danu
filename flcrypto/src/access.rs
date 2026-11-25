@@ -1,7 +1,6 @@
-use std::{collections::HashMap, fmt::Display};
+use std::{collections::BTreeMap, fmt::Display};
 
 use async_recursion::async_recursion;
-use bytes::Bytes;
 use dawasm::wasm_data;
 use flarch::nodeids::U256;
 use flmacro::AsU256;
@@ -14,31 +13,42 @@ use crate::{
 
 use super::signer::KeyPairID;
 
-#[derive(AsU256, Serialize, Deserialize, Clone, PartialEq, Eq, Hash)]
+#[derive(AsU256, Serialize, Deserialize, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[wasm_data]
 pub struct BadgeID(U256);
 
-/// A ConditionLink is a boolean combination of verifiers and badges
+/// The ID of an Auth: the FloID of the FloAuth holding its conditions.
+#[derive(AsU256, Serialize, Deserialize, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[wasm_data]
+pub struct AuthID(U256);
+
+/// A ConditionLink is a boolean combination of verifiers and Auths
 /// which can verify a given signature.
-/// The ConditionLink only holds the IDs of the Verifiers and the Badges,
+/// The ConditionLink only holds the IDs of the Verifiers and the Auths,
 /// and is lightweight.
+///
+/// New variants are appended, so the encoding of stored conditions doesn't
+/// change.
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub enum ConditionLink {
     /// A verifier is the only element of a Condition which can be directly
     /// verified.
     Verifier(KeyPairID),
+    /// Legacy: only found in the V1 parts of Flos converted from FloV1.
     Badge(VersionSpec<BadgeID>),
     NofT(u32, Vec<ConditionLink>),
-    /// TODO: re-enable this enum only for "testing"
-    /// The Fail condition is always false, but only available during testing.
+    /// The Fail condition is always false.
     Fail,
-    /// The Pass condition is always true, but only available during testing.
+    /// The Pass condition is always true.
     Pass,
+    /// Whoever acts as the Auth: its write condition at the version named in
+    /// the signature.
+    Auth(AuthID),
 }
 
-/// A Condition represents a full ConditinLink with all IDs replaced by
-/// their actual values.
-/// TODO: Avoid loops
+/// A Condition is a ConditionLink with all IDs replaced by their actual
+/// values. It is used by the signer to know who has to sign, and is never
+/// sent with a signature.
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub enum Condition {
     Verifier(Verifier),
@@ -48,6 +58,8 @@ pub enum Condition {
     NotAvailable,
     Fail,
     Pass,
+    /// An Auth at the given version, with its write condition at that version.
+    Auth(AuthID, u32, Box<Condition>),
 }
 
 impl Display for Condition {
@@ -71,6 +83,7 @@ impl Display for ConditionLink {
             ),
             ConditionLink::Fail => format!("Fail"),
             ConditionLink::Pass => format!("Pass"),
+            ConditionLink::Auth(id) => format!("Auth({id})"),
         })
     }
 }
@@ -78,6 +91,7 @@ impl Display for ConditionLink {
 /// A badge can be viewed as an identity or a root of trust.
 /// It defines one cryptographic actor which can be composed of
 /// many different verifiers and other badges.
+/// Legacy: replaced by Auths.
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct BadgeLink {
     pub id: BadgeID,
@@ -92,7 +106,7 @@ pub struct Badge {
     pub condition: Box<Condition>,
 }
 
-/// What versions of the ACE or badge are accepted.
+/// What versions of the badge are accepted.
 /// TODO: once the U256 becomes a trait that other IDs can inherit,
 /// make T depend on U256.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug, Eq, Hash)]
@@ -109,10 +123,75 @@ pub enum VersionSpec<T: Serialize + Clone + AsRef<[u8]>> {
 
 unsafe impl<T: Serialize + Clone + AsRef<[u8]>> Send for VersionSpec<T> {}
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+/// The signatures fulfilling a [ConditionLink]. It holds no condition: the
+/// verifier evaluates the trusted ConditionLink, and looks up the Auths at the
+/// versions given here.
+#[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct ConditionSignature {
-    pub condition: Condition,
-    pub signatures: HashMap<KeyPairID, Signature>,
+    /// The signatures, with the public key of each signer.
+    pub signatures: BTreeMap<KeyPairID, (Verifier, Signature)>,
+    /// The version of each Auth used to sign.
+    pub auths: BTreeMap<AuthID, u32>,
+    /// Legacy: the version of each Badge used to sign.
+    pub badges: BTreeMap<BadgeID, u32>,
+    /// The condition used when signing, to refuse wrong signers early.
+    #[serde(skip)]
+    condition: Option<Condition>,
+}
+
+impl PartialEq for ConditionSignature {
+    fn eq(&self, other: &Self) -> bool {
+        self.signatures == other.signatures
+            && self.auths == other.auths
+            && self.badges == other.badges
+    }
+}
+
+/// Returns the condition of an Auth or a legacy Badge at a given version.
+/// Only conditions which have been verified must be returned.
+pub trait AuthResolver {
+    /// The write condition of the Auth at `version`.
+    fn auth_cond(&self, id: &AuthID, version: u32) -> Option<ConditionLink>;
+    /// The condition of the legacy Badge at `version`.
+    fn badge_cond(&self, id: &BadgeID, version: u32) -> Option<ConditionLink>;
+}
+
+/// A resolver which knows no Auths and no Badges.
+pub struct NoAuths;
+
+/// The signer's view: the Auths and Badges as resolved when signing.
+impl AuthResolver for Condition {
+    fn auth_cond(&self, id: &AuthID, version: u32) -> Option<ConditionLink> {
+        match self {
+            Condition::Auth(aid, v, inner) if aid == id && *v == version => Some(inner.to_link()),
+            Condition::Auth(_, _, inner) => inner.auth_cond(id, version),
+            Condition::Badge(_, badge) => badge.condition.auth_cond(id, version),
+            Condition::NofT(_, conds) => conds.iter().find_map(|c| c.auth_cond(id, version)),
+            _ => None,
+        }
+    }
+
+    fn badge_cond(&self, id: &BadgeID, version: u32) -> Option<ConditionLink> {
+        match self {
+            Condition::Badge(_, badge) if &badge.id == id && badge.version == version => {
+                Some(badge.condition.to_link())
+            }
+            Condition::Badge(_, badge) => badge.condition.badge_cond(id, version),
+            Condition::Auth(_, _, inner) => inner.badge_cond(id, version),
+            Condition::NofT(_, conds) => conds.iter().find_map(|c| c.badge_cond(id, version)),
+            _ => None,
+        }
+    }
+}
+
+impl AuthResolver for NoAuths {
+    fn auth_cond(&self, _: &AuthID, _: u32) -> Option<ConditionLink> {
+        None
+    }
+
+    fn badge_cond(&self, _: &BadgeID, _: u32) -> Option<ConditionLink> {
+        None
+    }
 }
 
 impl<T: Serialize + Clone + AsRef<[u8]>> VersionSpec<T> {
@@ -133,18 +212,19 @@ impl<T: Serialize + Clone + AsRef<[u8]>> VersionSpec<T> {
     }
 }
 
-/// Limits the Badges followed while resolving a [ConditionLink], as the content
-/// of a Badge is untrusted: it can contain itself, or expand exponentially.
+/// Limits the Auths and Badges followed while resolving or verifying a
+/// [ConditionLink], as their content is untrusted: it can contain itself, or
+/// expand exponentially.
 #[derive(Debug)]
 pub struct BadgeGuard {
-    path: Vec<BadgeID>,
+    path: Vec<U256>,
     remaining: u32,
 }
 
 impl BadgeGuard {
-    /// The maximum nesting of Badges.
+    /// The maximum nesting of Auths and Badges.
     pub const MAX_DEPTH: usize = 16;
-    /// The maximum number of Badges resolved for one [ConditionLink].
+    /// The maximum number of Auths and Badges resolved for one [ConditionLink].
     pub const MAX_BADGES: u32 = 1024;
 
     pub fn new() -> Self {
@@ -155,13 +235,13 @@ impl BadgeGuard {
     }
 
     /// Returns false if `id` must not be followed. If it returns true,
-    /// [BadgeGuard::leave] must be called once the Badge is resolved.
-    pub fn enter(&mut self, id: &BadgeID) -> bool {
+    /// [BadgeGuard::leave] must be called once it is resolved.
+    pub fn enter(&mut self, id: &U256) -> bool {
         if self.remaining == 0 || self.path.len() >= Self::MAX_DEPTH || self.path.contains(id) {
             return false;
         }
         self.remaining -= 1;
-        self.path.push(id.clone());
+        self.path.push(*id);
         true
     }
 
@@ -177,18 +257,28 @@ impl Default for BadgeGuard {
 }
 
 impl ConditionLink {
-    pub async fn to_condition<B, V>(&self, gb: &B, gv: &V) -> Condition
+    /// Resolves this link for signing. `ga` returns the current version and
+    /// write condition of an Auth.
+    pub async fn to_condition<A, B, V>(&self, ga: &A, gb: &B, gv: &V) -> Condition
     where
+        A: AsyncFn(AuthID) -> Option<(u32, ConditionLink)>,
         B: AsyncFn(VersionSpec<BadgeID>) -> Option<BadgeLink>,
         V: AsyncFn(KeyPairID) -> Option<Verifier>,
     {
-        self.to_condition_guarded(gb, gv, &mut BadgeGuard::new())
+        self.to_condition_guarded(ga, gb, gv, &mut BadgeGuard::new())
             .await
     }
 
     #[async_recursion(?Send)]
-    async fn to_condition_guarded<B, V>(&self, gb: &B, gv: &V, guard: &mut BadgeGuard) -> Condition
+    async fn to_condition_guarded<A, B, V>(
+        &self,
+        ga: &A,
+        gb: &B,
+        gv: &V,
+        guard: &mut BadgeGuard,
+    ) -> Condition
     where
+        A: AsyncFn(AuthID) -> Option<(u32, ConditionLink)>,
         B: AsyncFn(VersionSpec<BadgeID>) -> Option<BadgeLink>,
         V: AsyncFn(KeyPairID) -> Option<Verifier>,
     {
@@ -208,7 +298,7 @@ impl ConditionLink {
                             id: b.id,
                             version: b.version,
                             condition: Box::new(
-                                b.condition.to_condition_guarded(gb, gv, guard).await,
+                                b.condition.to_condition_guarded(ga, gb, gv, guard).await,
                             ),
                         },
                     )
@@ -218,10 +308,25 @@ impl ConditionLink {
                 guard.leave();
                 cond
             }
+            ConditionLink::Auth(id) => {
+                if !guard.enter(id) {
+                    return Condition::NotAvailable;
+                }
+                let cond = match ga(id.clone()).await {
+                    Some((version, link)) => Condition::Auth(
+                        id.clone(),
+                        version,
+                        Box::new(link.to_condition_guarded(ga, gb, gv, guard).await),
+                    ),
+                    None => Condition::NotAvailable,
+                };
+                guard.leave();
+                cond
+            }
             ConditionLink::NofT(thr, vec) => {
                 let mut conds = vec![];
                 for cond in vec {
-                    conds.push(cond.to_condition_guarded(gb, gv, guard).await)
+                    conds.push(cond.to_condition_guarded(ga, gb, gv, guard).await)
                 }
                 Condition::NofT(*thr, conds)
             }
@@ -243,7 +348,8 @@ impl Condition {
                 &[&ver_spec.to_rmp_bytes(), &badge.to_rmp_bytes()],
             ),
             Condition::NofT(thr, conditions) => {
-                let mut parts: Vec<Bytes> = vec![Bytes::copy_from_slice(&thr.to_le_bytes())];
+                let mut parts: Vec<bytes::Bytes> =
+                    vec![bytes::Bytes::copy_from_slice(&thr.to_le_bytes())];
                 for cond in conditions {
                     parts.push(cond.hash().bytes())
                 }
@@ -257,6 +363,10 @@ impl Condition {
             }
             Condition::Pass => U256::hash_domain_parts("flcrypto::Condition::Pass", &[]),
             Condition::Fail => U256::hash_domain_parts("flcrypto::Condition::Fail", &[]),
+            Condition::Auth(id, version, cond) => U256::hash_domain_parts(
+                "flcrypto::Condition::Auth",
+                &[&id.bytes(), &version.to_le_bytes(), &cond.hash().bytes()],
+            ),
         }
     }
 
@@ -279,6 +389,7 @@ impl Condition {
             }
             ConditionLink::Pass => matches!(self, Condition::Pass),
             ConditionLink::Fail => matches!(self, Condition::Fail),
+            ConditionLink::Auth(id) => matches!(self, Condition::Auth(aid, _, _) if aid == id),
         }
     }
 
@@ -297,6 +408,7 @@ impl Condition {
             Condition::NotAvailable => ConditionLink::Fail,
             Condition::Pass => ConditionLink::Pass,
             Condition::Fail => ConditionLink::Fail,
+            Condition::Auth(id, _, _) => ConditionLink::Auth(id.clone()),
         }
     }
 
@@ -308,6 +420,7 @@ impl Condition {
             Condition::NotAvailable => false,
             Condition::Pass => true,
             Condition::Fail => false,
+            Condition::Auth(_, _, cond) => cond.has_verifier(vid),
         }
     }
 
@@ -325,6 +438,7 @@ impl Condition {
                 Condition::NotAvailable => false,
                 Condition::Pass => true,
                 Condition::Fail => false,
+                Condition::Auth(_, _, cond) => cond.can_sign(&[vid]),
             }
         } else {
             self == &Condition::Pass
@@ -335,93 +449,169 @@ impl Condition {
         let vids = vids.iter().map(|s| s.get_id()).collect::<Vec<_>>();
         self.can_sign(&vids.iter().collect::<Vec<_>>())
     }
+
+    /// Adds the versions of the Auths and Badges in this condition.
+    pub fn collect_versions(
+        &self,
+        auths: &mut BTreeMap<AuthID, u32>,
+        badges: &mut BTreeMap<BadgeID, u32>,
+    ) {
+        match self {
+            Condition::Badge(_, badge) => {
+                badges.insert(badge.id.clone(), badge.version);
+                badge.condition.collect_versions(auths, badges);
+            }
+            Condition::Auth(id, version, cond) => {
+                auths.insert(id.clone(), *version);
+                cond.collect_versions(auths, badges);
+            }
+            Condition::NofT(_, conds) => {
+                conds.iter().for_each(|c| c.collect_versions(auths, badges))
+            }
+            Condition::Verifier(_)
+            | Condition::NotAvailable
+            | Condition::Fail
+            | Condition::Pass => {}
+        }
+    }
+
+    /// All Verifiers in this condition.
+    pub fn verifiers(&self) -> Vec<Verifier> {
+        match self {
+            Condition::Verifier(v) => vec![v.clone()],
+            Condition::Badge(_, badge) => badge.condition.verifiers(),
+            Condition::Auth(_, _, cond) => cond.verifiers(),
+            Condition::NofT(_, conds) => conds.iter().flat_map(|c| c.verifiers()).collect(),
+            Condition::NotAvailable | Condition::Fail | Condition::Pass => vec![],
+        }
+    }
 }
 
 impl ConditionSignature {
+    /// Prepares a signature for `condition`, recording the versions of its
+    /// Auths and Badges.
     pub fn new(condition: Condition) -> Self {
+        let mut auths = BTreeMap::new();
+        let mut badges = BTreeMap::new();
+        condition.collect_versions(&mut auths, &mut badges);
         ConditionSignature {
-            condition,
-            signatures: HashMap::new(),
+            signatures: BTreeMap::new(),
+            auths,
+            badges,
+            condition: Some(condition),
         }
     }
 
     pub fn empty() -> Self {
         ConditionSignature {
-            condition: Condition::NotAvailable,
-            signatures: HashMap::new(),
+            signatures: BTreeMap::new(),
+            auths: BTreeMap::new(),
+            badges: BTreeMap::new(),
+            condition: None,
         }
     }
 
-    pub fn sign_msg(&mut self, sig: &Signer, msg: &Bytes) -> anyhow::Result<()> {
-        self.sign_digest(sig, &self.digest(msg))
+    /// The resolver of the signer: the condition used to sign, if known.
+    pub fn signer_resolver(&self) -> &dyn AuthResolver {
+        match &self.condition {
+            Some(cond) => cond,
+            None => &NoAuths,
+        }
     }
 
     pub fn sign_digest(&mut self, sig: &Signer, digest: &U256) -> anyhow::Result<()> {
-        if !self.condition.has_verifier(&sig.get_id()) {
-            return Err(SignerError::NoSuchSigner.into());
+        if let Some(cond) = &self.condition {
+            if !cond.has_verifier(&sig.get_id()) {
+                return Err(SignerError::NoSuchSigner.into());
+            }
         }
         self.signatures
-            .insert(sig.get_id(), sig.sign(&digest.bytes())?);
-        Ok(())
-    }
-
-    pub fn signers_msg(&mut self, signers: &[&Signer], msg: &Bytes) -> anyhow::Result<()> {
-        let digest = self.digest(msg);
-        for sig in signers {
-            self.sign_digest(sig, &digest)?
-        }
+            .insert(sig.get_id(), (sig.verifier(), sig.sign(&digest.bytes())?));
         Ok(())
     }
 
     pub fn signers_digest(&mut self, signers: &[&Signer], digest: &U256) -> anyhow::Result<()> {
         for sig in signers {
-            if !self.condition.has_verifier(&sig.get_id()) {
-                return Err(SignerError::NoSuchSigner.into());
-            }
-            self.signatures
-                .insert(sig.get_id(), sig.sign(&digest.bytes())?);
+            self.sign_digest(sig, digest)?;
         }
         Ok(())
     }
 
-    pub fn verify_digest(&self, digest: &U256) -> anyhow::Result<bool> {
-        self.verify_cond(&self.condition, &digest)
+    /// Returns true if the signatures fulfill `link` for `digest`. Auths and
+    /// Badges are looked up with `resolver` at the versions stored in this
+    /// signature.
+    pub fn verify(&self, link: &ConditionLink, digest: &U256, resolver: &dyn AuthResolver) -> bool {
+        self.verify_link(link, digest, resolver, &mut BadgeGuard::new())
     }
 
-    pub fn verify_msg(&self, msg: &Bytes) -> anyhow::Result<bool> {
-        self.verify_digest(&self.digest(msg))
-    }
-
-    fn digest(&self, msg: &Bytes) -> U256 {
-        U256::hash_domain_parts(
-            "flcrypto::ConditionSignature::sign",
-            &[self.condition.hash().as_ref(), msg],
-        )
-    }
-
-    pub fn verify_cond(&self, cond: &Condition, digest: &U256) -> anyhow::Result<bool> {
-        Ok(match cond {
-            Condition::Verifier(verifier) => {
-                // log::info!("Verifying {:?} with msg {msg:x} and sig {:?}", verifier.get_id(), self.signatures);
-                if let Some(sig) = self.signatures.get(&verifier.get_id()) {
-                    verifier.verify(&digest.bytes(), sig)?;
-                    true
-                } else {
-                    false
-                }
+    fn verify_link(
+        &self,
+        link: &ConditionLink,
+        digest: &U256,
+        resolver: &dyn AuthResolver,
+        guard: &mut BadgeGuard,
+    ) -> bool {
+        match link {
+            ConditionLink::Verifier(id) => {
+                self.signatures.get(id).is_some_and(|(verifier, sig)| {
+                    &verifier.get_id() == id && verifier.verify(&digest.bytes(), sig).is_ok()
+                })
             }
-            Condition::Badge(_, badge) => self.verify_cond(&badge.condition, digest)?,
-            Condition::NofT(t, vec) => {
-                let mut correct = 0;
-                for cond in vec {
-                    self.verify_cond(cond, digest)?.then(|| correct += 1);
+            ConditionLink::Auth(id) => {
+                let Some(&version) = self.auths.get(id) else {
+                    return false;
+                };
+                // Version 0 is the throwaway key used to create the Auth.
+                if version == 0 {
+                    return false;
                 }
-                correct >= *t
+                self.verify_resolved(id, resolver.auth_cond(id, version), digest, resolver, guard)
             }
-            Condition::NotAvailable => false,
-            Condition::Pass => true,
-            Condition::Fail => false,
-        })
+            ConditionLink::Badge(spec) => {
+                let id = spec.get_id();
+                let Some(&version) = self.badges.get(&id) else {
+                    return false;
+                };
+                if !spec.accepts(version) {
+                    return false;
+                }
+                self.verify_resolved(
+                    &id,
+                    resolver.badge_cond(&id, version),
+                    digest,
+                    resolver,
+                    guard,
+                )
+            }
+            ConditionLink::NofT(t, links) => {
+                links
+                    .iter()
+                    .filter(|l| self.verify_link(l, digest, resolver, guard))
+                    .count()
+                    >= *t as usize
+            }
+            ConditionLink::Pass => true,
+            ConditionLink::Fail => false,
+        }
+    }
+
+    fn verify_resolved(
+        &self,
+        id: &U256,
+        cond: Option<ConditionLink>,
+        digest: &U256,
+        resolver: &dyn AuthResolver,
+        guard: &mut BadgeGuard,
+    ) -> bool {
+        let Some(cond) = cond else {
+            return false;
+        };
+        if !guard.enter(id) {
+            return false;
+        }
+        let ok = self.verify_link(&cond, digest, resolver, guard);
+        guard.leave();
+        ok
     }
 }
 
@@ -443,197 +633,161 @@ impl BadgeLink {
 
 #[cfg(test)]
 mod tests {
-    use flarch::{start_logging_filter, start_logging_filter_level};
+    use std::collections::HashMap;
 
     use crate::signer_ed25519::SignerEd25519;
 
     use super::*;
 
-    struct DHT {
-        svids: Vec<SVID>,
+    /// A resolver with fixed Auth conditions per version.
+    #[derive(Default)]
+    struct Auths(HashMap<(AuthID, u32), ConditionLink>);
+
+    impl AuthResolver for Auths {
+        fn auth_cond(&self, id: &AuthID, version: u32) -> Option<ConditionLink> {
+            self.0.get(&(id.clone(), version)).cloned()
+        }
+
+        fn badge_cond(&self, _: &BadgeID, _: u32) -> Option<ConditionLink> {
+            None
+        }
     }
 
-    impl DHT {
-        fn new() -> Self {
-            Self { svids: vec![] }
-        }
+    fn signer() -> (Signer, ConditionLink) {
+        let s = SignerEd25519::new();
+        let link = ConditionLink::Verifier(s.get_id());
+        (s, link)
+    }
 
-        fn svid(&mut self) -> SVID {
-            let s = SVID::new();
-            self.svids.push(s.clone());
-            s
-        }
+    fn signed(cond: Condition, signers: &[&Signer], digest: &U256) -> ConditionSignature {
+        let mut sig = ConditionSignature::new(cond);
+        sig.signers_digest(signers, digest).expect("signing");
+        sig
+    }
 
-        async fn get_cond(&self, cl: &ConditionLink) -> Condition {
-            cl.to_condition(
-                &|id: VersionSpec<BadgeID>| async move {
-                    self.svids
-                        .iter()
-                        .find(|s| s.badge.fits_version(id.clone()))
-                        .map(|s| s.badge.clone())
-                },
-                &|id: KeyPairID| async move {
-                    self.svids
-                        .iter()
-                        .find(|s| s.id == id)
-                        .map(|s| s.verifier.clone())
-                },
+    #[test]
+    fn verify_verifier() {
+        let (s0, l0) = signer();
+        let (s1, l1) = signer();
+        let digest = U256::rnd();
+        let cond0 = Condition::Verifier(s0.verifier());
+
+        let mut sig = ConditionSignature::new(cond0.clone());
+        assert!(sig.sign_digest(&s1, &digest).is_err(), "wrong signer");
+        assert!(!sig.verify(&l0, &digest, &NoAuths));
+        sig.sign_digest(&s0, &digest).unwrap();
+        assert!(sig.verify(&l0, &digest, &NoAuths));
+        assert!(!sig.verify(&l1, &digest, &NoAuths));
+        assert!(!sig.verify(&l0, &U256::rnd(), &NoAuths));
+    }
+
+    #[test]
+    fn verify_noft() {
+        let (s0, l0) = signer();
+        let (s1, l1) = signer();
+        let (s2, l2) = signer();
+        let digest = U256::rnd();
+        let one_of = ConditionLink::NofT(1, vec![l0.clone(), l1.clone()]);
+        let two_of = ConditionLink::NofT(2, vec![l0.clone(), l1.clone(), l2.clone()]);
+
+        let sig = signed(Condition::Pass, &[&s0], &digest);
+        assert!(sig.verify(&one_of, &digest, &NoAuths));
+        assert!(!sig.verify(&two_of, &digest, &NoAuths));
+        let sig = signed(Condition::Pass, &[&s1, &s2], &digest);
+        assert!(sig.verify(&two_of, &digest, &NoAuths));
+    }
+
+    #[test]
+    fn verify_auth() {
+        let (member, member_link) = signer();
+        let (attacker, _) = signer();
+        let id = AuthID::rnd();
+        let link = ConditionLink::Auth(id.clone());
+        let digest = U256::rnd();
+        let mut auths = Auths::default();
+        auths.0.insert((id.clone(), 0), ConditionLink::Pass);
+        auths.0.insert((id.clone(), 1), member_link.clone());
+        auths.0.insert((id.clone(), 2), ConditionLink::Fail);
+
+        let as_auth = |version: u32, signer: &Signer| {
+            signed(
+                Condition::Auth(
+                    id.clone(),
+                    version,
+                    Box::new(Condition::Verifier(signer.verifier())),
+                ),
+                &[signer],
+                &digest,
             )
-            .await
-        }
-
-        async fn get_cond_sig(&self, cl: &ConditionLink) -> ConditionSignature {
-            ConditionSignature::new(self.get_cond(cl).await)
-        }
+        };
+        assert!(as_auth(1, &member).verify(&link, &digest, &auths));
+        // The condition comes from the resolver, not from the signature.
+        assert!(!as_auth(1, &attacker).verify(&link, &digest, &auths));
+        assert!(!as_auth(2, &member).verify(&link, &digest, &auths));
+        assert!(!as_auth(3, &member).verify(&link, &digest, &auths));
+        // Version 0 is the throwaway genesis key.
+        assert!(!as_auth(0, &member).verify(&link, &digest, &auths));
+        assert!(!as_auth(1, &member).verify(&link, &digest, &NoAuths));
     }
 
-    #[derive(Clone)]
-    struct SVID {
-        signer: Signer,
-        verifier: Verifier,
-        condition: ConditionLink,
-        id: KeyPairID,
-        badge: BadgeLink,
+    #[test]
+    fn verify_auth_cycle_terminates() {
+        let (s, _) = signer();
+        let id = AuthID::rnd();
+        let link = ConditionLink::Auth(id.clone());
+        let mut auths = Auths::default();
+        auths.0.insert((id.clone(), 1), link.clone());
+        let digest = U256::rnd();
+        let sig = signed(
+            Condition::Auth(id, 1, Box::new(Condition::Pass)),
+            &[&s],
+            &digest,
+        );
+        assert!(!sig.verify(&link, &digest, &auths));
     }
 
-    impl SVID {
-        fn new() -> Self {
-            let signer = SignerEd25519::new();
-            let condition = ConditionLink::Verifier(signer.verifier().get_id());
-            Self {
-                badge: BadgeLink {
-                    id: BadgeID::rnd(),
-                    version: 0,
-                    condition: ConditionLink::Verifier(signer.get_id()),
-                },
-                verifier: signer.verifier(),
-                id: signer.verifier().get_id(),
-                condition,
-                signer,
-            }
+    #[test]
+    fn records_versions() {
+        let (s, _) = signer();
+        let a = AuthID::rnd();
+        let b = AuthID::rnd();
+        let cond = Condition::NofT(
+            1,
+            vec![
+                Condition::Auth(a.clone(), 3, Box::new(Condition::Verifier(s.verifier()))),
+                Condition::Auth(
+                    b.clone(),
+                    5,
+                    Box::new(Condition::Auth(a.clone(), 3, Box::new(Condition::Pass))),
+                ),
+            ],
+        );
+        let sig = ConditionSignature::new(cond);
+        assert_eq!(BTreeMap::from([(a, 3), (b, 5)]), sig.auths);
+    }
+
+    #[test]
+    fn serialization_is_ordered() -> anyhow::Result<()> {
+        let signers: Vec<_> = (0..8).map(|_| SignerEd25519::new()).collect();
+        let digest = U256::rnd();
+        let sig = signed(
+            Condition::Pass,
+            &signers.iter().collect::<Vec<_>>(),
+            &digest,
+        );
+        let mut reversed = ConditionSignature::empty();
+        for s in signers.iter().rev() {
+            reversed.sign_digest(s, &digest)?;
         }
+        assert_eq!(sig.to_rmp_bytes(), reversed.to_rmp_bytes());
 
-        fn condition(&self) -> ConditionLink {
-            self.condition.clone()
-        }
-
-        // fn signer(&self) -> Signer {
-        //     self.signer.clone()
-        // }
-    }
-
-    #[tokio::test]
-    async fn test_sign() -> anyhow::Result<()> {
-        start_logging_filter_level(vec![], log::LevelFilter::Info);
-        let msg = Bytes::from("123");
-        let msg_bad = Bytes::from("1234");
-        let mut dht = DHT::new();
-        let svid0 = dht.svid();
-        let svid1 = dht.svid();
-
-        let mut cond_sig0 = dht.get_cond_sig(&svid0.condition).await;
-        let cond_sig1 = dht.get_cond_sig(&svid1.condition).await;
-
-        // Wrong and correct signer
-        assert_eq!(
-            anyhow::anyhow!(SignerError::NoSuchSigner).to_string(),
-            cond_sig0
-                .sign_msg(&svid1.signer, &msg)
-                .unwrap_err()
-                .to_string()
-        );
-        assert!(!cond_sig0.verify_msg(&msg)?);
-        cond_sig0.sign_msg(&svid0.signer, &msg)?;
-        assert!(cond_sig0.verify_msg(&msg)?);
-
-        // Condition swap
-        let mut cond_clone = cond_sig0.clone();
-        log::info!(
-            "{:?} - {:?}",
-            cond_sig0.condition.hash(),
-            cond_sig1.condition.hash()
-        );
-        cond_clone.condition = cond_sig1.condition;
-        assert!(!cond_clone.verify_msg(&msg)?);
-
-        // Wrong message
-        assert_eq!(
-            anyhow::anyhow!(SignerError::SignatureMessageMismatch).to_string(),
-            cond_sig0.verify_msg(&msg_bad).unwrap_err().to_string()
-        );
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_noft() -> anyhow::Result<()> {
-        start_logging_filter(vec![]);
-        let msg = Bytes::from("123");
-        let mut dht = DHT::new();
-        let svid0 = dht.svid();
-        let svid1 = dht.svid();
-        let svid2 = dht.svid();
-        let cond_link0 = ConditionLink::NofT(1, vec![svid0.condition(), svid1.condition()]);
-        let cond_link1 = ConditionLink::NofT(2, vec![svid0.condition(), svid1.condition()]);
-        let cond_link2 = ConditionLink::NofT(
-            2,
-            vec![svid0.condition(), svid1.condition(), svid2.condition()],
-        );
-        let mut cond_sig0 = dht.get_cond_sig(&cond_link0).await;
-        let mut cond_sig1 = dht.get_cond_sig(&cond_link1).await;
-        let mut cond_sig2 = dht.get_cond_sig(&cond_link2).await;
-
-        assert_ne!(cond_sig0.digest(&msg), cond_sig1.digest(&msg));
-        assert_ne!(cond_sig0.digest(&msg), cond_sig2.digest(&msg));
-        assert_ne!(cond_sig1.digest(&msg), cond_sig2.digest(&msg));
-
-        // Wrong signer vs. correct signer
-        assert!(!cond_sig0.verify_msg(&msg)?);
-        assert_eq!(
-            anyhow::anyhow!(SignerError::NoSuchSigner).to_string(),
-            cond_sig0
-                .sign_msg(&svid2.signer, &msg)
-                .unwrap_err()
-                .to_string()
-        );
-        cond_sig0.sign_msg(&svid0.signer, &msg)?;
-        assert!(cond_sig0.verify_msg(&msg)?);
-
-        // Too many signers (is accepted)
-        cond_sig0.sign_msg(&svid1.signer, &msg)?;
-        assert!(cond_sig0.verify_msg(&msg)?);
-
-        // Second signer
-        cond_sig0.signatures = HashMap::new();
-        cond_sig0.sign_msg(&svid1.signer, &msg)?;
-        assert!(cond_sig0.verify_msg(&msg)?);
-
-        // Too few signers vs. enough signers
-        cond_sig1.sign_msg(&svid0.signer, &msg)?;
-        assert!(!cond_sig1.verify_msg(&msg)?);
-        cond_sig1.sign_msg(&svid1.signer, &msg)?;
-        assert!(cond_sig1.verify_msg(&msg)?);
-
-        // Different signers
-        cond_sig2.sign_msg(&svid0.signer, &msg)?;
-        cond_sig2.sign_msg(&svid1.signer, &msg)?;
-        assert!(cond_sig2.verify_msg(&msg)?);
-        cond_sig2.signatures = HashMap::new();
-        assert!(!cond_sig2.verify_msg(&msg)?);
-        cond_sig2.sign_msg(&svid0.signer, &msg)?;
-        cond_sig2.sign_msg(&svid2.signer, &msg)?;
-        assert!(cond_sig2.verify_msg(&msg)?);
-        cond_sig2.signatures = HashMap::new();
-        cond_sig2.sign_msg(&svid1.signer, &msg)?;
-        cond_sig2.sign_msg(&svid2.signer, &msg)?;
-        assert!(cond_sig2.verify_msg(&msg)?);
-
+        let sig2: ConditionSignature = serde_yaml::from_str(&serde_yaml::to_string(&sig)?)?;
+        assert_eq!(sig, sig2);
         Ok(())
     }
 
     #[test]
     fn equal_link_noft() {
-        use crate::signer::SignerTrait;
         let c = |_| Condition::Verifier(SignerEd25519::new().verifier());
         let (a, b, d) = (c(0), c(1), c(2));
         let noft = Condition::NofT(1, vec![a.clone(), b.clone()]);
@@ -645,35 +799,7 @@ mod tests {
         assert!(!a.equal_link(&noft.to_link()));
     }
 
-    #[test]
-    fn equal_link_badge() {
-        use crate::signer::SignerTrait;
-        let inner = Condition::Verifier(SignerEd25519::new().verifier());
-        let id = BadgeID::rnd();
-        let badge = |spec: VersionSpec<BadgeID>, version: u32| {
-            Condition::Badge(
-                spec,
-                Badge {
-                    id: id.clone(),
-                    version,
-                    condition: Box::new(inner.clone()),
-                },
-            )
-        };
-        let b = badge(VersionSpec::Minimal(id.clone(), 1), 2);
-        assert!(b.equal_link(&b.to_link()));
-        assert!(!b.equal_link(&ConditionLink::Badge(VersionSpec::Minimal(id.clone(), 3))));
-        assert!(!b.equal_link(&ConditionLink::Badge(VersionSpec::Minimal(
-            BadgeID::rnd(),
-            1
-        ))));
-        assert!(!b.equal_link(&inner.to_link()));
-        // The badge must fit its own version spec.
-        let old = badge(VersionSpec::Minimal(id.clone(), 3), 2);
-        assert!(!old.equal_link(&old.to_link()));
-    }
-
-    /// A received signature can hold anything, so comparing it must not panic.
+    /// A received condition can hold anything, so comparing it must not panic.
     #[test]
     fn equal_link_unavailable_badge() {
         let id = BadgeID::rnd();
@@ -693,9 +819,7 @@ mod tests {
     #[test]
     fn badge_guard_limits() {
         let mut guard = BadgeGuard::new();
-        let ids: Vec<_> = (0..=BadgeGuard::MAX_DEPTH)
-            .map(|_| BadgeID::rnd())
-            .collect();
+        let ids: Vec<_> = (0..=BadgeGuard::MAX_DEPTH).map(|_| U256::rnd()).collect();
         for id in &ids[..BadgeGuard::MAX_DEPTH] {
             assert!(guard.enter(id));
         }
@@ -703,10 +827,30 @@ mod tests {
 
         let mut guard = BadgeGuard::new();
         for _ in 0..BadgeGuard::MAX_BADGES {
-            assert!(guard.enter(&BadgeID::rnd()));
+            assert!(guard.enter(&U256::rnd()));
             guard.leave();
         }
-        assert!(!guard.enter(&BadgeID::rnd()));
+        assert!(!guard.enter(&U256::rnd()));
+    }
+
+    #[tokio::test]
+    async fn auth_cycle_resolution_terminates() {
+        let id = AuthID::rnd();
+        let link = ConditionLink::Auth(id.clone());
+        let cond = link
+            .to_condition(
+                &|_: AuthID| {
+                    let link = link.clone();
+                    async move { Some((1, link)) }
+                },
+                &|_: VersionSpec<BadgeID>| async move { None },
+                &|_: KeyPairID| async move { None },
+            )
+            .await;
+        let Condition::Auth(_, 1, inner) = cond else {
+            panic!("expected the outer Auth");
+        };
+        assert_eq!(*inner, Condition::NotAvailable);
     }
 
     #[tokio::test]
@@ -721,6 +865,7 @@ mod tests {
         };
         let cond = link
             .to_condition(
+                &|_: AuthID| async move { None },
                 &|_: VersionSpec<BadgeID>| {
                     let badge = badge.clone();
                     async move { Some(badge) }
@@ -732,21 +877,5 @@ mod tests {
             panic!("expected the outer Badge");
         };
         assert_eq!(*inner.condition, Condition::NotAvailable);
-    }
-
-    #[test]
-    fn serialize_condsig() -> anyhow::Result<()> {
-        let signer = SignerEd25519::new();
-        let mut sig = ConditionSignature {
-            condition: Condition::Verifier(signer.verifier()),
-            signatures: HashMap::new(),
-        };
-        sig.sign_digest(&signer, &U256::rnd())?;
-
-        let sig_str = serde_yaml::to_string(&sig)?;
-        let sig2: ConditionSignature = serde_yaml::from_str(&sig_str)?;
-
-        assert_eq!(sig, sig2);
-        Ok(())
     }
 }

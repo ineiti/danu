@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     dht_router::broker::{DHTRouterIn, DHTRouterOut},
     flo::{
-        flo::{Flo, FloID},
+        auth::AuthHistory,
+        flo::{Flo, FloContent, FloID},
         realm::{FloRealm, GlobalID, RealmID},
     },
     router::messages::NetworkWrapper,
@@ -93,6 +94,9 @@ pub struct Stats {
 /// The message handling part, but only for DHTStorage messages.
 pub struct Messages {
     realms: HashMap<RealmID, RealmStorage>,
+    /// FloAuths which couldn't be verified yet, because they depend on Auths
+    /// which haven't arrived. They are retried with each new Flo.
+    pending_auths: HashMap<RealmID, Vec<Flo>>,
     nodes: Vec<NodeID>,
     config: DHTConfig,
     ds: Box<dyn DataStorage + Send>,
@@ -105,6 +109,7 @@ impl Messages {
         let realms = serde_yaml::from_str(&str).unwrap_or(HashMap::new());
         Self {
             realms,
+            pending_auths: HashMap::new(),
             config,
             nodes: vec![],
             ds,
@@ -392,7 +397,19 @@ impl Messages {
         let new_flo: bool;
         let mut new_realm = false;
         if let Some(realm) = self.realms.get_mut(&flo.realm_id()) {
-            new_flo = realm.upsert_flo(flo.clone());
+            let pending = self.pending_auths.entry(flo.realm_id()).or_default();
+            new_flo = realm.upsert_flo_with(flo.clone(), pending);
+            if new_flo {
+                Self::retry_pending(realm, pending);
+            } else if flo.flo_type() == AuthHistory::FLO_TYPE
+                && !realm.has_flo(&flo)
+                && !pending.iter().any(|p| p.flo_id() == flo.flo_id())
+            {
+                if pending.len() >= Self::MAX_PENDING_AUTHS {
+                    pending.remove(0);
+                }
+                pending.push(flo.clone());
+            }
         } else {
             new_flo = true;
             if let Ok(realm) = TryInto::<FloRealm>::try_into(flo.clone()) {
@@ -420,6 +437,22 @@ impl Messages {
             ret.push(self.get_stats());
         }
         ret
+    }
+
+    /// The maximum number of FloAuths kept per realm until they can be
+    /// verified.
+    const MAX_PENDING_AUTHS: usize = 64;
+
+    /// Stores the pending FloAuths which verify now.
+    fn retry_pending(realm: &mut RealmStorage, pending: &mut Vec<Flo>) {
+        loop {
+            let candidates = pending.clone();
+            let before = pending.len();
+            pending.retain(|flo| !realm.upsert_flo_with(flo.clone(), &candidates));
+            if pending.len() == before {
+                break;
+            }
+        }
     }
 
     fn get_stats(&mut self) -> InternOut {
@@ -636,6 +669,65 @@ mod tests {
             assert!(false, "Answer should be CuckooIDs");
         }
 
+        Ok(())
+    }
+
+    /// Two Auths changed through each other, arriving one by one: the first
+    /// waits until the second arrives.
+    #[test]
+    fn pending_auths() -> anyhow::Result<()> {
+        use crate::flo::auth::FloAuth;
+        use flcrypto::{access::ConditionLink, signer::SignerTrait, signer_ed25519::SignerEd25519};
+
+        let mut msg = Messages::new(
+            DataStorageTemp::new_box(),
+            DHTConfig::default(NodeID::rnd()),
+        );
+        let fr = FloRealm::from_type(
+            RealmID::rnd(),
+            Condition::Pass.to_link(),
+            Realm::new(
+                "root".into(),
+                RealmConfig {
+                    max_space: 100_000,
+                    max_flo_size: 10_000,
+                },
+            ),
+        )?;
+        msg.msg_dht_storage(DHTStorageIn::StoreFlo(fr.clone().into()));
+        let rid = fr.realm_id();
+
+        let (a, b, a2, b2) = (
+            SignerEd25519::new(),
+            SignerEd25519::new(),
+            SignerEd25519::new(),
+            SignerEd25519::new(),
+        );
+        let v = |s: &flcrypto::signer::Signer| Condition::Verifier(s.verifier());
+        let (x, kx) = FloAuth::genesis(rid.clone());
+        let (y, ky) = FloAuth::genesis(rid.clone());
+        let x = x.set(
+            v(&kx),
+            ConditionLink::Auth(y.auth_id()),
+            v(&a).to_link(),
+            &[&kx],
+        )?;
+        let y = y.set(
+            v(&ky),
+            ConditionLink::Auth(x.auth_id()),
+            v(&b).to_link(),
+            &[&ky],
+        )?;
+        let as_auth =
+            |fa: &FloAuth, s| Condition::Auth(fa.auth_id(), fa.auth_version(), Box::new(v(s)));
+        let x = x.set_open(as_auth(&y, &b), v(&a2).to_link(), &[&b])?;
+        let y = y.set_open(as_auth(&x, &a2), v(&b2).to_link(), &[&a2])?;
+
+        msg.msg_dht_storage(DHTStorageIn::StoreFlo(x.flo().clone()));
+        assert!(msg.read_flo(&x.global_id()).is_none(), "Y is missing");
+        msg.msg_dht_storage(DHTStorageIn::StoreFlo(y.flo().clone()));
+        assert!(msg.read_flo(&y.global_id()).is_some());
+        assert!(msg.read_flo(&x.global_id()).is_some());
         Ok(())
     }
 }

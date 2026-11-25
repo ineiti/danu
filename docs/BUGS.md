@@ -2,46 +2,37 @@
 
 ## Open
 
-### BUG-1: Badge signatures don't bind the Badge's condition
+### BUG-2: A realm signed through an Auth can't be joined
 
-- **Severity:** critical, allows unauthorized updates of any Flo guarded by a Badge.
-- **Status:** open. Reproduced by `forged_badge_condition_is_rejected`, ignored until fixed.
-- **Where:** `Condition::equal_link` in `flcrypto/src/access.rs:209`, called by
-  `Flo::check_signature` in `flmodules/src/flo/flo.rs:1039`.
+- **Severity:** limits use, no security impact.
+- **Where:** `RealmStorage::new` in `flmodules/src/dht_storage/core.rs`.
 
-A `ConditionSignature` carries its own resolved `Condition`, including the Badge's
-inner condition. For a `ConditionLink::Badge`, `equal_link` compares only the
-`VersionSpec`, the Badge ID and the claimed version. `verify_cond` then checks the
-signatures against the inner condition supplied by the signer. Nothing compares this
-inner condition with the condition stored in the Badge's Flo.
+A joining node verifies the realm Flo before it has any storage, so it can't look up the
+FloAuths the realm's signatures go through, and refuses the realm. Realms signed by keys
+work. Fix: fetch the FloAuths a realm depends on before creating its storage.
 
-**Forgery.** For a Flo whose writer is `Badge(Minimal(id, v))`, an attacker:
+### BUG-3: A Flo refused for a missing Auth isn't forwarded
 
-1. builds `Condition::Badge(Minimal(id, v), Badge { id, version: v, condition: Verifier(attacker) })`,
-2. signs the update with their own key,
-3. passes `Flo::verify`, without being a member of the Badge.
+- **Severity:** slows propagation.
+- **Where:** `Messages::upsert_flo` in `flmodules/src/dht_storage/intern.rs`.
 
-**No revocation.** A member removed from a Badge can keep signing by presenting an
-older version of its condition, as long as that version still fits the `VersionSpec`.
-With `Minimal(id, v)`, every version from `v` on fits.
+A node which doesn't hold an Auth refuses a `StoreFlo` signed through it, and doesn't
+forward it towards the closest node. Only FloAuths are kept until their Auths arrive.
+Other Flos reach the closest node through neighbour sync.
 
-**Agreed rule:** signatures made before a Badge update stay valid against the Badge
-version they name. New writes must name the latest version the node knows.
+## Fixed
 
-**Fix requirements:**
+### BUG-1: Badge signatures didn't bind the Badge's condition
 
-- Verification runs in `RealmStorage`, for both a new Flo and a replacement. `Flo::verify`
-  stays a structural check, as it has no storage access.
-- The check applies recursively, to Badges nested in a Badge or in an `NofT`.
-- The Badge version only grows. Today it is the data version, which resets to 0 when the
-  Badge's writer changes.
-- The Badge history is verifiable on its own. Only the genesis is bound by the FloID, and
-  storage keeps only the latest data, so each later entry needs its own signature.
-  Otherwise a node can't check a self-governed Badge it has never seen.
-- Badges that govern each other are verified together, entry by entry.
-- A joining node can verify a realm Flo signed through a Badge.
-- Badges are not evicted while stored Flos depend on them.
-- A regression test covers both the forged condition and the removed member.
+A `ConditionSignature` carried its own copy of each Badge's condition, and verification
+checked the signatures against that copy. Anyone could sign as a Badge by putting their
+own key in it, and removed members could keep signing with an old version.
 
-**Known limit of the rule:** a removed member can still create a new version of a Flo
-for a node which doesn't hold that Flo yet, so nodes can diverge until they sync.
+Fixed by the FloAuth: signatures carry no condition, and storage evaluates the stored
+`ConditionLink`, looking up each Auth in its FloAuth at the version the signature names.
+New signatures must also be valid for the latest stored version of each Auth, so removed
+members can't sign anymore. Legacy `Badge` links from V1
+Flos resolve only at the Badge's current data version.
+
+**Known limit:** a removed member can still create a new version of a Flo for a node
+which doesn't hold that Flo yet, so nodes can diverge until they sync.

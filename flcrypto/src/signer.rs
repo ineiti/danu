@@ -35,7 +35,7 @@ pub enum SignerError {
     PQCrypto(String),
 }
 
-#[derive(AsU256, Serialize, Deserialize, Clone, PartialEq, Eq, Hash)]
+#[derive(AsU256, Serialize, Deserialize, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[wasm_data]
 pub struct KeyPairID(U256);
 

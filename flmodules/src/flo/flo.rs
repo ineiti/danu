@@ -64,9 +64,13 @@
 //! and its initial data. `H(D_0)` is `H(D)` as long as `W` hasn't written,
 //! and `initial` afterwards.
 //!
-//! `Signature` is a `ConditionSignature`: the condition it fulfills together
-//! with the signatures. "Signed by `X`" means its condition is `X` and it
-//! verifies the digest.
+//! `Signature` is a `ConditionSignature`: the signatures with the public key
+//! of each signer, and the version of each Auth used. It holds no condition.
+//! "Signed by `X`" means the signatures fulfill the stored condition `X` for
+//! the digest. An `Auth(id)` in `X` is replaced by the write condition of the
+//! FloAuth `id` at the version named in the signature, which storage looks up
+//! (see [Auths](super::auth)). `Flo::verify` knows no Auths, so a Flo signed
+//! through an Auth only verifies with `Flo::verify_with` and a resolver.
 //!
 //! `H(domain, ...)` below is `U256::hash_domain_parts`, with these hashes:
 //!
@@ -171,8 +175,8 @@
 //! ## Storing a Flo
 //!
 //! Storage only knows `Flo`, never the stored type. A Flo's version is the
-//! `FloRevision` `(n, vw, vd)`, compared in this order. Badges use `vd` as
-//! their version, which only increases as long as `W` doesn't change.
+//! `FloRevision` `(n, vw, vd)`, compared in this order. An Auth uses `vw` as
+//! its version, which never decreases.
 //!
 //! - **New Flo** (no Flo stored with this `FloID`): it is stored if the
 //!   verification above succeeds.
@@ -181,7 +185,16 @@
 //!   - has the same `flo_type`, `flo_config` and `admin_genesis`;
 //!   - the stored `admin_updates` are a prefix of its `admin_updates`;
 //!   - its version is higher than the stored one. For the same version, the
-//!     Flo with the lower hash wins, so that all nodes agree.
+//!     Flo with the lower hash wins, so that all nodes agree;
+//!   - each signature the stored Flo doesn't have is also valid for the
+//!     latest stored version of its Auths, so members removed from an Auth
+//!     can't sign anymore. Signatures already stored keep the version they
+//!     used, and a Flo the node has never seen may use any version.
+//!
+//! Signatures through an Auth need the FloAuth. A Flo whose Auths are
+//! missing is refused and comes back with the next sync. FloAuths arriving
+//! together, or waiting for each other, are verified together, entry by entry
+//! of their admin chains. FloAuths are never evicted.
 //!
 //! Comparing `vw` before `vd` makes a replaced `W` lose: even if it signs
 //! data with a high `vd` on a node which missed the change of `W`, the Flo
@@ -276,7 +289,7 @@ use serde_with::{hex::Hex, serde_as};
 use thiserror::Error;
 
 use flcrypto::{
-    access::{Condition, ConditionLink, ConditionSignature, VersionSpec},
+    access::{AuthResolver, Condition, ConditionLink, ConditionSignature, NoAuths, VersionSpec},
     signer::{Signer, SignerError, Verifier, VerifierTrait},
     tofrombytes::{TFBError, ToFromBytes},
 };
@@ -393,6 +406,14 @@ pub enum FloData {
     },
 }
 
+/// A signed part of a Flo, to choose how its signature is checked.
+#[derive(Clone, Copy)]
+enum Part {
+    Admin(u32),
+    Writer,
+    Data,
+}
+
 /// The version of a Flo: `(n, vw, vd)`, compared in this order.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FloRevision {
@@ -439,9 +460,11 @@ pub struct UpdateWriterSign {
     pub(crate) signature: ConditionSignature,
 }
 
-/// Collects the signatures of `A_n` for a new admin condition.
+/// Collects the signatures of `A_n` for a new admin condition, and
+/// optionally a new writer with new data, committed by the same entry.
 pub struct UpdateAdminSign {
     pub(crate) conditions: Conditions,
+    pub(crate) writer: Option<(ConditionLink, Bytes)>,
     pub(crate) digest: U256,
     pub(crate) signature: ConditionSignature,
 }
@@ -708,7 +731,12 @@ impl Flo {
         self.check_flo_type(T::FLO_TYPE)?;
         let data = update.update.to_flo_data();
         let digest = self.digest_next_data(&data);
-        Self::check_signature(&update.signature, &self.writer.cond, &[digest])?;
+        Self::check_signature(
+            &update.signature,
+            &self.writer.cond,
+            &[digest],
+            update.signature.signer_resolver(),
+        )?;
         if digest != update.digest {
             return Err(SignerError::SignatureMessageMismatch.into());
         }
@@ -752,7 +780,12 @@ impl Flo {
     /// Returns a new Flo with the write condition of `update`.
     pub fn update_writer(&self, update: UpdateWriterSign) -> anyhow::Result<Flo> {
         let digest = self.digest_next_writer(&update.cond);
-        Self::check_signature(&update.signature, self.cond_admin(), &[digest])?;
+        Self::check_signature(
+            &update.signature,
+            self.cond_admin(),
+            &[digest],
+            update.signature.signer_resolver(),
+        )?;
         if digest != update.digest {
             return Err(SignerError::SignatureMessageMismatch.into());
         }
@@ -793,21 +826,56 @@ impl Flo {
         let digest = Self::digest_admin(&self.flo_id(), self.admin_version() + 1, &conditions);
         Ok(UpdateAdminSign {
             conditions,
+            writer: None,
             digest,
             signature: ConditionSignature::new(admin),
         })
     }
 
-    /// Returns a new Flo with the admin condition of `update`.
+    /// Returns an [UpdateAdminSign] to collect the signatures of
+    /// `admin == A_n` for a new admin condition `cond`, together with a new
+    /// write condition `writer` and new initial data `data`, both committed
+    /// by the new admin entry.
+    pub fn start_sign_admin_writer(
+        &self,
+        admin: Condition,
+        cond: ConditionLink,
+        writer: ConditionLink,
+        data: Bytes,
+    ) -> anyhow::Result<UpdateAdminSign> {
+        let conditions = Conditions {
+            admin: cond,
+            write: self.next_writer_commitment(&writer, &data),
+        };
+        let digest = Self::digest_admin(&self.flo_id(), self.admin_version() + 1, &conditions);
+        Ok(UpdateAdminSign {
+            conditions,
+            writer: Some((writer, data)),
+            digest,
+            signature: ConditionSignature::new(admin),
+        })
+    }
+
+    /// Returns a new Flo with the admin condition of `update`, and its new
+    /// writer and data if it has one.
     pub fn update_admin(&self, update: UpdateAdminSign) -> anyhow::Result<Flo> {
-        if update.conditions.write != self.commitment() {
+        let commitment = match &update.writer {
+            None => self.commitment(),
+            Some((writer, data)) => self.next_writer_commitment(writer, data),
+        };
+        if update.conditions.write != commitment {
             return Err(
                 FloError::Invalid("admin update with wrong write commitment".into()).into(),
             );
         }
         let digest =
             Self::digest_admin(&self.flo_id(), self.admin_version() + 1, &update.conditions);
-        Self::check_signature(&update.signature, self.cond_admin(), &[digest])?;
+        Self::check_signature(
+            &update.signature,
+            self.cond_admin(),
+            &[digest],
+            update.signature.signer_resolver(),
+        )?;
         if digest != update.digest {
             return Err(SignerError::SignatureMessageMismatch.into());
         }
@@ -816,8 +884,33 @@ impl Flo {
             value: update.conditions,
             signature: update.signature,
         });
-        next.writer.proof = WriterProof::Committed;
+        match update.writer {
+            None => next.writer.proof = WriterProof::Committed,
+            Some((cond, data)) => {
+                next.writer = Writer {
+                    version: self.writer.version + 1,
+                    cond,
+                    proof: WriterProof::Committed,
+                };
+                next.data = FloData::Initial(data);
+            }
+        }
         Ok(next)
+    }
+
+    /// Signs a new admin condition, write condition and initial data with
+    /// `signers`, which must fulfill `admin == A_n`.
+    pub fn update_admin_writer_signers(
+        &self,
+        admin: Condition,
+        cond: ConditionLink,
+        writer: ConditionLink,
+        data: Bytes,
+        signers: &[&Signer],
+    ) -> anyhow::Result<Flo> {
+        let mut update = self.start_sign_admin_writer(admin, cond, writer, data)?;
+        update.signature.signers_digest(signers, &update.digest)?;
+        self.update_admin(update)
     }
 
     /// Signs the new admin condition with `signers`, which must fulfill
@@ -833,8 +926,41 @@ impl Flo {
         self.update_admin(update)
     }
 
-    /// Returns Ok(true) if this Flo verifies, else an error why it doesn't.
+    /// Returns Ok(true) if this Flo verifies without looking up any Auth,
+    /// else an error why it doesn't.
     pub fn verify(&self) -> anyhow::Result<bool> {
+        self.verify_with(&NoAuths)
+    }
+
+    /// Returns Ok(true) if this Flo verifies, looking up Auths and legacy
+    /// Badges with `resolver`, else an error why it doesn't.
+    pub fn verify_with(&self, resolver: &dyn AuthResolver) -> anyhow::Result<bool> {
+        self.verify_parts(&|_| resolver)
+    }
+
+    /// Verifies this Flo as a replacement of `stored`: the signatures `stored`
+    /// already has are checked with `resolver`, the new ones with `latest`.
+    pub fn verify_replacing(
+        &self,
+        stored: &Flo,
+        resolver: &dyn AuthResolver,
+        latest: &dyn AuthResolver,
+    ) -> anyhow::Result<bool> {
+        let known = stored.admin_updates.len() as u32;
+        let writer_new = self.writer != stored.writer;
+        let data_new = self.data != stored.data;
+        self.verify_parts(&|part| match part {
+            Part::Admin(i) if i <= known => resolver,
+            Part::Writer if !writer_new => resolver,
+            Part::Data if !data_new => resolver,
+            _ => latest,
+        })
+    }
+
+    fn verify_parts<'r>(
+        &self,
+        pick: &dyn Fn(Part) -> &'r dyn AuthResolver,
+    ) -> anyhow::Result<bool> {
         let flo_id = self.flo_id();
         let n = self.admin_version();
         let invalid = |msg: &str| Err(FloError::Invalid(msg.into()).into());
@@ -860,20 +986,8 @@ impl Flo {
         let admin_len = v1.map(|(len, _)| len);
 
         // 2. Admin updates: every admin condition was set by its predecessor.
-        let mut admin = &self.admin_genesis.admin;
-        for (idx, entry) in self.admin_updates.iter().enumerate() {
-            let i = idx as u32 + 1;
-            let digest = if admin_len.is_some_and(|len| i <= len) {
-                if entry.value.write != U256::zero() {
-                    return invalid("V1 admin update with write commitment");
-                }
-                FloV1::digest_cond_update(&flo_id, i, &entry.value.admin)
-            } else {
-                Self::digest_admin(&flo_id, i, &entry.value)
-            };
-            Self::check_signature(&entry.signature, admin, &[digest])?;
-            admin = &entry.value.admin;
-        }
+        self.check_admin_entries_with(n, pick)?;
+        let admin = self.cond_admin();
 
         // 3. Writer: W was set by the current admin condition.
         match &self.writer.proof {
@@ -888,7 +1002,7 @@ impl Flo {
             }
             WriterProof::Signed(signature) => {
                 let digest = Self::digest_writer(&flo_id, n, &self.commitment());
-                Self::check_signature(signature, admin, &[digest])?;
+                Self::check_signature(signature, admin, &[digest], pick(Part::Writer))?;
             }
         }
 
@@ -910,7 +1024,7 @@ impl Flo {
                     *version,
                     &Self::hash_data(&self.flo_type, data),
                 );
-                Self::check_signature(signature, &self.writer.cond, &[digest])?;
+                Self::check_signature(signature, &self.writer.cond, &[digest], pick(Part::Data))?;
             }
             FloData::V1 {
                 version,
@@ -931,17 +1045,76 @@ impl Flo {
                     }
                     _ => {
                         let digests = FloV1::digest_data(&flo_id, data, *version, admin_len);
-                        Self::check_signature(signature, &self.writer.cond, &digests)?;
+                        Self::check_signature(
+                            signature,
+                            &self.writer.cond,
+                            &digests,
+                            pick(Part::Data),
+                        )?;
                     }
                 }
             }
         }
 
+        if self.flo_type == super::auth::AuthHistory::FLO_TYPE {
+            self.verify_auth()?;
+        }
+
         Ok(true)
     }
 
-    /// Returns true if this Flo verifies and replaces the `stored` Flo.
+    /// Checks that each admin entry `1..=upto` was signed by its predecessor.
+    pub(crate) fn check_admin_entries(
+        &self,
+        upto: u32,
+        resolver: &dyn AuthResolver,
+    ) -> anyhow::Result<()> {
+        self.check_admin_entries_with(upto, &|_| resolver)
+    }
+
+    fn check_admin_entries_with<'r>(
+        &self,
+        upto: u32,
+        pick: &dyn Fn(Part) -> &'r dyn AuthResolver,
+    ) -> anyhow::Result<()> {
+        let flo_id = self.flo_id();
+        let admin_len = match &self.flo_config.calc_id {
+            FloConfigID::Nonce(_) => None,
+            FloConfigID::V1 { admin_len, .. } => Some(*admin_len),
+        };
+        let mut admin = &self.admin_genesis.admin;
+        for (idx, entry) in self.admin_updates.iter().take(upto as usize).enumerate() {
+            let i = idx as u32 + 1;
+            let digest = if admin_len.is_some_and(|len| i <= len) {
+                if entry.value.write != U256::zero() {
+                    return Err(
+                        FloError::Invalid("V1 admin update with write commitment".into()).into(),
+                    );
+                }
+                FloV1::digest_cond_update(&flo_id, i, &entry.value.admin)
+            } else {
+                Self::digest_admin(&flo_id, i, &entry.value)
+            };
+            Self::check_signature(&entry.signature, admin, &[digest], pick(Part::Admin(i)))?;
+            admin = &entry.value.admin;
+        }
+        Ok(())
+    }
+
+    /// Returns true if this Flo verifies without looking up any Auth, and
+    /// replaces the `stored` Flo.
     pub fn can_replace(&self, stored: &Flo) -> bool {
+        self.can_replace_with(stored, &NoAuths)
+    }
+
+    /// Returns true if this Flo verifies and replaces the `stored` Flo.
+    pub fn can_replace_with(&self, stored: &Flo, resolver: &dyn AuthResolver) -> bool {
+        self.replaces(stored) && self.verify_with(resolver).is_ok()
+    }
+
+    /// Returns true if this Flo is a later version of `stored`, without
+    /// verifying its signatures.
+    pub fn replaces(&self, stored: &Flo) -> bool {
         self.flo_id() == stored.flo_id()
             && self.flo_type == stored.flo_type
             && self.flo_config == stored.flo_config
@@ -952,7 +1125,6 @@ impl Flo {
                 std::cmp::Ordering::Equal => self.hash() < stored.hash(),
                 std::cmp::Ordering::Less => false,
             }
-            && self.verify().is_ok()
     }
 
     /// The admin version `n`.
@@ -966,6 +1138,31 @@ impl Flo {
             0 => &self.admin_genesis.admin,
             _ => &self.admin_updates[i as usize - 1].value.admin,
         }
+    }
+
+    /// The write commitment `C_i` of admin entry `i`, with 0 the genesis.
+    pub(crate) fn write_commitment_at(&self, i: u32) -> Option<U256> {
+        match i {
+            0 => Some(self.admin_genesis.write),
+            _ => self
+                .admin_updates
+                .get(i as usize - 1)
+                .map(|entry| entry.value.write),
+        }
+    }
+
+    /// The commitment of a next writer `writer` with initial data `data`.
+    fn next_writer_commitment(&self, writer: &ConditionLink, data: &Bytes) -> U256 {
+        Self::write_commitment(
+            self.writer.version + 1,
+            writer,
+            &Self::hash_data(&self.flo_type, data),
+        )
+    }
+
+    /// The write commitment of the current writer.
+    pub(crate) fn writer_commitment(&self) -> U256 {
+        self.commitment()
     }
 
     /// The write commitment `C_n` of the current admin condition.
@@ -1035,14 +1232,11 @@ impl Flo {
         signature: &ConditionSignature,
         cond: &ConditionLink,
         digests: &[U256],
+        resolver: &dyn AuthResolver,
     ) -> anyhow::Result<()> {
-        if !signature.condition.equal_link(cond) {
-            return Err(SignerError::SignatureMessageMismatch.into());
-        }
-        // verify_digest returns an error if a signature doesn't match.
         if digests
             .iter()
-            .any(|digest| matches!(signature.verify_digest(digest), Ok(true)))
+            .any(|digest| signature.verify(cond, digest, resolver))
         {
             return Ok(());
         }
@@ -1342,7 +1536,7 @@ impl From<FloV1> for Flo {
                         admin: cv.cond,
                         write: U256::zero(),
                     },
-                    signature: cv.signatures,
+                    signature: cv.signatures.into(),
                 })
                 .collect(),
             writer: Writer {
@@ -1353,7 +1547,7 @@ impl From<FloV1> for Flo {
             data: FloData::V1 {
                 version: old.data_version,
                 data: old.data,
-                signature: old.data_signature,
+                signature: old.data_signature.into(),
             },
         }
     }
@@ -1438,28 +1632,48 @@ mod tests {
         Ok(())
     }
 
+    /// Resolves one FloAuth.
+    struct OneAuth(Flo);
+
+    impl AuthResolver for OneAuth {
+        fn auth_cond(&self, id: &flcrypto::access::AuthID, version: u32) -> Option<ConditionLink> {
+            (**id == *self.0.flo_id())
+                .then(|| self.0.auth_cond(version))
+                .flatten()
+        }
+
+        fn badge_cond(&self, _: &flcrypto::access::BadgeID, _: u32) -> Option<ConditionLink> {
+            None
+        }
+    }
+
+    /// An Auth as writer: the signature is checked against the FloAuth, not
+    /// against the condition the signer claims (BUG-1).
     #[test]
-    fn badge_writer() -> anyhow::Result<()> {
-        use flcrypto::access::{Badge, BadgeID};
-        let (a, w) = (Actor::new(), Actor::new());
-        let id = BadgeID::rnd();
-        let badge = Condition::Badge(
-            VersionSpec::Minimal(id.clone(), 0),
-            Badge {
-                id,
-                version: 0,
-                condition: Box::new(w.cond()),
-            },
-        );
+    fn auth_writer() -> anyhow::Result<()> {
+        use crate::flo::auth::FloAuth;
+        let (a, w, attacker) = (Actor::new(), Actor::new(), Actor::new());
+        let (fa, k) = FloAuth::genesis(RealmID::rnd());
+        let fa = fa.set(Condition::Verifier(k.verifier()), a.link(), w.link(), &[&k])?;
+        let resolver = OneAuth(fa.flo().clone());
+        let as_auth = |actor: &Actor| {
+            Condition::Auth(fa.auth_id(), fa.auth_version(), Box::new(actor.cond()))
+        };
+
         let fw = FloWrapper::from_type_conds(
             RealmID::rnd(),
             FloConfig::new(Cuckoo::None),
             a.link(),
-            badge.to_link(),
+            ConditionLink::Auth(fa.auth_id()),
             "zero".to_string(),
         )?;
-        let fw = fw.edit_data_signers(badge, |d| *d = "one".into(), &w.s())?;
-        fw.verify()?;
+        let fw1 = fw.edit_data_signers(as_auth(&w), |d| *d = "one".into(), &w.s())?;
+        fw1.flo().verify_with(&resolver)?;
+        assert!(fw1.verify().is_err(), "needs the FloAuth");
+
+        let forged =
+            fw.edit_data_signers(as_auth(&attacker), |d| *d = "one".into(), &attacker.s())?;
+        assert!(forged.flo().verify_with(&resolver).is_err());
         Ok(())
     }
 

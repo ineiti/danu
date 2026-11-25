@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap};
 
 use flmacro::VersionedSerde;
 use itertools::Itertools;
@@ -8,13 +8,18 @@ use flarch::{
     nodeids::{NodeID, U256},
     tasks::now,
 };
-use flcrypto::tofrombytes::ToFromBytes;
+use flcrypto::{
+    access::{AuthID, AuthResolver, BadgeID, ConditionLink},
+    tofrombytes::ToFromBytes,
+};
 use thiserror::Error;
 
 use crate::{
     dht_router::kademlia::KNode,
     flo::{
-        flo::{Flo, FloID, FloRevision},
+        auth::AuthHistory,
+        crypto::BadgeCond,
+        flo::{Flo, FloContent, FloID, FloRevision},
         realm::{FloRealm, RealmID},
     },
 };
@@ -245,7 +250,43 @@ impl RealmStorage {
         (a.len() > 0).then(|| a)
     }
 
+    /// Returns true if a Flo with the same ID and at least this version is
+    /// stored.
+    pub fn has_flo(&self, flo: &Flo) -> bool {
+        self.flos
+            .get(&flo.flo_id())
+            .is_some_and(|fs| fs.flo.version() >= flo.version())
+    }
+
+    /// Stores `flo` if it verifies, see [RealmStorage::upsert_flo_with].
     pub fn upsert_flo(&mut self, flo: Flo) -> bool {
+        self.upsert_flo_with(flo, &[])
+    }
+
+    /// Returns true if `flo` verifies against the stored Auths and the
+    /// `candidates`, which are FloAuths not stored yet. The signatures a
+    /// replaced Flo didn't have must also be valid for the latest stored
+    /// version of each Auth, so removed members can't sign anymore.
+    pub fn accepts(&self, flo: &Flo, candidates: &[Flo]) -> bool {
+        let mut all = candidates.to_vec();
+        all.push(flo.clone());
+        let resolver = StorageResolver::new(&self.flos, &all);
+        match self.flos.get(&flo.flo_id()) {
+            Some(old) => {
+                let latest = LatestAuths {
+                    inner: &resolver,
+                    stored: &self.flos,
+                };
+                flo.replaces(&old.flo) && flo.verify_replacing(&old.flo, &resolver, &latest).is_ok()
+            }
+            None => flo.verify_with(&resolver).is_ok(),
+        }
+    }
+
+    /// Stores `flo` if it verifies, using the FloAuths in `candidates` which
+    /// are not stored yet. Returns true if the Flo is new or replaces the
+    /// stored one.
+    pub fn upsert_flo_with(&mut self, flo: Flo, candidates: &[Flo]) -> bool {
         // TODO: think how to better calculate this - flo.size() * 3 is the approximate size as a json.
         if flo.size() as u64 * 3 > self.realm_config.max_space {
             log::warn!(
@@ -256,8 +297,8 @@ impl RealmStorage {
             return false;
         }
 
-        if let Err(e) = flo.verify() {
-            log::warn!("Not storing flo {} which doesn't verify: {e}", flo.flo_id());
+        if !self.accepts(&flo, candidates) {
+            log::warn!("Not storing flo {} which doesn't verify", flo.flo_id());
             return false;
         }
 
@@ -266,13 +307,9 @@ impl RealmStorage {
             .cuckoo_parent()
             .map(|pid| self.store_cuckoo_id(pid, flo_id.clone()));
 
-        let mut is_new_flo = true;
-        if let Some(old) = self.flos.get(&flo.flo_id()) {
-            if flo.can_replace(&old.flo) {
-                self.put(flo);
-            } else {
-                is_new_flo = false;
-            }
+        let is_new_flo = true;
+        if self.flos.contains_key(&flo.flo_id()) {
+            self.put(flo);
         } else {
             let flo_size = FloStorage::from(flo.clone()).size() as u64;
             if self.size + flo_size <= self.realm_config.max_space {
@@ -289,7 +326,9 @@ impl RealmStorage {
         }
 
         while self.size > self.realm_config.max_space {
-            self.remove_furthest();
+            if !self.remove_furthest() {
+                break;
+            }
         }
         let size_verify: usize = self.flos.iter().map(|f| f.1.size()).sum();
         if size_verify as u64 > self.realm_config.max_space {
@@ -343,12 +382,24 @@ impl RealmStorage {
         }
     }
 
-    fn remove_furthest(&mut self) {
+    /// FloAuths and the realm are never evicted, as other Flos depend on
+    /// them.
+    fn evictable(&self, id: &FloID) -> bool {
+        **id != *self.realm_id
+            && self
+                .flos
+                .get(id)
+                .is_some_and(|fs| fs.flo.flo_type() != AuthHistory::FLO_TYPE)
+    }
+
+    /// Removes the furthest Flo which can be evicted. Returns false if there
+    /// is none.
+    fn remove_furthest(&mut self) -> bool {
         if let Some(furthest) = self
             .distances
             .iter()
             .filter_map(|(dist, flos)| {
-                (flos.iter().filter(|&id| **id != *self.realm_id).count() > 0).then(|| dist)
+                (flos.iter().filter(|&id| self.evictable(id)).count() > 0).then(|| dist)
             })
             .sorted()
             .unique()
@@ -359,7 +410,7 @@ impl RealmStorage {
                 .get(furthest)
                 .and_then(|ids| {
                     ids.iter()
-                        .filter(|&id| **id != *self.realm_id)
+                        .filter(|&id| self.evictable(id))
                         .collect::<Vec<&FloID>>()
                         .last()
                         .cloned()
@@ -373,8 +424,111 @@ impl RealmStorage {
                 // );
 
                 self.remove_entry(&id);
+                return true;
             }
         }
+        false
+    }
+}
+
+/// Resolves Auths from the stored Flos, which are already verified, and from
+/// candidate FloAuths not stored yet. A candidate's admin chain is verified on
+/// demand, only up to the entry committing the requested version, so Auths
+/// governing each other can be verified together.
+struct StorageResolver<'a> {
+    stored: &'a HashMap<FloID, FloStorage>,
+    candidates: HashMap<FloID, &'a Flo>,
+    /// The admin entries of a candidate already verified.
+    verified: RefCell<HashMap<FloID, u32>>,
+    /// The admin entries of a candidate being verified, to stop cycles.
+    active: RefCell<HashMap<FloID, u32>>,
+}
+
+impl<'a> StorageResolver<'a> {
+    /// Only candidates extending the stored FloAuth, if any, are used.
+    fn new(stored: &'a HashMap<FloID, FloStorage>, candidates: &'a [Flo]) -> Self {
+        Self {
+            stored,
+            candidates: candidates
+                .iter()
+                .filter(|flo| flo.flo_type() == AuthHistory::FLO_TYPE && flo.verify_auth().is_ok())
+                .filter(|flo| {
+                    stored.get(&flo.flo_id()).map_or(true, |fs| {
+                        flo.admin_genesis == fs.flo.admin_genesis
+                            && flo.admin_updates.starts_with(&fs.flo.admin_updates)
+                    })
+                })
+                .map(|flo| (flo.flo_id(), flo))
+                .collect(),
+            verified: RefCell::new(HashMap::new()),
+            active: RefCell::new(HashMap::new()),
+        }
+    }
+
+    fn candidate_cond(&self, id: &FloID, version: u32) -> Option<ConditionLink> {
+        let flo = self.candidates.get(id)?;
+        let upto = flo.auth_admin_version(version)?;
+        if self.verified.borrow().get(id).is_some_and(|&v| v >= upto) {
+            return flo.auth_cond(version);
+        }
+        if self.active.borrow().get(id).is_some_and(|&m| upto >= m) {
+            return None;
+        }
+        let previous = self.active.borrow_mut().insert(id.clone(), upto);
+        let ok = flo.check_admin_entries(upto, self).is_ok();
+        match previous {
+            Some(m) => self.active.borrow_mut().insert(id.clone(), m),
+            None => self.active.borrow_mut().remove(id),
+        };
+        if !ok {
+            return None;
+        }
+        let mut verified = self.verified.borrow_mut();
+        let entry = verified.entry(id.clone()).or_insert(0);
+        *entry = (*entry).max(upto);
+        flo.auth_cond(version)
+    }
+}
+
+/// Evaluates a signature as if it used the latest stored version of each
+/// Auth: its signers must still be members.
+struct LatestAuths<'a> {
+    inner: &'a StorageResolver<'a>,
+    stored: &'a HashMap<FloID, FloStorage>,
+}
+
+impl AuthResolver for LatestAuths<'_> {
+    fn auth_cond(&self, id: &AuthID, version: u32) -> Option<ConditionLink> {
+        let latest = self
+            .stored
+            .get(&(**id).into())
+            .filter(|fs| fs.flo.flo_type() == AuthHistory::FLO_TYPE)
+            .map(|fs| fs.flo.writer().version);
+        self.inner
+            .auth_cond(id, latest.map_or(version, |l| l.max(version)))
+    }
+
+    fn badge_cond(&self, id: &BadgeID, version: u32) -> Option<ConditionLink> {
+        self.inner.badge_cond(id, version)
+    }
+}
+
+impl AuthResolver for StorageResolver<'_> {
+    fn auth_cond(&self, id: &AuthID, version: u32) -> Option<ConditionLink> {
+        let id: FloID = (**id).into();
+        self.stored
+            .get(&id)
+            .and_then(|fs| fs.flo.auth_cond(version))
+            .or_else(|| self.candidate_cond(&id, version))
+    }
+
+    /// A legacy Badge is only known at its current data version.
+    fn badge_cond(&self, id: &BadgeID, version: u32) -> Option<ConditionLink> {
+        let fs = self.stored.get(&(**id).into())?;
+        (fs.flo.flo_type() == BadgeCond::FLO_TYPE && fs.flo.data_version() == version)
+            .then(|| BadgeCond::from_flo(&fs.flo).ok())
+            .flatten()
+            .map(|b| b.cond().clone())
     }
 }
 
@@ -729,5 +883,278 @@ mod tests {
         assert!(!storage.upsert_flo(fork.flo().clone()));
         assert_eq!(Some(fw_a.flo().clone()), stored(&storage, &fw));
         Ok(())
+    }
+
+    mod auths {
+        use flcrypto::{
+            access::{Condition, ConditionLink},
+            signer::{Signer, SignerTrait},
+            signer_ed25519::SignerEd25519,
+        };
+
+        use super::*;
+        use crate::flo::{
+            auth::{AuthWriter, FloAuth},
+            flo::{Conditions, FloData, FloWrapper, Signed, Writer, WriterProof},
+        };
+
+        struct Key(Signer);
+
+        impl Key {
+            fn new() -> Self {
+                Self(SignerEd25519::new())
+            }
+            fn cond(&self) -> Condition {
+                Condition::Verifier(self.0.verifier())
+            }
+            fn link(&self) -> ConditionLink {
+                self.cond().to_link()
+            }
+        }
+
+        /// A FloAuth at version 1, with `update` and `open`.
+        fn auth(rid: &RealmID, update: ConditionLink, open: ConditionLink) -> FloAuth {
+            let (fa, k) = FloAuth::genesis(rid.clone());
+            fa.set(Condition::Verifier(k.verifier()), update, open, &[&k])
+                .unwrap()
+        }
+
+        fn as_auth(fa: &FloAuth, inner: Condition) -> Condition {
+            Condition::Auth(fa.auth_id(), fa.auth_version(), Box::new(inner))
+        }
+
+        /// A Flo written by the Auth.
+        fn target(rid: &RealmID, fa: &FloAuth) -> FloWrapper<String> {
+            FloWrapper::from_type_conds(
+                rid.clone(),
+                FloConfig::new(Cuckoo::None),
+                ConditionLink::Fail,
+                ConditionLink::Auth(fa.auth_id()),
+                "zero".to_string(),
+            )
+            .unwrap()
+        }
+
+        fn write(fw: &FloWrapper<String>, cond: Condition, key: &Key, data: &str) -> Flo {
+            fw.edit_data_signers(cond, |d| *d = data.into(), &[&key.0])
+                .unwrap()
+                .flo()
+                .clone()
+        }
+
+        #[test]
+        fn forged_auth_signature() -> anyhow::Result<()> {
+            let (mut storage, rid) = storage_with_realm()?;
+            let (admin, member, attacker) = (Key::new(), Key::new(), Key::new());
+            let fa = auth(&rid, admin.link(), member.link());
+            assert!(storage.upsert_flo(fa.flo().clone()));
+            let fw = target(&rid, &fa);
+            assert!(storage.upsert_flo(fw.flo().clone()));
+
+            let forged = write(&fw, as_auth(&fa, attacker.cond()), &attacker, "forged");
+            assert!(!storage.upsert_flo(forged));
+            let genuine = write(&fw, as_auth(&fa, member.cond()), &member, "one");
+            assert!(storage.upsert_flo(genuine));
+            Ok(())
+        }
+
+        #[test]
+        fn keep_old_block_new() -> anyhow::Result<()> {
+            let (mut storage, rid) = storage_with_realm()?;
+            let (admin, old, new) = (Key::new(), Key::new(), Key::new());
+            let fa1 = auth(&rid, admin.link(), old.link());
+            let fw = target(&rid, &fa1);
+            let by_old = write(&fw, as_auth(&fa1, old.cond()), &old, "one");
+            assert!(storage.upsert_flo(fa1.flo().clone()));
+            assert!(storage.upsert_flo(by_old.clone()));
+
+            let fa2 = fa1.set_open(admin.cond(), new.link(), &[&admin.0])?;
+            assert!(storage.upsert_flo(fa2.flo().clone()));
+
+            // A new write by the removed member is refused.
+            let fw_one: FloWrapper<String> = by_old.clone().try_into()?;
+            let stale = write(&fw_one, as_auth(&fa1, old.cond()), &old, "two");
+            assert!(!storage.upsert_flo(stale));
+            let fresh = write(&fw_one, as_auth(&fa2, new.cond()), &new, "two");
+            assert!(storage.upsert_flo(fresh));
+
+            // A node seeing the old write for the first time keeps it.
+            let mut fresh_node = storage.clone();
+            fresh_node.remove_entry(&by_old.flo_id());
+            assert!(fresh_node.upsert_flo(by_old));
+            Ok(())
+        }
+
+        #[test]
+        fn missing_auth_as_candidate() -> anyhow::Result<()> {
+            let (mut storage, rid) = storage_with_realm()?;
+            let (admin, member) = (Key::new(), Key::new());
+            let fa = auth(&rid, admin.link(), member.link());
+            let fw = target(&rid, &fa);
+            let one = write(&fw, as_auth(&fa, member.cond()), &member, "one");
+            assert!(!storage.upsert_flo(one.clone()));
+            assert!(storage.upsert_flo_with(one, &[fa.flo().clone()]));
+            Ok(())
+        }
+
+        #[test]
+        fn auths_governing_each_other() -> anyhow::Result<()> {
+            let (mut storage, rid) = storage_with_realm()?;
+            let (a, b, a2, b2) = (Key::new(), Key::new(), Key::new(), Key::new());
+            let (x, kx) = FloAuth::genesis(rid.clone());
+            let (y, ky) = FloAuth::genesis(rid.clone());
+            let link_x = ConditionLink::Auth(x.auth_id());
+            let link_y = ConditionLink::Auth(y.auth_id());
+            let x = x.set(
+                Condition::Verifier(kx.verifier()),
+                link_y.clone(),
+                a.link(),
+                &[&kx],
+            )?;
+            let y = y.set(
+                Condition::Verifier(ky.verifier()),
+                link_x.clone(),
+                b.link(),
+                &[&ky],
+            )?;
+            // X changes through Y, then Y changes through the new X.
+            let x = x.set_open(as_auth(&y, b.cond()), a2.link(), &[&b.0])?;
+            let y = y.set_open(as_auth(&x, a2.cond()), b2.link(), &[&a2.0])?;
+
+            assert!(!storage.upsert_flo(x.flo().clone()), "Y is missing");
+            let both = [x.flo().clone(), y.flo().clone()];
+            assert!(storage.upsert_flo_with(x.flo().clone(), &both));
+            assert!(storage.upsert_flo_with(y.flo().clone(), &both));
+            Ok(())
+        }
+
+        /// datahog's default: `update = Auth(self)`, on a node holding the
+        /// Auth and on a fresh node.
+        #[test]
+        fn self_governed_auth() -> anyhow::Result<()> {
+            let (mut storage, rid) = storage_with_realm()?;
+            let (m1, m2, m3) = (Key::new(), Key::new(), Key::new());
+            let (x, k) = FloAuth::genesis(rid.clone());
+            let self_link = ConditionLink::Auth(x.auth_id());
+            let x1 = x.set(
+                Condition::Verifier(k.verifier()),
+                self_link,
+                m1.link(),
+                &[&k],
+            )?;
+            assert!(storage.upsert_flo(x1.flo().clone()));
+
+            let x1u = x1.set_update(
+                as_auth(&x1, m1.cond()),
+                ConditionLink::Auth(x1.auth_id()),
+                &[&m1.0],
+            )?;
+            let x2 = x1u.set_open(as_auth(&x1u, m1.cond()), m2.link(), &[&m1.0])?;
+            assert!(storage.upsert_flo(x2.flo().clone()), "node holding X v1");
+            let x3 = x2.set_open(as_auth(&x2, m2.cond()), m3.link(), &[&m2.0])?;
+            assert!(storage.upsert_flo(x3.flo().clone()));
+
+            let mut fresh = storage.clone();
+            fresh.remove_entry(&x3.flo_id());
+            assert!(fresh.upsert_flo(x3.flo().clone()), "fresh node");
+            Ok(())
+        }
+
+        /// A forged copy of a FloAuth claiming a higher version must not block
+        /// writes through the genuine one.
+        #[test]
+        fn forged_candidate_version() -> anyhow::Result<()> {
+            let (mut storage, rid) = storage_with_realm()?;
+            let (admin, member, attacker) = (Key::new(), Key::new(), Key::new());
+            let (x, k) = FloAuth::genesis(rid.clone());
+            let x1 = x.set(
+                Condition::Verifier(k.verifier()),
+                admin.link(),
+                member.link(),
+                &[&k],
+            )?;
+            assert!(storage.upsert_flo(x1.flo().clone()));
+            let fw = target(&rid, &x1);
+            assert!(storage.upsert_flo(fw.flo().clone()));
+
+            // The attacker copies X and adds an unsigned admin entry with a
+            // consistent commitment, claiming version 2.
+            let mut history = x1.cache().clone();
+            history.0.push(AuthWriter {
+                admin_version: x1.flo().writer_admin_version(),
+                cond: x1.open().clone(),
+            });
+            let data = history.to_flo_data();
+            let mut fake = x1.flo().clone();
+            fake.admin_updates.push(Signed {
+                value: Conditions {
+                    admin: attacker.link(),
+                    write: Flo::write_commitment(
+                        2,
+                        &attacker.link(),
+                        &Flo::hash_data(AuthHistory::FLO_TYPE, &data),
+                    ),
+                },
+                signature: flcrypto::access::ConditionSignature::empty(),
+            });
+            fake.writer = Writer {
+                version: 2,
+                cond: attacker.link(),
+                proof: WriterProof::Committed,
+            };
+            fake.data = FloData::Initial(data);
+            assert!(fake.verify_auth().is_ok(), "passes the structural check");
+            assert!(fake.verify().is_err());
+
+            let genuine = write(&fw, as_auth(&x1, member.cond()), &member, "one");
+            assert!(storage.upsert_flo_with(genuine, &[fake]));
+            Ok(())
+        }
+
+        /// X changed through Y v1 arrives after Y moved to v2: the signer is
+        /// still a member of Y, so the update is kept.
+        #[test]
+        fn mutual_auths_out_of_order() -> anyhow::Result<()> {
+            let (mut storage, rid) = storage_with_realm()?;
+            let (a, b, a2, b2) = (Key::new(), Key::new(), Key::new(), Key::new());
+            let (x, kx) = FloAuth::genesis(rid.clone());
+            let (y, ky) = FloAuth::genesis(rid.clone());
+            let x1 = x.set(
+                Condition::Verifier(kx.verifier()),
+                ConditionLink::Auth(y.auth_id()),
+                a.link(),
+                &[&kx],
+            )?;
+            let y1 = y.set(
+                Condition::Verifier(ky.verifier()),
+                ConditionLink::Auth(x.auth_id()),
+                ConditionLink::NofT(1, vec![b.link(), b2.link()]),
+                &[&ky],
+            )?;
+            assert!(storage.upsert_flo(x1.flo().clone()));
+            assert!(storage.upsert_flo(y1.flo().clone()));
+
+            // X v2 is signed through Y v1, then Y moves to v2, keeping b.
+            let x2 = x1.set_open(as_auth(&y1, b.cond()), a2.link(), &[&b.0])?;
+            let y2 = y1.set_open(as_auth(&x2, a2.cond()), b.link(), &[&a2.0])?;
+            assert!(storage.upsert_flo_with(y2.flo().clone(), &[x2.flo().clone()]));
+            assert!(storage.upsert_flo(x2.flo().clone()), "b is still in Y");
+
+            // A member removed from Y v2 can't sign a new X update with Y v1.
+            let removed = x2.set_open(as_auth(&y1, b2.cond()), b2.link(), &[&b2.0])?;
+            assert!(!storage.upsert_flo(removed.flo().clone()));
+            Ok(())
+        }
+
+        #[test]
+        fn auths_are_not_evicted() -> anyhow::Result<()> {
+            let (mut storage, rid) = storage_with_realm()?;
+            let key = Key::new();
+            let fa = auth(&rid, key.link(), key.link());
+            assert!(storage.upsert_flo(fa.flo().clone()));
+            assert!(!storage.remove_furthest());
+            assert!(storage.flos.contains_key(&fa.flo_id()));
+            Ok(())
+        }
     }
 }

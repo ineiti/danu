@@ -19,6 +19,7 @@ use tokio::{
 use crate::{
     dht_router::broker::BrokerDHTRouter,
     flo::{
+        auth::AuthHistory,
         crypto::{BadgeCond, FloVerifier},
         flo::{Flo, FloContent, FloError, FloID, FloWrapper, UpdateAdminSign, UpdateWriterSign},
         realm::{GlobalID, RealmID},
@@ -277,6 +278,24 @@ impl DHTStorage {
                     )
                 } else {
                     Condition::NotAvailable
+                };
+                guard.leave();
+                cond
+            }
+            ConditionLink::Auth(id) => {
+                if !guard.enter(id) {
+                    return Condition::NotAvailable;
+                }
+                let cond = match self
+                    .get_flo::<AuthHistory>(&rid.global_id((**id).into()))
+                    .await
+                {
+                    Ok(fa) => Condition::Auth(
+                        id.clone(),
+                        fa.auth_version(),
+                        Box::new(self.convert_guarded(fa.open(), rid, guard).await),
+                    ),
+                    Err(_) => Condition::NotAvailable,
                 };
                 guard.leave();
                 cond

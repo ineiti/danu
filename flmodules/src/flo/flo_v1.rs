@@ -2,13 +2,16 @@
 //! digests needed to verify a converted Flo.
 //! See [Converting a FloV1](super::flo#converting-a-flov1).
 
+use std::collections::{BTreeMap, HashMap};
+
 use bytes::Bytes;
 use flarch::nodeids::U256;
 use serde::{Deserialize, Serialize};
 use serde_with::{hex::Hex, serde_as};
 
 use flcrypto::{
-    access::{ConditionLink, ConditionSignature},
+    access::{Condition, ConditionLink, ConditionSignature},
+    signer::{KeyPairID, Signature, VerifierTrait},
     tofrombytes::ToFromBytes,
 };
 
@@ -28,11 +31,42 @@ pub(crate) struct FloConfigV1 {
     pub(crate) force_id: Option<U256>,
 }
 
+/// The V1 shape of a signature: it carried the resolved condition. Never
+/// change it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct ConditionSignatureV1 {
+    pub(crate) condition: Condition,
+    pub(crate) signatures: HashMap<KeyPairID, Signature>,
+}
+
+/// Keeps the signatures, with the public keys and Badge versions taken from
+/// the embedded condition. A signature without its public key is dropped, as
+/// it can't be verified.
+impl From<ConditionSignatureV1> for ConditionSignature {
+    fn from(old: ConditionSignatureV1) -> Self {
+        let mut sig = ConditionSignature::empty();
+        let verifiers: HashMap<KeyPairID, _> = old
+            .condition
+            .verifiers()
+            .into_iter()
+            .map(|v| (v.get_id(), v))
+            .collect();
+        sig.signatures = old
+            .signatures
+            .into_iter()
+            .filter_map(|(id, s)| verifiers.get(&id).map(|v| (id, (v.clone(), s))))
+            .collect::<BTreeMap<_, _>>();
+        old.condition
+            .collect_versions(&mut sig.auths, &mut sig.badges);
+        sig
+    }
+}
+
 /// One version of the V1 condition.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct CondVersionV1 {
     pub(crate) cond: ConditionLink,
-    pub(crate) signatures: ConditionSignature,
+    pub(crate) signatures: ConditionSignatureV1,
 }
 
 /// The FloV1 as it was serialized. The order of the fields must never change,
@@ -46,7 +80,7 @@ pub(crate) struct FloV1 {
     #[serde_as(as = "Hex")]
     pub(crate) data: Bytes,
     pub(crate) data_version: u32,
-    pub(crate) data_signature: ConditionSignature,
+    pub(crate) data_signature: ConditionSignatureV1,
     pub(crate) nonce: U256,
     pub(crate) cond_genesis: CondVersionV1,
     pub(crate) cond_update: Vec<CondVersionV1>,
