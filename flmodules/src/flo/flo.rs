@@ -66,6 +66,9 @@
 //!
 //! `Signature` is a `ConditionSignature`: the signatures with the public key
 //! of each signer, and the version of each Auth used. It holds no condition.
+//! Each key signs the digest together with these versions,
+//! `H("flcrypto::ConditionSignature", digest, auths, badges)`, so nobody else
+//! can change them. Only the V1 parts of a converted Flo sign the plain digest.
 //! "Signed by `X`" means the signatures fulfill the stored condition `X` for
 //! the digest. An `Auth(id)` in `X` is replaced by the write condition of the
 //! FloAuth `id` at the version named in the signature, which storage looks up
@@ -1045,7 +1048,7 @@ impl Flo {
                     }
                     _ => {
                         let digests = FloV1::digest_data(&flo_id, data, *version, admin_len);
-                        Self::check_signature(
+                        Self::check_signature_v1(
                             signature,
                             &self.writer.cond,
                             &digests,
@@ -1085,17 +1088,19 @@ impl Flo {
         let mut admin = &self.admin_genesis.admin;
         for (idx, entry) in self.admin_updates.iter().take(upto as usize).enumerate() {
             let i = idx as u32 + 1;
-            let digest = if admin_len.is_some_and(|len| i <= len) {
+            let resolver = pick(Part::Admin(i));
+            if admin_len.is_some_and(|len| i <= len) {
                 if entry.value.write != U256::zero() {
                     return Err(
                         FloError::Invalid("V1 admin update with write commitment".into()).into(),
                     );
                 }
-                FloV1::digest_cond_update(&flo_id, i, &entry.value.admin)
+                let digest = FloV1::digest_cond_update(&flo_id, i, &entry.value.admin);
+                Self::check_signature_v1(&entry.signature, admin, &[digest], resolver)?;
             } else {
-                Self::digest_admin(&flo_id, i, &entry.value)
-            };
-            Self::check_signature(&entry.signature, admin, &[digest], pick(Part::Admin(i)))?;
+                let digest = Self::digest_admin(&flo_id, i, &entry.value);
+                Self::check_signature(&entry.signature, admin, &[digest], resolver)?;
+            }
             admin = &entry.value.admin;
         }
         Ok(())
@@ -1226,21 +1231,31 @@ impl Flo {
         Ok(())
     }
 
-    /// Checks that `signature` has `cond` as condition and verifies one of the
-    /// `digests`.
+    /// Checks that `signature` fulfills `cond` for one of the `digests`.
     fn check_signature(
         signature: &ConditionSignature,
         cond: &ConditionLink,
         digests: &[U256],
         resolver: &dyn AuthResolver,
     ) -> anyhow::Result<()> {
-        if digests
+        let ok = digests.iter().any(|d| signature.verify(cond, d, resolver));
+        ok.then_some(())
+            .ok_or(SignerError::SignatureMessageMismatch.into())
+    }
+
+    /// Like `check_signature`, for the V1 parts: their signatures don't sign
+    /// the versions.
+    fn check_signature_v1(
+        signature: &ConditionSignature,
+        cond: &ConditionLink,
+        digests: &[U256],
+        resolver: &dyn AuthResolver,
+    ) -> anyhow::Result<()> {
+        let ok = digests
             .iter()
-            .any(|digest| signature.verify(cond, digest, resolver))
-        {
-            return Ok(());
-        }
-        Err(SignerError::SignatureMessageMismatch.into())
+            .any(|d| signature.verify_v1(cond, d, resolver));
+        ok.then_some(())
+            .ok_or(SignerError::SignatureMessageMismatch.into())
     }
 
     fn digest_data(id: &FloID, writer: u32, data_version: u32, data_hash: &U256) -> U256 {
@@ -1674,6 +1689,18 @@ mod tests {
         let forged =
             fw.edit_data_signers(as_auth(&attacker), |d| *d = "one".into(), &attacker.s())?;
         assert!(forged.flo().verify_with(&resolver).is_err());
+
+        // The Auth version is signed: both versions accept `w`, but the
+        // version can't be changed afterwards.
+        let fa2 = fa.set_open(a.cond(), w.link(), &a.s())?;
+        let resolver = OneAuth(fa2.flo().clone());
+        fw1.flo().verify_with(&resolver)?;
+        let mut relabeled = fw1.flo().clone();
+        let FloData::Written { signature, .. } = &mut relabeled.data else {
+            panic!("not written");
+        };
+        signature.auths.insert(fa.auth_id(), 2);
+        assert!(relabeled.verify_with(&resolver).is_err());
         Ok(())
     }
 

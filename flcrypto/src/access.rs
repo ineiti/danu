@@ -525,9 +525,28 @@ impl ConditionSignature {
                 return Err(SignerError::NoSuchSigner.into());
             }
         }
+        let message = self.message(digest);
         self.signatures
-            .insert(sig.get_id(), (sig.verifier(), sig.sign(&digest.bytes())?));
+            .insert(sig.get_id(), (sig.verifier(), sig.sign(&message.bytes())?));
         Ok(())
+    }
+
+    /// What the keys sign: the `digest` and the Auth and Badge versions, so
+    /// the versions can't be changed without the signers.
+    pub fn message(&self, digest: &U256) -> U256 {
+        fn encode<K: AsRef<[u8]>>(versions: &BTreeMap<K, u32>) -> Vec<u8> {
+            let mut out = (versions.len() as u32).to_le_bytes().to_vec();
+            for (id, version) in versions {
+                out.extend_from_slice(id.as_ref());
+                out.extend_from_slice(&version.to_le_bytes());
+            }
+            out
+        }
+        let (auths, badges) = (encode(&self.auths), encode(&self.badges));
+        U256::hash_domain_parts(
+            "flcrypto::ConditionSignature",
+            &[&digest.bytes(), &auths, &badges],
+        )
     }
 
     pub fn signers_digest(&mut self, signers: &[&Signer], digest: &U256) -> anyhow::Result<()> {
@@ -541,6 +560,22 @@ impl ConditionSignature {
     /// Badges are looked up with `resolver` at the versions stored in this
     /// signature.
     pub fn verify(&self, link: &ConditionLink, digest: &U256, resolver: &dyn AuthResolver) -> bool {
+        self.verify_link(
+            link,
+            &self.message(digest),
+            resolver,
+            &mut BadgeGuard::new(),
+        )
+    }
+
+    /// Like `verify`, for signatures converted from V1: the keys signed only
+    /// the `digest`.
+    pub fn verify_v1(
+        &self,
+        link: &ConditionLink,
+        digest: &U256,
+        resolver: &dyn AuthResolver,
+    ) -> bool {
         self.verify_link(link, digest, resolver, &mut BadgeGuard::new())
     }
 
@@ -728,6 +763,44 @@ mod tests {
         // Version 0 is the throwaway genesis key.
         assert!(!as_auth(0, &member).verify(&link, &digest, &auths));
         assert!(!as_auth(1, &member).verify(&link, &digest, &NoAuths));
+    }
+
+    #[test]
+    fn versions_are_signed() {
+        let (member, member_link) = signer();
+        let id = AuthID::rnd();
+        let link = ConditionLink::Auth(id.clone());
+        let digest = U256::rnd();
+        let mut auths = Auths::default();
+        auths.0.insert((id.clone(), 1), member_link.clone());
+        auths.0.insert((id.clone(), 2), member_link.clone());
+        let cond = Condition::Auth(
+            id.clone(),
+            1,
+            Box::new(Condition::Verifier(member.verifier())),
+        );
+
+        let mut sig = signed(cond.clone(), &[&member], &digest);
+        assert!(sig.verify(&link, &digest, &auths));
+        sig.auths.insert(id.clone(), 2);
+        assert!(!sig.verify(&link, &digest, &auths), "changed Auth version");
+
+        let mut sig = signed(cond, &[&member], &digest);
+        sig.badges.insert(BadgeID::rnd(), 1);
+        assert!(!sig.verify(&link, &digest, &auths), "added Badge version");
+    }
+
+    #[test]
+    fn v1_signs_the_digest() {
+        let (s, link) = signer();
+        let digest = U256::rnd();
+        let id = BadgeID::rnd();
+        let mut sig = ConditionSignature::empty();
+        sig.badges.insert(id, 1);
+        sig.signatures
+            .insert(s.get_id(), (s.verifier(), s.sign(&digest.bytes()).unwrap()));
+        assert!(sig.verify_v1(&link, &digest, &NoAuths));
+        assert!(!sig.verify(&link, &digest, &NoAuths));
     }
 
     #[test]

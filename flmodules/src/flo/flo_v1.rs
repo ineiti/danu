@@ -351,12 +351,15 @@ pub(crate) mod test {
             panic!("not V1 data");
         };
         let digest = FloV1::digest_data(&flo.flo_id(), &data, version, 1)[1];
-        let mut signature = ConditionSignature::new(cond(&f.signers[1]));
-        signature.sign_digest(&f.signers[1], &digest)?;
+        let signer = &f.signers[1];
+        let signature = ConditionSignatureV1 {
+            condition: cond(signer),
+            signatures: HashMap::from([(signer.get_id(), signer.sign(&digest.bytes())?)]),
+        };
         flo.data = FloData::V1 {
             version,
             data,
-            signature,
+            signature: signature.into(),
         };
         flo.verify()?;
         Ok(())
