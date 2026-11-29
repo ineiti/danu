@@ -17,7 +17,7 @@ use thiserror::Error;
 use crate::{
     dht_router::kademlia::KNode,
     flo::{
-        auth::AuthHistory,
+        auth::AuthData,
         crypto::BadgeCond,
         flo::{Flo, FloContent, FloID, FloRevision},
         realm::{FloRealm, RealmID},
@@ -389,7 +389,7 @@ impl RealmStorage {
             && self
                 .flos
                 .get(id)
-                .is_some_and(|fs| fs.flo.flo_type() != AuthHistory::FLO_TYPE)
+                .is_some_and(|fs| fs.flo.flo_type() != AuthData::FLO_TYPE)
     }
 
     /// Removes the furthest Flo which can be evicted. Returns false if there
@@ -451,7 +451,7 @@ impl<'a> StorageResolver<'a> {
             stored,
             candidates: candidates
                 .iter()
-                .filter(|flo| flo.flo_type() == AuthHistory::FLO_TYPE && flo.verify_auth().is_ok())
+                .filter(|flo| flo.flo_type() == AuthData::FLO_TYPE && flo.verify_auth().is_ok())
                 .filter(|flo| {
                     stored.get(&flo.flo_id()).map_or(true, |fs| {
                         flo.admin_genesis == fs.flo.admin_genesis
@@ -502,7 +502,7 @@ impl AuthResolver for LatestAuths<'_> {
         let latest = self
             .stored
             .get(&(**id).into())
-            .filter(|fs| fs.flo.flo_type() == AuthHistory::FLO_TYPE)
+            .filter(|fs| fs.flo.flo_type() == AuthData::FLO_TYPE)
             .map(|fs| fs.flo.writer().version);
         self.inner
             .auth_cond(id, latest.map_or(version, |l| l.max(version)))
@@ -915,7 +915,7 @@ mod tests {
         /// A FloAuth at version 1, with `update` and `open`.
         fn auth(rid: &RealmID, update: ConditionLink, open: ConditionLink) -> FloAuth {
             let (fa, k) = FloAuth::genesis(rid.clone());
-            fa.set(Condition::Verifier(k.verifier()), update, open, &[&k])
+            fa.set(Condition::Verifier(k.verifier()), update, open, None, &[&k])
                 .unwrap()
         }
 
@@ -955,6 +955,71 @@ mod tests {
             assert!(!storage.upsert_flo(forged));
             let genuine = write(&fw, as_auth(&fa, member.cond()), &member, "one");
             assert!(storage.upsert_flo(genuine));
+            Ok(())
+        }
+
+        /// An Auth governed by itself, with only a password: the sealed key
+        /// signs as the Auth, and changes the password.
+        #[test]
+        fn password_signs_as_auth() -> anyhow::Result<()> {
+            use crate::flo::crypto::{
+                account::AccountSecrets,
+                keys::{AccountKeys, FloKeys},
+            };
+            use flcrypto::{
+                encryptor::{DecryptorTrait, Encryptor},
+                encryptor_argon::{Argon2KdfParams, DecryptorArgon},
+            };
+            let password = |pw: &str| -> Encryptor {
+                DecryptorArgon::new_random(pw, Argon2KdfParams::testing())
+                    .unwrap()
+                    .0
+                    .encryptor()
+            };
+            let (mut storage, rid) = storage_with_realm()?;
+            let secrets = AccountSecrets::mint(true);
+            let p = ConditionLink::Verifier(secrets.signers[0].get_id());
+            let (fa, k) = FloAuth::genesis(rid.clone());
+            let update = ConditionLink::Auth(fa.auth_id());
+            let keys = FloKeys::create(
+                rid.clone(),
+                update.clone(),
+                AccountKeys::seal(&secrets, vec![password("pw")])?,
+            )?;
+            let fa = fa.set(
+                Condition::Verifier(k.verifier()),
+                update,
+                p,
+                Some(&keys),
+                &[&k],
+            )?;
+            let fw = target(&rid, &fa);
+            for flo in [fa.flo(), keys.flo(), fw.flo()] {
+                assert!(storage.upsert_flo(flo.clone()));
+            }
+
+            // Login: from the stored Flos and the password.
+            let stored = |id: &FloID| storage.get_flo_cuckoo(id).unwrap().0;
+            let fa: FloAuth = stored(&fa.flo_id()).try_into()?;
+            let keys: FloKeys = stored(fa.keys().unwrap()).try_into()?;
+            fa.check_keys(&keys)?;
+            let signer = Key(keys.cache().open_password("pw")?.signers.remove(0));
+            let cond = as_auth(&fa, signer.cond());
+            assert!(storage.upsert_flo(write(&fw, cond.clone(), &signer, "one")));
+
+            let new = AccountKeys::seal(&secrets, vec![password("new")])?;
+            let evil = Key::new();
+            let forged = keys.edit_data_signers(
+                as_auth(&fa, evil.cond()),
+                |d| *d = new.clone(),
+                &[&evil.0],
+            )?;
+            assert!(!storage.upsert_flo(forged.flo().clone()));
+            let keys = keys.edit_data_signers(cond, |d| *d = new.clone(), &[&signer.0])?;
+            assert!(storage.upsert_flo(keys.flo().clone()));
+            fa.check_keys(&keys)?;
+            assert!(keys.cache().open_password("pw").is_err());
+            keys.cache().open_password("new")?;
             Ok(())
         }
 
@@ -1009,12 +1074,14 @@ mod tests {
                 Condition::Verifier(kx.verifier()),
                 link_y.clone(),
                 a.link(),
+                None,
                 &[&kx],
             )?;
             let y = y.set(
                 Condition::Verifier(ky.verifier()),
                 link_x.clone(),
                 b.link(),
+                None,
                 &[&ky],
             )?;
             // X changes through Y, then Y changes through the new X.
@@ -1040,6 +1107,7 @@ mod tests {
                 Condition::Verifier(k.verifier()),
                 self_link,
                 m1.link(),
+                None,
                 &[&k],
             )?;
             assert!(storage.upsert_flo(x1.flo().clone()));
@@ -1071,6 +1139,7 @@ mod tests {
                 Condition::Verifier(k.verifier()),
                 admin.link(),
                 member.link(),
+                None,
                 &[&k],
             )?;
             assert!(storage.upsert_flo(x1.flo().clone()));
@@ -1080,9 +1149,10 @@ mod tests {
             // The attacker copies X and adds an unsigned admin entry with a
             // consistent commitment, claiming version 2.
             let mut history = x1.cache().clone();
-            history.0.push(AuthWriter {
+            history.history.push(AuthWriter {
                 admin_version: x1.flo().writer_admin_version(),
                 cond: x1.open().clone(),
+                keys: None,
             });
             let data = history.to_flo_data();
             let mut fake = x1.flo().clone();
@@ -1092,7 +1162,7 @@ mod tests {
                     write: Flo::write_commitment(
                         2,
                         &attacker.link(),
-                        &Flo::hash_data(AuthHistory::FLO_TYPE, &data),
+                        &Flo::hash_data(AuthData::FLO_TYPE, &data),
                     ),
                 },
                 signature: flcrypto::access::ConditionSignature::empty(),
@@ -1123,12 +1193,14 @@ mod tests {
                 Condition::Verifier(kx.verifier()),
                 ConditionLink::Auth(y.auth_id()),
                 a.link(),
+                None,
                 &[&kx],
             )?;
             let y1 = y.set(
                 Condition::Verifier(ky.verifier()),
                 ConditionLink::Auth(x.auth_id()),
                 ConditionLink::NofT(1, vec![b.link(), b2.link()]),
+                None,
                 &[&ky],
             )?;
             assert!(storage.upsert_flo(x1.flo().clone()));

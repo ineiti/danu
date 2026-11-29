@@ -257,6 +257,21 @@ impl Default for BadgeGuard {
 }
 
 impl ConditionLink {
+    /// Returns true if this link is fulfilled without any signature. Auths
+    /// and Badges aren't looked up.
+    pub fn needs_no_signature(&self) -> bool {
+        match self {
+            ConditionLink::Pass => true,
+            ConditionLink::NofT(t, links) => {
+                links.iter().filter(|l| l.needs_no_signature()).count() >= *t as usize
+            }
+            ConditionLink::Verifier(_)
+            | ConditionLink::Badge(_)
+            | ConditionLink::Auth(_)
+            | ConditionLink::Fail => false,
+        }
+    }
+
     /// Resolves this link for signing. `ga` returns the current version and
     /// write condition of an Auth.
     pub async fn to_condition<A, B, V>(&self, ga: &A, gb: &B, gv: &V) -> Condition
@@ -763,6 +778,19 @@ mod tests {
         // Version 0 is the throwaway genesis key.
         assert!(!as_auth(0, &member).verify(&link, &digest, &auths));
         assert!(!as_auth(1, &member).verify(&link, &digest, &NoAuths));
+    }
+
+    #[test]
+    fn needs_no_signature() {
+        use ConditionLink::*;
+        let (_, v) = signer();
+        assert!(Pass.needs_no_signature());
+        assert!(NofT(0, vec![v.clone()]).needs_no_signature());
+        assert!(NofT(1, vec![v.clone(), Pass]).needs_no_signature());
+        assert!(!NofT(2, vec![v.clone(), Pass]).needs_no_signature());
+        assert!(!v.needs_no_signature());
+        assert!(!Fail.needs_no_signature());
+        assert!(!Auth(AuthID::rnd()).needs_no_signature());
     }
 
     #[test]

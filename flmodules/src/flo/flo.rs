@@ -1059,7 +1059,7 @@ impl Flo {
             }
         }
 
-        if self.flo_type == super::auth::AuthHistory::FLO_TYPE {
+        if self.flo_type == super::auth::AuthData::FLO_TYPE {
             self.verify_auth()?;
         }
 
@@ -1669,7 +1669,13 @@ mod tests {
         use crate::flo::auth::FloAuth;
         let (a, w, attacker) = (Actor::new(), Actor::new(), Actor::new());
         let (fa, k) = FloAuth::genesis(RealmID::rnd());
-        let fa = fa.set(Condition::Verifier(k.verifier()), a.link(), w.link(), &[&k])?;
+        let fa = fa.set(
+            Condition::Verifier(k.verifier()),
+            a.link(),
+            w.link(),
+            None,
+            &[&k],
+        )?;
         let resolver = OneAuth(fa.flo().clone());
         let as_auth = |actor: &Actor| {
             Condition::Auth(fa.auth_id(), fa.auth_version(), Box::new(actor.cond()))

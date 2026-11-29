@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     dht_router::broker::{DHTRouterIn, DHTRouterOut},
     flo::{
-        auth::AuthHistory,
+        auth::AuthData,
         flo::{Flo, FloContent, FloID},
         realm::{FloRealm, GlobalID, RealmID},
     },
@@ -401,7 +401,7 @@ impl Messages {
             new_flo = realm.upsert_flo_with(flo.clone(), pending);
             if new_flo {
                 Self::retry_pending(realm, pending);
-            } else if flo.flo_type() == AuthHistory::FLO_TYPE
+            } else if flo.flo_type() == AuthData::FLO_TYPE
                 && !realm.has_flo(&flo)
                 && !pending.iter().any(|p| p.flo_id() == flo.flo_id())
             {
@@ -710,12 +710,14 @@ mod tests {
             v(&kx),
             ConditionLink::Auth(y.auth_id()),
             v(&a).to_link(),
+            None,
             &[&kx],
         )?;
         let y = y.set(
             v(&ky),
             ConditionLink::Auth(x.auth_id()),
             v(&b).to_link(),
+            None,
             &[&ky],
         )?;
         let as_auth =

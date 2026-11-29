@@ -19,7 +19,7 @@ use tokio::{
 use crate::{
     dht_router::broker::BrokerDHTRouter,
     flo::{
-        auth::AuthHistory,
+        auth::AuthData,
         crypto::{BadgeCond, FloVerifier},
         flo::{Flo, FloContent, FloError, FloID, FloWrapper, UpdateAdminSign, UpdateWriterSign},
         realm::{GlobalID, RealmID},
@@ -287,7 +287,7 @@ impl DHTStorage {
                     return Condition::NotAvailable;
                 }
                 let cond = match self
-                    .get_flo::<AuthHistory>(&rid.global_id((**id).into()))
+                    .get_flo::<AuthData>(&rid.global_id((**id).into()))
                     .await
                 {
                     Ok(fa) => Condition::Auth(

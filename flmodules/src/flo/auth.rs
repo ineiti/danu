@@ -3,8 +3,10 @@
 //! - The write condition `W` is `open`: the members, who sign as the Auth.
 //! - The admin condition `A` is `update`: who may change `open` and `update`.
 //! - The writer version `vw` is the version of the Auth. It only grows.
-//! - The data is the [AuthHistory]: the past writers, so that signatures made
-//!   with an older version of the Auth can still be verified.
+//! - The data is the [AuthData]: the past writers, so that signatures made
+//!   with an older version of the Auth can still be verified, and the ID of
+//!   the [keys Flo](super::crypto::keys) of an Auth which reads or has a
+//!   password.
 //!
 //! `open` only changes with an admin update which commits the new writer
 //! together with the new history. Data written by `W` and writers signed by
@@ -25,27 +27,35 @@ use serde::{Deserialize, Serialize};
 use crate::dht_storage::core::{Cuckoo, FloConfig};
 
 use super::{
-    flo::{Flo, FloContent, FloError, FloWrapper, WriterProof},
+    crypto::keys::FloKeys,
+    flo::{Flo, FloContent, FloError, FloID, FloWrapper, WriterProof},
     realm::RealmID,
 };
 
-/// The writers of a FloAuth before the current one: entry `k` is the writer
-/// of version `k`.
+/// The data of a FloAuth, committed by the admin entry which set it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-pub struct AuthHistory(pub Vec<AuthWriter>);
+pub struct AuthData {
+    /// The writers before the current one: entry `k` is the writer of
+    /// version `k`.
+    pub history: Vec<AuthWriter>,
+    /// The keys Flo of the current version.
+    pub keys: Option<FloID>,
+}
 
-/// A past writer, with the admin version whose entry committed it.
+/// A past writer and keys Flo, with the admin version whose entry committed
+/// them.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct AuthWriter {
     pub admin_version: u32,
     pub cond: ConditionLink,
+    pub keys: Option<FloID>,
 }
 
-impl FloContent for AuthHistory {
+impl FloContent for AuthData {
     const FLO_TYPE: &'static str = "ican.li.danu.Auth";
 }
 
-pub type FloAuth = FloWrapper<AuthHistory>;
+pub type FloAuth = FloWrapper<AuthData>;
 
 impl FloAuth {
     /// A new FloAuth governed by the returned throwaway key `K`. Its ID is
@@ -59,7 +69,7 @@ impl FloAuth {
             FloConfig::nonce(Cuckoo::None, U256::zero()),
             link.clone(),
             link,
-            AuthHistory::default(),
+            AuthData::default(),
         )
         .expect("Creating a FloAuth");
         (fa, k)
@@ -84,25 +94,48 @@ impl FloAuth {
         self.flo().writer().version
     }
 
-    /// Sets `update` and `open` in one admin update. `admin` is the current
+    /// The keys Flo of this Auth. Use [FloAuth::check_keys] before trusting a
+    /// Flo with this ID.
+    pub fn keys(&self) -> Option<&FloID> {
+        self.cache().keys.as_ref()
+    }
+
+    /// Sets `update`, `open` and the keys Flo in one admin update. `admin` is
+    /// the current `update`. The keys Flo must be governed by the new
     /// `update`.
     pub fn set(
         &self,
         admin: Condition,
         update: ConditionLink,
         open: ConditionLink,
+        keys: Option<&FloKeys>,
         signers: &[&Signer],
     ) -> anyhow::Result<Self> {
-        let mut history = self.cache().clone();
-        history.0.push(AuthWriter {
+        if let Some(keys) = keys {
+            keys.check_governed_by(&self.flo().realm_id(), &update)?;
+        }
+        self.set_id(admin, update, open, keys.map(|k| k.flo_id()), signers)
+    }
+
+    fn set_id(
+        &self,
+        admin: Condition,
+        update: ConditionLink,
+        open: ConditionLink,
+        keys: Option<FloID>,
+        signers: &[&Signer],
+    ) -> anyhow::Result<Self> {
+        let mut data = self.cache().clone();
+        data.history.push(AuthWriter {
             admin_version: self.flo().writer_admin_version(),
             cond: self.open().clone(),
+            keys: std::mem::replace(&mut data.keys, keys),
         });
         let flo = self.flo().update_admin_writer_signers(
             admin,
             update,
             open,
-            history.to_flo_data(),
+            data.to_flo_data(),
             signers,
         )?;
         flo.try_into()
@@ -115,17 +148,42 @@ impl FloAuth {
         open: ConditionLink,
         signers: &[&Signer],
     ) -> anyhow::Result<Self> {
-        self.set(admin, self.update().clone(), open, signers)
+        let (update, keys) = (self.update().clone(), self.keys().cloned());
+        self.set_id(admin, update, open, keys, signers)
     }
 
-    /// Sets who may change this Auth. `admin` is the current `update`.
+    /// Sets the keys Flo. `admin` is the current `update`.
+    pub fn set_keys(
+        &self,
+        admin: Condition,
+        keys: Option<&FloKeys>,
+        signers: &[&Signer],
+    ) -> anyhow::Result<Self> {
+        let (update, open) = (self.update().clone(), self.open().clone());
+        self.set(admin, update, open, keys, signers)
+    }
+
+    /// Sets who may change this Auth. `admin` is the current `update`. An Auth
+    /// with keys needs new ones: use [FloAuth::set].
     pub fn set_update(
         &self,
         admin: Condition,
         update: ConditionLink,
         signers: &[&Signer],
     ) -> anyhow::Result<Self> {
+        if self.keys().is_some() {
+            return Err(FloError::Invalid("FloAuth: new update needs new keys".into()).into());
+        }
         self.update_admin_signers(admin, update, signers)
+    }
+
+    /// Checks that `keys` is the keys Flo of this Auth. Both must have been
+    /// accepted by the storage, which checks their signatures.
+    pub fn check_keys(&self, keys: &FloKeys) -> anyhow::Result<()> {
+        if self.keys() != Some(&keys.flo_id()) {
+            return Err(FloError::Invalid("FloAuth: not the keys of this Auth".into()).into());
+        }
+        keys.check_governed_by(&self.flo().realm_id(), self.update())
     }
 }
 
@@ -133,16 +191,16 @@ impl Flo {
     /// The write condition of this FloAuth at `version`. Only valid for a Flo
     /// which has been verified.
     pub fn auth_cond(&self, version: u32) -> Option<ConditionLink> {
-        if self.flo_type() != AuthHistory::FLO_TYPE {
+        if self.flo_type() != AuthData::FLO_TYPE {
             return None;
         }
         let current = self.writer().version;
         if version == current {
             return Some(self.cond().clone());
         }
-        AuthHistory::from_flo(self)
+        AuthData::from_flo(self)
             .ok()?
-            .0
+            .history
             .get(version as usize)
             .map(|w| w.cond.clone())
     }
@@ -159,15 +217,15 @@ impl Flo {
     /// The admin entry which committed the write condition of `version`: the
     /// admin chain up to it must be valid to trust that condition.
     pub fn auth_admin_version(&self, version: u32) -> Option<u32> {
-        if self.flo_type() != AuthHistory::FLO_TYPE {
+        if self.flo_type() != AuthData::FLO_TYPE {
             return None;
         }
         if version == self.writer().version {
             return Some(self.writer_admin_version());
         }
-        AuthHistory::from_flo(self)
+        AuthData::from_flo(self)
             .ok()?
-            .0
+            .history
             .get(version as usize)
             .map(|w| w.admin_version)
     }
@@ -183,16 +241,19 @@ impl Flo {
         if self.flo_data().version() != 0 {
             return invalid("data written by W");
         }
-        let history = AuthHistory::from_flo(self)?;
-        if history.0.len() != self.writer().version as usize {
+        let data = AuthData::from_flo(self)?;
+        if data.history.len() != self.writer().version as usize {
             return invalid("history doesn't match the version");
         }
-        for (k, entry) in history.0.iter().enumerate() {
-            let prefix = AuthHistory(history.0[..k].to_vec()).to_flo_data();
+        for (k, entry) in data.history.iter().enumerate() {
+            let past = AuthData {
+                history: data.history[..k].to_vec(),
+                keys: entry.keys.clone(),
+            };
             let commitment = Flo::write_commitment(
                 k as u32,
                 &entry.cond,
-                &Flo::hash_data(self.flo_type().as_str(), &prefix),
+                &Flo::hash_data(self.flo_type().as_str(), &past.to_flo_data()),
             );
             if self.write_commitment_at(entry.admin_version) != Some(commitment) {
                 return invalid("past writer not committed");
@@ -222,7 +283,7 @@ mod test {
         let (sa, ca, la) = key();
         let (sm, cm, lm) = key();
         let k_cond = Condition::Verifier(k.verifier());
-        let fa = fa.set(k_cond, la, lm, &[&k])?;
+        let fa = fa.set(k_cond, la, lm, None, &[&k])?;
         Ok((fa, (sa, ca), (sm, cm)))
     }
 
@@ -235,12 +296,15 @@ mod test {
         let (_, _, la) = key();
         let (_, _, lm) = key();
         let (other, oc, _) = key();
-        assert!(genesis.set(oc, la.clone(), lm.clone(), &[&other]).is_err());
+        assert!(genesis
+            .set(oc, la.clone(), lm.clone(), None, &[&other])
+            .is_err());
 
         let fa = genesis.set(
             Condition::Verifier(k.verifier()),
             la.clone(),
             lm.clone(),
+            None,
             &[&k],
         )?;
         fa.verify()?;
@@ -282,7 +346,7 @@ mod test {
         // A member can't write data.
         let written = fa
             .flo()
-            .update_data_signers(cm.clone(), AuthHistory::default(), &[&sm]);
+            .update_data_signers(cm.clone(), AuthData::default(), &[&sm]);
         assert!(written.map_or(true, |f| f.verify().is_err()));
         // A writer signed by the admin, without admin update, is refused.
         let (_, _, l2) = key();
@@ -298,7 +362,7 @@ mod test {
         let fa = fa.set_open(ca, l2, &[&sa])?;
         let mut flo = fa.flo().clone();
         let mut history = fa.cache().clone();
-        history.0[1].cond = ConditionLink::Pass;
+        history.history[1].cond = ConditionLink::Pass;
         flo.data = FloData::Initial(history.to_flo_data());
         assert!(flo.verify().is_err());
         Ok(())
