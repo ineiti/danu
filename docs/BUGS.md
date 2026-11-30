@@ -22,6 +22,14 @@ Other Flos reach the closest node through neighbour sync.
 
 ## Fixed
 
+### BUG-4: Flos from the network were returned without verifying them
+
+`Messages::msg_dest` in `flmodules/src/dht_storage/intern.rs` passed every received Flo on to
+the reader, even if the storage refused it. Any node could answer with a forged Flo.
+
+Fixed by returning the stored Flo, or the received one if it verifies. A refused Flo without
+a stored version isn't returned.
+
 ### BUG-1: Badge signatures didn't bind the Badge's condition
 
 A `ConditionSignature` carried its own copy of each Badge's condition, and verification

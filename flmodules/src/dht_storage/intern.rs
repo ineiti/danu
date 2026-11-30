@@ -259,11 +259,18 @@ impl Messages {
         match msg {
             MessageDest::FloValue(fc) => {
                 // log::info!("{} stores {:?}", self.config.our_id, flo.0);
-                self.store_flo(fc.0.clone());
+                let (flo, cuckoos) = fc;
+                let id = flo.global_id();
+                // A valid Flo might not fit in the storage.
+                let valid = self.verifies(&flo);
+                self.store_flo(flo.clone());
                 self.realms
-                    .get_mut(&fc.0.realm_id())
-                    .map(|realm| realm.store_cuckoo_ids(&fc.0.flo_id(), fc.1.clone()));
-                Some(DHTStorageOut::FloValue(fc).into())
+                    .get_mut(&flo.realm_id())
+                    .map(|realm| realm.store_cuckoo_ids(&flo.flo_id(), cuckoos.clone()));
+                // Never pass on a Flo which doesn't verify.
+                self.read_flo(&id)
+                    .or(valid.then_some((flo, cuckoos)))
+                    .map(|fc| DHTStorageOut::FloValue(fc).into())
             }
             MessageDest::UnknownFlo(key) => Some(DHTStorageOut::ValueMissing(key).into()),
             MessageDest::CookooIDs(gid, cids) => Some(DHTStorageOut::CuckooIDs(gid, cids).into()),
@@ -358,6 +365,13 @@ impl Messages {
         self.realms
             .get(id.realm_id())
             .and_then(|realm| realm.get_flo_cuckoo(id.flo_id()))
+    }
+
+    fn verifies(&self, flo: &Flo) -> bool {
+        let pending = self.pending_auths.get(&flo.realm_id());
+        self.realms
+            .get(&flo.realm_id())
+            .is_some_and(|realm| realm.accepts(flo, pending.map_or(&[], |p| p)))
     }
 
     fn store_flo(&mut self, flo: Flo) -> Vec<InternOut> {
@@ -669,6 +683,95 @@ mod tests {
             assert!(false, "Answer should be CuckooIDs");
         }
 
+        Ok(())
+    }
+
+    /// What a peer sends is only passed on if it verifies.
+    #[test]
+    fn network_value_is_verified() -> anyhow::Result<()> {
+        use crate::flo::{auth::FloAuth, flo::FloData};
+        use flcrypto::{access::ConditionLink, signer::SignerTrait};
+
+        let mut msg = Messages::new(
+            DataStorageTemp::new_box(),
+            DHTConfig::default(NodeID::rnd()),
+        );
+        let fr = FloRealm::from_type(
+            RealmID::rnd(),
+            Condition::Pass.to_link(),
+            Realm::new(
+                "root".into(),
+                RealmConfig {
+                    max_space: 100_000,
+                    max_flo_size: 10_000,
+                },
+            ),
+        )?;
+        msg.msg_dht_storage(DHTStorageIn::StoreFlo(fr.clone().into()));
+        let (fa0, k) = FloAuth::genesis(fr.realm_id());
+        let k_cond = Condition::Verifier(k.verifier());
+        let fa1 = fa0.set(
+            k_cond,
+            ConditionLink::Fail,
+            ConditionLink::Fail,
+            None,
+            &[&k],
+        )?;
+        let mut forged = fa1.flo().clone();
+        forged.writer.cond = ConditionLink::Pass;
+        let value = |flo: &Flo| (flo.clone(), vec![]);
+        let out = |flo: &Flo| InternOut::Storage(DHTStorageOut::FloValue(value(flo)));
+
+        // Not stored yet, and from an unknown realm.
+        assert!(msg
+            .msg_dest(MessageDest::FloValue(value(&forged)))
+            .is_empty());
+        let mut other = fa1.flo().clone();
+        other.realm = RealmID::rnd();
+        assert!(msg
+            .msg_dest(MessageDest::FloValue(value(&other)))
+            .is_empty());
+
+        let genuine = msg.msg_dest(MessageDest::FloValue(value(fa1.flo())));
+        assert_eq!(vec![out(fa1.flo())], genuine);
+        // With a stored version, the stored one is returned.
+        for flo in [&forged, fa0.flo()] {
+            let got = msg.msg_dest(MessageDest::FloValue(value(flo)));
+            assert_eq!(vec![out(fa1.flo())], got);
+        }
+
+        // Data can be tampered with, too.
+        let mut data = fa1.flo().clone();
+        data.data = FloData::Initial(fa0.flo().data().clone());
+        let got = msg.msg_dest(MessageDest::FloValue(value(&data)));
+        assert_eq!(vec![out(fa1.flo())], got);
+        Ok(())
+    }
+
+    /// A Flo which verifies but doesn't fit in the storage is passed on.
+    #[test]
+    fn network_value_without_space() -> anyhow::Result<()> {
+        let mut msg = Messages::new(
+            DataStorageTemp::new_box(),
+            DHTConfig::default(NodeID::rnd()),
+        );
+        let fr = FloRealm::from_type(
+            RealmID::rnd(),
+            Condition::Pass.to_link(),
+            Realm::new(
+                "root".into(),
+                RealmConfig {
+                    max_space: 1000,
+                    max_flo_size: 1000,
+                },
+            ),
+        )?;
+        msg.msg_dht_storage(DHTStorageIn::StoreFlo(fr.clone().into()));
+        let big: Flo = FloTesting::new(fr.realm_id(), &"x".repeat(2000)).into();
+        let fc = (big.clone(), vec![]);
+        let got = msg.msg_dest(MessageDest::FloValue(fc.clone()));
+        assert_eq!(vec![InternOut::Storage(DHTStorageOut::FloValue(fc))], got);
+        assert!(msg.read_flo(&big.global_id()).is_none());
         Ok(())
     }
 
