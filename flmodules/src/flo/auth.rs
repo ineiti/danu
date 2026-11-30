@@ -13,12 +13,12 @@
 //! `A` are refused, so members can't change the Auth.
 //!
 //! A new FloAuth is created with a throwaway key `K` as admin and writer,
-//! which fixes its [AuthID]. Its first update sets `update` and `open`, after
+//! which fixes its [FloAuthID]. Its first update sets `update` and `open`, after
 //! which `K` is forgotten. Version 0 is never accepted in a signature.
 
 use flarch::nodeids::U256;
 use flcrypto::{
-    access::{AuthID, Condition, ConditionLink},
+    access::{Condition, ConditionLink, FloAuthID},
     signer::{Signer, SignerTrait},
     signer_ed25519::SignerEd25519,
 };
@@ -63,19 +63,24 @@ impl FloAuth {
     /// then forget `K`.
     pub fn genesis(realm: RealmID) -> (Self, Signer) {
         let k = SignerEd25519::new();
+        (Self::genesis_key(realm, &k), k)
+    }
+
+    /// The FloAuth governed by the throwaway key `k`. Its ID only depends on
+    /// `k`.
+    pub fn genesis_key(realm: RealmID, k: &Signer) -> Self {
         let link = ConditionLink::Verifier(k.get_id());
-        let fa = FloWrapper::from_type_conds(
+        FloWrapper::from_type_conds(
             realm,
             FloConfig::nonce(Cuckoo::None, U256::zero()),
             link.clone(),
             link,
             AuthData::default(),
         )
-        .expect("Creating a FloAuth");
-        (fa, k)
+        .expect("Creating a FloAuth")
     }
 
-    pub fn auth_id(&self) -> AuthID {
+    pub fn auth_id(&self) -> FloAuthID {
         (*self.flo_id()).into()
     }
 
@@ -319,6 +324,14 @@ mod test {
         );
         assert_eq!(None, fa.flo().auth_cond(2));
         Ok(())
+    }
+
+    #[test]
+    fn genesis_key_fixes_the_id() {
+        let (fa, k) = FloAuth::genesis(RealmID::rnd());
+        let other = FloAuth::genesis_key(RealmID::rnd(), &k);
+        assert_eq!(fa.auth_id(), other.auth_id());
+        assert_ne!(fa.flo().realm_id(), other.flo().realm_id());
     }
 
     #[test]

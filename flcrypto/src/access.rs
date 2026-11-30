@@ -17,10 +17,11 @@ use super::signer::KeyPairID;
 #[wasm_data]
 pub struct BadgeID(U256);
 
-/// The ID of an Auth: the FloID of the FloAuth holding its conditions.
+/// The ID of an Auth: the FloID of the FloAuth holding its conditions. Its
+/// wasm class must not have the same name as the one of datahog's `AuthID`.
 #[derive(AsU256, Serialize, Deserialize, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[wasm_data]
-pub struct AuthID(U256);
+pub struct FloAuthID(U256);
 
 /// A ConditionLink is a boolean combination of verifiers and Auths
 /// which can verify a given signature.
@@ -43,7 +44,7 @@ pub enum ConditionLink {
     Pass,
     /// Whoever acts as the Auth: its write condition at the version named in
     /// the signature.
-    Auth(AuthID),
+    Auth(FloAuthID),
 }
 
 /// A Condition is a ConditionLink with all IDs replaced by their actual
@@ -59,7 +60,7 @@ pub enum Condition {
     Fail,
     Pass,
     /// An Auth at the given version, with its write condition at that version.
-    Auth(AuthID, u32, Box<Condition>),
+    Auth(FloAuthID, u32, Box<Condition>),
 }
 
 impl Display for Condition {
@@ -131,7 +132,7 @@ pub struct ConditionSignature {
     /// The signatures, with the public key of each signer.
     pub signatures: BTreeMap<KeyPairID, (Verifier, Signature)>,
     /// The version of each Auth used to sign.
-    pub auths: BTreeMap<AuthID, u32>,
+    pub auths: BTreeMap<FloAuthID, u32>,
     /// Legacy: the version of each Badge used to sign.
     pub badges: BTreeMap<BadgeID, u32>,
     /// The condition used when signing, to refuse wrong signers early.
@@ -151,7 +152,7 @@ impl PartialEq for ConditionSignature {
 /// Only conditions which have been verified must be returned.
 pub trait AuthResolver {
     /// The write condition of the Auth at `version`.
-    fn auth_cond(&self, id: &AuthID, version: u32) -> Option<ConditionLink>;
+    fn auth_cond(&self, id: &FloAuthID, version: u32) -> Option<ConditionLink>;
     /// The condition of the legacy Badge at `version`.
     fn badge_cond(&self, id: &BadgeID, version: u32) -> Option<ConditionLink>;
 }
@@ -161,7 +162,7 @@ pub struct NoAuths;
 
 /// The signer's view: the Auths and Badges as resolved when signing.
 impl AuthResolver for Condition {
-    fn auth_cond(&self, id: &AuthID, version: u32) -> Option<ConditionLink> {
+    fn auth_cond(&self, id: &FloAuthID, version: u32) -> Option<ConditionLink> {
         match self {
             Condition::Auth(aid, v, inner) if aid == id && *v == version => Some(inner.to_link()),
             Condition::Auth(_, _, inner) => inner.auth_cond(id, version),
@@ -185,7 +186,7 @@ impl AuthResolver for Condition {
 }
 
 impl AuthResolver for NoAuths {
-    fn auth_cond(&self, _: &AuthID, _: u32) -> Option<ConditionLink> {
+    fn auth_cond(&self, _: &FloAuthID, _: u32) -> Option<ConditionLink> {
         None
     }
 
@@ -276,7 +277,7 @@ impl ConditionLink {
     /// write condition of an Auth.
     pub async fn to_condition<A, B, V>(&self, ga: &A, gb: &B, gv: &V) -> Condition
     where
-        A: AsyncFn(AuthID) -> Option<(u32, ConditionLink)>,
+        A: AsyncFn(FloAuthID) -> Option<(u32, ConditionLink)>,
         B: AsyncFn(VersionSpec<BadgeID>) -> Option<BadgeLink>,
         V: AsyncFn(KeyPairID) -> Option<Verifier>,
     {
@@ -293,7 +294,7 @@ impl ConditionLink {
         guard: &mut BadgeGuard,
     ) -> Condition
     where
-        A: AsyncFn(AuthID) -> Option<(u32, ConditionLink)>,
+        A: AsyncFn(FloAuthID) -> Option<(u32, ConditionLink)>,
         B: AsyncFn(VersionSpec<BadgeID>) -> Option<BadgeLink>,
         V: AsyncFn(KeyPairID) -> Option<Verifier>,
     {
@@ -439,24 +440,17 @@ impl Condition {
         }
     }
 
+    /// Returns true if the keys `vids` together fulfill this condition.
     pub fn can_sign(&self, vids: &[&KeyPairID]) -> bool {
-        if vids.len() > 1 {
-            todo!("Check with more than one signer");
-        }
-        if let Some(&vid) = vids.first() {
-            match self {
-                Condition::Verifier(verifier) => &verifier.get_id() == vid,
-                Condition::Badge(_, badge) => badge.condition.can_sign(&[vid]),
-                Condition::NofT(nbr, conditions) => {
-                    conditions.iter().any(|c| c.can_sign(&[vid])) && nbr == &1
-                }
-                Condition::NotAvailable => false,
-                Condition::Pass => true,
-                Condition::Fail => false,
-                Condition::Auth(_, _, cond) => cond.can_sign(&[vid]),
+        match self {
+            Condition::Verifier(verifier) => vids.contains(&&verifier.get_id()),
+            Condition::Badge(_, badge) => badge.condition.can_sign(vids),
+            Condition::Auth(_, _, cond) => cond.can_sign(vids),
+            Condition::NofT(nbr, conditions) => {
+                conditions.iter().filter(|c| c.can_sign(vids)).count() >= *nbr as usize
             }
-        } else {
-            self == &Condition::Pass
+            Condition::NotAvailable | Condition::Fail => false,
+            Condition::Pass => true,
         }
     }
 
@@ -468,7 +462,7 @@ impl Condition {
     /// Adds the versions of the Auths and Badges in this condition.
     pub fn collect_versions(
         &self,
-        auths: &mut BTreeMap<AuthID, u32>,
+        auths: &mut BTreeMap<FloAuthID, u32>,
         badges: &mut BTreeMap<BadgeID, u32>,
     ) {
         match self {
@@ -691,10 +685,10 @@ mod tests {
 
     /// A resolver with fixed Auth conditions per version.
     #[derive(Default)]
-    struct Auths(HashMap<(AuthID, u32), ConditionLink>);
+    struct Auths(HashMap<(FloAuthID, u32), ConditionLink>);
 
     impl AuthResolver for Auths {
-        fn auth_cond(&self, id: &AuthID, version: u32) -> Option<ConditionLink> {
+        fn auth_cond(&self, id: &FloAuthID, version: u32) -> Option<ConditionLink> {
             self.0.get(&(id.clone(), version)).cloned()
         }
 
@@ -751,7 +745,7 @@ mod tests {
     fn verify_auth() {
         let (member, member_link) = signer();
         let (attacker, _) = signer();
-        let id = AuthID::rnd();
+        let id = FloAuthID::rnd();
         let link = ConditionLink::Auth(id.clone());
         let digest = U256::rnd();
         let mut auths = Auths::default();
@@ -781,6 +775,23 @@ mod tests {
     }
 
     #[test]
+    fn can_sign_several() {
+        let (s0, s1, s2) = (signer().0, signer().0, signer().0);
+        let v = |s: &Signer| Condition::Verifier(s.verifier());
+        let auth = Condition::Auth(FloAuthID::rnd(), 1, Box::new(v(&s1)));
+        let both = Condition::NofT(2, vec![v(&s0), auth.clone()]);
+        assert!(both.can_signers(&[&s0, &s1]));
+        assert!(both.can_signers(&[&s2, &s1, &s0]));
+        assert!(!both.can_signers(&[&s0]));
+        assert!(!both.can_signers(&[&s0, &s2]));
+        assert!(auth.can_signers(&[&s0, &s1]));
+        assert!(Condition::NofT(1, vec![Condition::NotAvailable, v(&s0)]).can_signers(&[&s0]));
+        assert!(Condition::Pass.can_signers(&[]));
+        assert!(!Condition::Fail.can_signers(&[&s0]));
+        assert!(!v(&s0).can_signers(&[]));
+    }
+
+    #[test]
     fn needs_no_signature() {
         use ConditionLink::*;
         let (_, v) = signer();
@@ -790,13 +801,13 @@ mod tests {
         assert!(!NofT(2, vec![v.clone(), Pass]).needs_no_signature());
         assert!(!v.needs_no_signature());
         assert!(!Fail.needs_no_signature());
-        assert!(!Auth(AuthID::rnd()).needs_no_signature());
+        assert!(!Auth(FloAuthID::rnd()).needs_no_signature());
     }
 
     #[test]
     fn versions_are_signed() {
         let (member, member_link) = signer();
-        let id = AuthID::rnd();
+        let id = FloAuthID::rnd();
         let link = ConditionLink::Auth(id.clone());
         let digest = U256::rnd();
         let mut auths = Auths::default();
@@ -834,7 +845,7 @@ mod tests {
     #[test]
     fn verify_auth_cycle_terminates() {
         let (s, _) = signer();
-        let id = AuthID::rnd();
+        let id = FloAuthID::rnd();
         let link = ConditionLink::Auth(id.clone());
         let mut auths = Auths::default();
         auths.0.insert((id.clone(), 1), link.clone());
@@ -850,8 +861,8 @@ mod tests {
     #[test]
     fn records_versions() {
         let (s, _) = signer();
-        let a = AuthID::rnd();
-        let b = AuthID::rnd();
+        let a = FloAuthID::rnd();
+        let b = FloAuthID::rnd();
         let cond = Condition::NofT(
             1,
             vec![
@@ -936,11 +947,11 @@ mod tests {
 
     #[tokio::test]
     async fn auth_cycle_resolution_terminates() {
-        let id = AuthID::rnd();
+        let id = FloAuthID::rnd();
         let link = ConditionLink::Auth(id.clone());
         let cond = link
             .to_condition(
-                &|_: AuthID| {
+                &|_: FloAuthID| {
                     let link = link.clone();
                     async move { Some((1, link)) }
                 },
@@ -966,7 +977,7 @@ mod tests {
         };
         let cond = link
             .to_condition(
-                &|_: AuthID| async move { None },
+                &|_: FloAuthID| async move { None },
                 &|_: VersionSpec<BadgeID>| {
                     let badge = badge.clone();
                     async move { Some(badge) }

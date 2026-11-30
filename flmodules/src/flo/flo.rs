@@ -1651,7 +1651,11 @@ mod tests {
     struct OneAuth(Flo);
 
     impl AuthResolver for OneAuth {
-        fn auth_cond(&self, id: &flcrypto::access::AuthID, version: u32) -> Option<ConditionLink> {
+        fn auth_cond(
+            &self,
+            id: &flcrypto::access::FloAuthID,
+            version: u32,
+        ) -> Option<ConditionLink> {
             (**id == *self.0.flo_id())
                 .then(|| self.0.auth_cond(version))
                 .flatten()

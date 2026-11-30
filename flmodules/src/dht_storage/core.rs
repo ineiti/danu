@@ -9,7 +9,7 @@ use flarch::{
     tasks::now,
 };
 use flcrypto::{
-    access::{AuthID, AuthResolver, BadgeID, ConditionLink},
+    access::{AuthResolver, BadgeID, ConditionLink, FloAuthID},
     tofrombytes::ToFromBytes,
 };
 use thiserror::Error;
@@ -498,7 +498,7 @@ struct LatestAuths<'a> {
 }
 
 impl AuthResolver for LatestAuths<'_> {
-    fn auth_cond(&self, id: &AuthID, version: u32) -> Option<ConditionLink> {
+    fn auth_cond(&self, id: &FloAuthID, version: u32) -> Option<ConditionLink> {
         let latest = self
             .stored
             .get(&(**id).into())
@@ -514,7 +514,7 @@ impl AuthResolver for LatestAuths<'_> {
 }
 
 impl AuthResolver for StorageResolver<'_> {
-    fn auth_cond(&self, id: &AuthID, version: u32) -> Option<ConditionLink> {
+    fn auth_cond(&self, id: &FloAuthID, version: u32) -> Option<ConditionLink> {
         let id: FloID = (**id).into();
         self.stored
             .get(&id)
