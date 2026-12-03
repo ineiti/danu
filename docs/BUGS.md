@@ -2,16 +2,18 @@
 
 ## Open
 
-### BUG-3: A Flo refused for a missing Auth isn't forwarded
-
-- **Severity:** slows propagation.
-- **Where:** `Messages::upsert_flo` in `flmodules/src/dht_storage/intern.rs`.
-
-A node which doesn't hold an Auth refuses a `StoreFlo` signed through it, and doesn't
-forward it towards the closest node. Only FloAuths are kept until their Auths arrive.
-Other Flos reach the closest node through neighbour sync.
+None.
 
 ## Fixed
+
+### BUG-3: A Flo refused for a missing Auth wasn't forwarded
+
+A node which didn't hold an Auth refused a `StoreFlo` signed through it, and didn't forward
+it towards the closest node.
+
+Fixed by forwarding a refused Flo if it names Auths the node doesn't have
+(`RealmStorage::missing_auths`). Each version is forwarded once, so nodes which all miss
+the Auth don't pass it around forever.
 
 ### BUG-2: A realm signed through an Auth couldn't be joined
 

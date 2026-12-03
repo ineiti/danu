@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use flarch::{
     broker::SubsystemHandler,
@@ -14,7 +14,7 @@ use crate::{
     dht_router::broker::{DHTRouterIn, DHTRouterOut},
     flo::{
         auth::AuthData,
-        flo::{Flo, FloContent, FloID},
+        flo::{Flo, FloContent, FloID, FloRevision},
         realm::{FloRealm, GlobalID, RealmID},
     },
     router::messages::NetworkWrapper,
@@ -101,6 +101,9 @@ pub struct Messages {
     /// Realms which can't be created yet, because they are signed through
     /// Auths which haven't arrived. Their Auths wait in `pending_auths`.
     pending_realms: HashMap<RealmID, FloRealm>,
+    /// Flos forwarded while waiting for an Auth, so they're forwarded only
+    /// once.
+    forwarded: VecDeque<(FloID, FloRevision)>,
     nodes: Vec<NodeID>,
     config: DHTConfig,
     ds: Box<dyn DataStorage + Send>,
@@ -115,6 +118,7 @@ impl Messages {
             realms,
             pending_auths: HashMap::new(),
             pending_realms: HashMap::new(),
+            forwarded: VecDeque::new(),
             config,
             nodes: vec![],
             ds,
@@ -414,10 +418,24 @@ impl Messages {
         //     TryInto::<FloRealm>::try_into(flo.clone())
         // );
         let new_flo: bool;
+        let mut forward = false;
         let mut new_realm = false;
         if let Some(realm) = self.realms.get_mut(&flo.realm_id()) {
             let pending = self.pending_auths.entry(flo.realm_id()).or_default();
             new_flo = realm.upsert_flo_with(flo.clone(), pending);
+            // A Flo signed through an Auth this node doesn't have yet might
+            // verify at the node closest to it.
+            let key = (flo.flo_id(), flo.version());
+            forward = !new_flo
+                && !realm.has_flo(&flo)
+                && !self.forwarded.contains(&key)
+                && !RealmStorage::missing_auths(Some(realm), &flo, pending).is_empty();
+            if forward {
+                if self.forwarded.len() >= Self::MAX_FORWARDED {
+                    self.forwarded.pop_front();
+                }
+                self.forwarded.push_back(key);
+            }
             if new_flo {
                 Self::retry_pending(realm, pending);
             } else if flo.flo_type() == AuthData::FLO_TYPE
@@ -434,7 +452,7 @@ impl Messages {
             new_realm = self.upsert_unknown_realm(flo.clone());
         }
         let mut ret = vec![];
-        if new_flo {
+        if new_flo || forward {
             ret.push(
                 MessageClosest::StoreFlo(flo.clone())
                     .to_intern_out(flo.flo_id().into())
@@ -459,6 +477,10 @@ impl Messages {
     /// The maximum number of FloAuths kept per realm until they can be
     /// verified.
     const MAX_PENDING_AUTHS: usize = 64;
+
+    /// The maximum number of Flos remembered as forwarded while waiting for
+    /// an Auth.
+    const MAX_FORWARDED: usize = 256;
 
     /// The maximum number of realms kept until their Auths arrived.
     const MAX_PENDING_REALMS: usize = 16;
@@ -907,6 +929,70 @@ mod tests {
         let joined = joining.read_flo(&realm_gid).map(|(flo, _)| flo);
         assert_eq!(Some(realm), joined);
         assert!(joining.read_flo(&x.global_id()).is_some());
+        Ok(())
+    }
+
+    /// Whether `out` forwards a Flo to the node closest to it.
+    fn forwards(out: &[InternOut]) -> bool {
+        out.iter()
+            .any(|o| matches!(o, InternOut::Routing(DHTRouterIn::MessageClosest(..))))
+    }
+
+    /// BUG-3: a Flo signed through an unknown Auth is forwarded, but not one
+    /// which can't verify anyway.
+    #[test]
+    fn forwards_flo_waiting_for_auth() -> anyhow::Result<()> {
+        use crate::flo::{auth::FloAuth, flo::FloWrapper};
+        use flcrypto::{access::ConditionLink, signer::SignerTrait, signer_ed25519::SignerEd25519};
+
+        let mut node = node();
+        let fr = FloRealm::from_type(
+            RealmID::rnd(),
+            Condition::Pass.to_link(),
+            Realm::new(
+                "root".into(),
+                RealmConfig {
+                    max_space: 100_000,
+                    max_flo_size: 10_000,
+                },
+            ),
+        )?;
+        node.msg_dht_storage(DHTStorageIn::StoreFlo(fr.clone().into()));
+        let rid = fr.realm_id();
+
+        let a = SignerEd25519::new();
+        let v = |s: &flcrypto::signer::Signer| Condition::Verifier(s.verifier());
+        let (x, kx) = FloAuth::genesis(rid.clone());
+        let x = x.set(v(&kx), v(&kx).to_link(), v(&a).to_link(), None, &[&kx])?;
+        let target = FloWrapper::from_type_conds(
+            rid.clone(),
+            FloConfig::new(Cuckoo::None),
+            ConditionLink::Fail,
+            ConditionLink::Auth(x.auth_id()),
+            "zero".to_string(),
+        )?;
+        let as_x = Condition::Auth(x.auth_id(), x.auth_version(), Box::new(v(&a)));
+        let written = target.edit_data_signers(as_x, |d| *d = "one".into(), &[&a])?;
+
+        let out = node.msg_dht_storage(DHTStorageIn::StoreFlo(written.flo().clone()));
+        assert!(
+            node.read_flo(&written.global_id()).is_none(),
+            "x is missing"
+        );
+        assert!(forwards(&out), "waits for x");
+        let out = node.msg_dht_storage(DHTStorageIn::StoreFlo(written.flo().clone()));
+        assert!(
+            !forwards(&out),
+            "only once, so two nodes without x don't loop"
+        );
+
+        let mut tampered = written.flo().clone();
+        if let crate::flo::flo::FloData::Written { data, .. } = &mut tampered.data {
+            *data = "two".to_string().to_rmp_bytes();
+        }
+        node.msg_dht_storage(DHTStorageIn::StoreFlo(x.flo().clone()));
+        let out = node.msg_dht_storage(DHTStorageIn::StoreFlo(tampered));
+        assert!(!forwards(&out), "can't verify");
         Ok(())
     }
 
