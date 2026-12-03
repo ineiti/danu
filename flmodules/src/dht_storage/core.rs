@@ -321,8 +321,9 @@ impl RealmStorage {
     }
 
     /// Which Flos this node wants from its neighbours: all of them while the
-    /// average Flo still fits, else only those scoring at least as much as
-    /// the lowest-scoring evictable Flo stored.
+    /// average Flo still fits, else only those scoring more than the
+    /// lowest-scoring evictable Flo stored. A Flo scoring as low as that one
+    /// can't be stored, as only Flos scoring less are evicted for it.
     pub fn sync_filter(&self) -> SyncFilter {
         let count = self.flos.len().max(1) as u64;
         if self.size + self.size / count <= self.realm_config.max_space {
@@ -334,7 +335,7 @@ impl RealmStorage {
             .map(|(_, fs)| self.score(fs))
             .min()
             .map_or(SyncFilter::All, |min| {
-                SyncFilter::MinScore(self.dht_config.eviction, min)
+                SyncFilter::MinScore(self.dht_config.eviction, min + 1)
             })
     }
 
@@ -863,9 +864,28 @@ mod tests {
         let avg = storage.size / storage.flo_count() as u64;
         storage.realm_config.max_space = storage.size + avg / 2;
         assert_eq!(
-            SyncFilter::MinScore(EvictionRule::Depth, 1),
+            SyncFilter::MinScore(EvictionRule::Depth, 2),
             storage.sync_filter()
         );
+        Ok(())
+    }
+
+    /// A full realm can't store a Flo scoring as low as its lowest
+    /// evictable Flo, so it must not ask its neighbours for it.
+    #[test]
+    fn full_filter_excludes_boundary_score() -> anyhow::Result<()> {
+        let (mut storage, root) = storage_depths()?;
+        let avg = storage.size / storage.flo_count() as u64;
+        storage.realm_config.max_space = storage.size + avg / 2;
+        let filter = storage.sync_filter();
+
+        let rid = storage.realm_id.clone();
+        let boundary = get_flo_depth(&root, &rid, 1);
+        assert_eq!(0, storage.size_below_score(1));
+        let mut neighbour = storage.clone();
+        neighbour.put(boundary.clone());
+        let offered = neighbour.get_flo_metas_filtered(&root, &filter);
+        assert!(!offered.iter().any(|m| m.id == boundary.flo_id()));
         Ok(())
     }
 

@@ -59,8 +59,9 @@ reads to the score, without changing the sync protocol.
 A node's **sync filter** for a realm is:
 
 - `SyncFilter::All` while the realm has free space;
-- otherwise `SyncFilter::MinScore(rule, s)`, where `s` is the lowest score of
-  a stored evictable Flo. A Flo scoring `s` or more may be stored.
+- otherwise `SyncFilter::MinScore(rule, s + 1)`, where `s` is the lowest score
+  of a stored evictable Flo. Only Flos scoring less than a new Flo are evicted
+  for it, so a Flo scoring `s` can't be stored.
 
 `SyncFilter` and the rule's parameters are serializable enums, so a new rule
 is a new variant. A neighbour which doesn't know a variant can't parse the

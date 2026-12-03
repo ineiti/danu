@@ -39,8 +39,8 @@ Every minute, each node synchronizes every realm with its neighbours:
 
 The filter is the node's `SyncFilter`:
 - `All` while the realm still has room for an average Flo;
-- `MinScore(rule, score)` once it is full: only Flos scoring at least as much
-  as the lowest-scoring Flo the node would evict. The realm Flo and the
+- `MinScore(rule, score)` once it is full: only Flos scoring more than the
+  lowest-scoring Flo the node would evict, as only those can be stored. The realm Flo and the
   FloAuths are never evicted and always pass.
 
 The score comes from the `EvictionRule` in the `DHTConfig`, which also decides
