@@ -49,6 +49,28 @@ pub struct DHTConfig {
     pub owned: Vec<FloID>,
     // How long the get_ methods will wait before returning a timeout.
     pub timeout: u64,
+    // Decides which Flos are evicted first when a realm is full.
+    #[serde(default)]
+    pub eviction: EvictionRule,
+}
+
+/// Scores the Flos of a realm: the Flo with the lowest score is evicted
+/// first. The same score decides which Flos a node asks its neighbours for.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum EvictionRule {
+    /// The number of leading bits the requester's ID and the FloID share.
+    #[default]
+    Depth,
+}
+
+impl EvictionRule {
+    /// A larger score means the Flo is more worth keeping for the node with
+    /// ID `requester`.
+    fn score(&self, requester: &NodeID, fs: &FloStorage, _now: i64) -> u64 {
+        match self {
+            EvictionRule::Depth => KNode::get_depth(requester, &fs.flo.flo_id()) as u64,
+        }
+    }
 }
 
 impl DHTConfig {
@@ -58,6 +80,7 @@ impl DHTConfig {
             realms: vec![],
             owned: vec![],
             timeout: 1000,
+            eviction: EvictionRule::Depth,
         }
     }
 }
@@ -350,18 +373,16 @@ impl RealmStorage {
             if self.size + flo_size <= self.realm_config.max_space {
                 self.put(flo);
             } else {
-                // What [remove_furthest] can free.
-                let size_above: u64 = (0..KNode::get_depth(&self.dht_config.our_id, &flo_id))
-                    .map(|depth| self.size_at_depth(depth))
-                    .sum();
-                if flo_size <= size_above {
+                // What [remove_lowest_score] can free.
+                let score = self.score(&flo.clone().into());
+                if flo_size <= self.size_below_score(score) {
                     self.put(flo);
                 }
             }
         }
 
         while self.size > self.realm_config.max_space {
-            if !self.remove_furthest() {
+            if !self.remove_lowest_score() {
                 break;
             }
         }
@@ -377,15 +398,20 @@ impl RealmStorage {
         is_new_flo
     }
 
-    fn size_at_depth(&self, distance: usize) -> u64 {
-        self.distances
-            .get(&distance)
-            .map(|ids| {
-                ids.iter()
-                    .map(|id| self.flos.get(id).map(|flo| flo.size()).unwrap_or(0))
-                    .sum::<usize>() as u64
-            })
-            .unwrap_or(0)
+    /// The score of `fs` for this node.
+    fn score(&self, fs: &FloStorage) -> u64 {
+        self.dht_config
+            .eviction
+            .score(&self.dht_config.our_id, fs, now())
+    }
+
+    /// The total size of the evictable Flos scoring less than `score`.
+    fn size_below_score(&self, score: u64) -> u64 {
+        self.flos
+            .iter()
+            .filter(|(id, fs)| self.evictable(id) && self.score(fs) < score)
+            .map(|(_, fs)| fs.size() as u64)
+            .sum()
     }
 
     fn put(&mut self, flo: Flo) {
@@ -427,42 +453,22 @@ impl RealmStorage {
                 .is_some_and(|fs| fs.flo.flo_type() != AuthData::FLO_TYPE)
     }
 
-    /// Removes the furthest Flo which can be evicted. Returns false if there
-    /// is none.
-    fn remove_furthest(&mut self) -> bool {
-        if let Some(furthest) = self
-            .distances
+    /// Removes the evictable Flo with the lowest score. Returns false if
+    /// there is none.
+    fn remove_lowest_score(&mut self) -> bool {
+        let lowest = self
+            .flos
             .iter()
-            .filter_map(|(dist, flos)| {
-                (flos.iter().filter(|&id| self.evictable(id)).count() > 0).then(|| dist)
-            })
-            .sorted()
-            .unique()
-            .next()
-        {
-            if let Some(id) = self
-                .distances
-                .get(furthest)
-                .and_then(|ids| {
-                    ids.iter()
-                        .filter(|&id| self.evictable(id))
-                        .collect::<Vec<&FloID>>()
-                        .last()
-                        .cloned()
-                })
-                .cloned()
-            {
-                // log::info!(
-                //     "{}: Removing furthest {id}/{}",
-                //     self.dht_config.our_id,
-                //     KNode::get_depth(&self.dht_config.our_id, *id.clone())
-                // );
-
+            .filter(|(id, _)| self.evictable(id))
+            .min_by_key(|(_, fs)| self.score(fs))
+            .map(|(id, _)| id.clone());
+        match lowest {
+            Some(id) => {
                 self.remove_entry(&id);
-                return true;
+                true
             }
+            None => false,
         }
-        false
     }
 }
 
@@ -723,6 +729,25 @@ mod tests {
     }
 
     #[test]
+    fn dht_config_without_eviction_loads() -> anyhow::Result<()> {
+        let yaml = "our_id: 0000000000000000000000000000000000000000000000000000000000000000\nrealms: []\nowned: []\ntimeout: 1000\n";
+        let c: DHTConfig = serde_yaml::from_str(yaml)?;
+        assert_eq!(EvictionRule::Depth, c.eviction);
+        Ok(())
+    }
+
+    #[test]
+    fn depth_rule_scores_shared_bits() -> anyhow::Result<()> {
+        let root = U256::from_str("00")?;
+        let rid = get_realm_depth(&root, 0).realm_id();
+        for depth in 1..=3 {
+            let fs: FloStorage = get_flo_depth(&root, &rid, depth).into();
+            assert_eq!(depth as u64, EvictionRule::Depth.score(&root, &fs, now()));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn test_furthest() -> anyhow::Result<()> {
         start_logging_filter_level(vec![], log::LevelFilter::Debug);
         let root = U256::from_str("00")?;
@@ -763,7 +788,7 @@ mod tests {
         assert!(storage.size > size);
         let size = storage.size;
 
-        storage.remove_furthest();
+        storage.remove_lowest_score();
         assert_eq!(4, storage.distances.len());
         assert_eq!(1, storage.distances.get(&1).unwrap().len());
         assert_eq!(2, storage.distances.get(&2).unwrap().len());
@@ -772,7 +797,7 @@ mod tests {
         assert!(storage.size < size);
         let size = storage.size;
 
-        storage.remove_furthest();
+        storage.remove_lowest_score();
         assert_eq!(4, storage.distances.len());
         assert_eq!(0, storage.distances.get(&1).unwrap().len());
         assert_eq!(2, storage.distances.get(&2).unwrap().len());
@@ -781,7 +806,7 @@ mod tests {
         assert!(storage.size < size);
         let size = storage.size;
 
-        storage.remove_furthest();
+        storage.remove_lowest_score();
         assert_eq!(4, storage.distances.len());
         assert_eq!(0, storage.distances.get(&1).unwrap().len());
         assert_eq!(1, storage.distances.get(&2).unwrap().len());
@@ -1279,7 +1304,7 @@ mod tests {
             let key = Key::new();
             let fa = auth(&rid, key.link(), key.link());
             assert!(storage.upsert_flo(fa.flo().clone()));
-            assert!(!storage.remove_furthest());
+            assert!(!storage.remove_lowest_score());
             assert!(storage.flos.contains_key(&fa.flo_id()));
             Ok(())
         }

@@ -3,7 +3,10 @@
 use flarch::data_storage::{DataStorage, DataStorageTemp};
 use flmodules::{
     dht_router::{broker::DHTRouter, kademlia},
-    dht_storage::{broker::DHTStorage, core::DHTConfig},
+    dht_storage::{
+        broker::DHTStorage,
+        core::{DHTConfig, EvictionRule},
+    },
     flo::{
         flo::{FloContent, FloWrapper},
         realm::RealmID,
@@ -54,6 +57,7 @@ impl Node {
                     realms: vec![],
                     owned: vec![],
                     timeout: 1000,
+                    eviction: EvictionRule::Depth,
                 },
                 timer.broker.clone(),
                 dht_router.broker.clone(),
