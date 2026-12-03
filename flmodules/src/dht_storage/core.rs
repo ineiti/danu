@@ -38,6 +38,23 @@ pub struct FloMeta {
     pub version: FloRevision,
 }
 
+/// Which Flos a node wants to get from its neighbours.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SyncFilter {
+    /// The realm has free space: all Flos.
+    All,
+    /// The realm is full: only Flos scoring at least this much with the
+    /// rule, plus the Flos which are never evicted.
+    MinScore(EvictionRule, u64),
+}
+
+/// The hash of the `metas`, independent of their order.
+pub fn metas_hash(metas: &[FloMeta]) -> U256 {
+    let mut sorted = metas.to_vec();
+    sorted.sort_by_key(|m| *m.id);
+    U256::hash_data(&rmp_serde::to_vec(&sorted).expect("Serializing FloMetas"))
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct DHTConfig {
     #[serde(default = "NodeID::rnd")]
@@ -275,6 +292,50 @@ impl RealmStorage {
                 cuckoos: df.cuckoos.len() as u32,
             })
             .collect()
+    }
+
+    /// The `FloMeta`s of the Flos passing `filter` for the node `requester`,
+    /// sorted by FloID.
+    pub fn get_flo_metas_filtered(&self, requester: &NodeID, filter: &SyncFilter) -> Vec<FloMeta> {
+        let now = now();
+        self.flos
+            .iter()
+            .filter(|(id, fs)| match filter {
+                SyncFilter::All => true,
+                SyncFilter::MinScore(rule, min) => {
+                    !self.evictable(id) || rule.score(requester, fs, now) >= *min
+                }
+            })
+            .map(|(_, fs)| FloMeta {
+                id: fs.flo.flo_id(),
+                version: fs.version(),
+                cuckoos: fs.cuckoos.len() as u32,
+            })
+            .sorted_by_key(|m| *m.id)
+            .collect()
+    }
+
+    /// The hash of the `FloMeta`s passing `filter` for the node `requester`.
+    pub fn flo_hash(&self, requester: &NodeID, filter: &SyncFilter) -> U256 {
+        metas_hash(&self.get_flo_metas_filtered(requester, filter))
+    }
+
+    /// Which Flos this node wants from its neighbours: all of them while the
+    /// average Flo still fits, else only those scoring at least as much as
+    /// the lowest-scoring evictable Flo stored.
+    pub fn sync_filter(&self) -> SyncFilter {
+        let count = self.flos.len().max(1) as u64;
+        if self.size + self.size / count <= self.realm_config.max_space {
+            return SyncFilter::All;
+        }
+        self.flos
+            .iter()
+            .filter(|(id, _)| self.evictable(id))
+            .map(|(_, fs)| self.score(fs))
+            .min()
+            .map_or(SyncFilter::All, |min| {
+                SyncFilter::MinScore(self.dht_config.eviction, min)
+            })
     }
 
     pub fn store_cuckoo_ids(&mut self, parent: &FloID, cuckoos: Vec<FloID>) {
@@ -744,6 +805,67 @@ mod tests {
             let fs: FloStorage = get_flo_depth(&root, &rid, depth).into();
             assert_eq!(depth as u64, EvictionRule::Depth.score(&root, &fs, now()));
         }
+        Ok(())
+    }
+
+    /// A storage for root `00` with Flos at depths 1, 2 and 3.
+    fn storage_depths() -> anyhow::Result<(RealmStorage, NodeID)> {
+        let root = U256::from_str("00")?;
+        let realm = get_realm_depth(&root, 0);
+        let rid = realm.realm_id();
+        let mut storage = RealmStorage::new(DHTConfig::default(root), realm)?;
+        for depth in 1..=3 {
+            storage.put(get_flo_depth(&root, &rid, depth));
+        }
+        Ok((storage, root))
+    }
+
+    #[test]
+    fn metas_hash_ignores_order() -> anyhow::Result<()> {
+        let (storage, _) = storage_depths()?;
+        let mut metas = storage.get_flo_metas();
+        let hash = metas_hash(&metas);
+        metas.reverse();
+        assert_eq!(hash, metas_hash(&metas));
+        metas[0].cuckoos += 1;
+        assert_ne!(hash, metas_hash(&metas));
+        Ok(())
+    }
+
+    #[test]
+    fn filter_all_lists_everything() -> anyhow::Result<()> {
+        let (storage, _) = storage_depths()?;
+        let metas = storage.get_flo_metas_filtered(&NodeID::rnd(), &SyncFilter::All);
+        assert_eq!(storage.flo_count(), metas.len());
+        Ok(())
+    }
+
+    #[test]
+    fn filter_min_score_keeps_close_and_unevictable() -> anyhow::Result<()> {
+        let (storage, root) = storage_depths()?;
+        let filter = SyncFilter::MinScore(EvictionRule::Depth, 2);
+        let metas = storage.get_flo_metas_filtered(&root, &filter);
+        let depths = metas
+            .iter()
+            .map(|m| KNode::get_depth(&root, &*m.id))
+            .sorted()
+            .collect::<Vec<_>>();
+        assert_eq!(vec![0, 2, 3], depths);
+        assert_eq!(metas_hash(&metas), storage.flo_hash(&root, &filter));
+        Ok(())
+    }
+
+    #[test]
+    fn sync_filter_all_until_full() -> anyhow::Result<()> {
+        let (mut storage, _) = storage_depths()?;
+        storage.realm_config.max_space = 1_000_000;
+        assert_eq!(SyncFilter::All, storage.sync_filter());
+        let avg = storage.size / storage.flo_count() as u64;
+        storage.realm_config.max_space = storage.size + avg / 2;
+        assert_eq!(
+            SyncFilter::MinScore(EvictionRule::Depth, 1),
+            storage.sync_filter()
+        );
         Ok(())
     }
 
