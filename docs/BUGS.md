@@ -2,15 +2,6 @@
 
 ## Open
 
-### BUG-2: A realm signed through an Auth can't be joined
-
-- **Severity:** limits use, no security impact.
-- **Where:** `RealmStorage::new` in `flmodules/src/dht_storage/core.rs`.
-
-A joining node verifies the realm Flo before it has any storage, so it can't look up the
-FloAuths the realm's signatures go through, and refuses the realm. Realms signed by keys
-work. Fix: fetch the FloAuths a realm depends on before creating its storage.
-
 ### BUG-3: A Flo refused for a missing Auth isn't forwarded
 
 - **Severity:** slows propagation.
@@ -21,6 +12,15 @@ forward it towards the closest node. Only FloAuths are kept until their Auths ar
 Other Flos reach the closest node through neighbour sync.
 
 ## Fixed
+
+### BUG-2: A realm signed through an Auth couldn't be joined
+
+A joining node verified the realm Flo before it had any storage, so it couldn't look up the
+FloAuths the realm's signatures go through, and refused the realm.
+
+Fixed by keeping such a realm pending, and its FloAuths with it, until it verifies
+(`RealmStorage::new_with`). After receiving Flos from a neighbour, a node asks it for the
+FloAuths its pending realms still miss (`RealmStorage::missing_auths`).
 
 ### BUG-4: Flos from the network were returned without verifying them
 

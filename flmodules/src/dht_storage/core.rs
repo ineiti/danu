@@ -158,7 +158,20 @@ pub enum CoreError {
 
 impl RealmStorage {
     pub fn new(dht_config: DHTConfig, realm: FloRealm) -> anyhow::Result<Self> {
-        realm.verify()?;
+        Self::new_with(dht_config, realm, &[])
+    }
+
+    /// Creates the storage of `realm`, which may be signed through the
+    /// FloAuths in `candidates`. The candidates aren't stored.
+    pub fn new_with(
+        dht_config: DHTConfig,
+        realm: FloRealm,
+        candidates: &[Flo],
+    ) -> anyhow::Result<Self> {
+        let candidates = Self::of_realm(&realm.realm_id(), candidates);
+        realm
+            .flo()
+            .verify_with(&StorageResolver::new(&HashMap::new(), &candidates))?;
         let realm_config = realm.cache().get_config();
         let realm_id = realm.flo().realm_id();
         let mut s = Self {
@@ -171,6 +184,28 @@ impl RealmStorage {
         };
         s.put(realm.flo().clone());
         Ok(s)
+    }
+
+    /// The Auths `flo` is signed through which neither this storage nor
+    /// `candidates` provide. Only the first missing one of each signature is
+    /// found, so this is called again once they arrived.
+    pub fn missing_auths(stored: Option<&Self>, flo: &Flo, candidates: &[Flo]) -> Vec<FloID> {
+        let empty = HashMap::new();
+        let candidates = Self::of_realm(&flo.realm_id(), candidates);
+        let stored = stored.map_or(&empty, |s| &s.flos);
+        let recorder = MissingAuths {
+            inner: &StorageResolver::new(stored, &candidates),
+            missing: RefCell::new(vec![]),
+        };
+        let _ = flo.verify_with(&recorder);
+        recorder.missing.into_inner().into_iter().unique().collect()
+    }
+
+    fn of_realm(realm: &RealmID, flos: &[Flo]) -> Vec<Flo> {
+        flos.iter()
+            .filter(|flo| &flo.realm_id() == realm)
+            .cloned()
+            .collect()
     }
 
     pub fn flo_distribution(&self) -> Vec<usize> {
@@ -487,6 +522,26 @@ impl<'a> StorageResolver<'a> {
         let entry = verified.entry(id.clone()).or_insert(0);
         *entry = (*entry).max(upto);
         flo.auth_cond(version)
+    }
+}
+
+/// Records the Auths `inner` doesn't know.
+struct MissingAuths<'a> {
+    inner: &'a dyn AuthResolver,
+    missing: RefCell<Vec<FloID>>,
+}
+
+impl AuthResolver for MissingAuths<'_> {
+    fn auth_cond(&self, id: &FloAuthID, version: u32) -> Option<ConditionLink> {
+        let cond = self.inner.auth_cond(id, version);
+        if cond.is_none() {
+            self.missing.borrow_mut().push((**id).into());
+        }
+        cond
+    }
+
+    fn badge_cond(&self, id: &BadgeID, version: u32) -> Option<ConditionLink> {
+        self.inner.badge_cond(id, version)
     }
 }
 

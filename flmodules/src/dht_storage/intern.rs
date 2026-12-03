@@ -7,6 +7,7 @@ use flarch::{
     platform_async_trait,
 };
 use flcrypto::tofrombytes::ToFromBytes;
+use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -97,6 +98,9 @@ pub struct Messages {
     /// FloAuths which couldn't be verified yet, because they depend on Auths
     /// which haven't arrived. They are retried with each new Flo.
     pending_auths: HashMap<RealmID, Vec<Flo>>,
+    /// Realms which can't be created yet, because they are signed through
+    /// Auths which haven't arrived. Their Auths wait in `pending_auths`.
+    pending_realms: HashMap<RealmID, FloRealm>,
     nodes: Vec<NodeID>,
     config: DHTConfig,
     ds: Box<dyn DataStorage + Send>,
@@ -110,6 +114,7 @@ impl Messages {
         Self {
             realms,
             pending_auths: HashMap::new(),
+            pending_realms: HashMap::new(),
             config,
             nodes: vec![],
             ds,
@@ -351,7 +356,7 @@ impl Messages {
                             .for_each(|cuckoo| realm.store_cuckoo_id(&flo.flo_id(), cuckoo))
                     });
                 }
-                vec![]
+                self.request_missing_auths()
             }
         }
         .into_iter()
@@ -426,9 +431,7 @@ impl Messages {
             }
         } else {
             new_flo = true;
-            if let Ok(realm) = TryInto::<FloRealm>::try_into(flo.clone()) {
-                new_realm = self.create_realm(realm.clone()).is_ok();
-            }
+            new_realm = self.upsert_unknown_realm(flo.clone());
         }
         let mut ret = vec![];
         if new_flo {
@@ -457,6 +460,9 @@ impl Messages {
     /// verified.
     const MAX_PENDING_AUTHS: usize = 64;
 
+    /// The maximum number of realms kept until their Auths arrived.
+    const MAX_PENDING_REALMS: usize = 16;
+
     /// Stores the pending FloAuths which verify now.
     fn retry_pending(realm: &mut RealmStorage, pending: &mut Vec<Flo>) {
         loop {
@@ -474,6 +480,61 @@ impl Messages {
         InternOut::Storage(DHTStorageOut::Stats(stats))
     }
 
+    /// Handles a Flo of a realm this node doesn't have yet: the realm itself,
+    /// or an Auth it is signed through. Returns true if the realm is created.
+    fn upsert_unknown_realm(&mut self, flo: Flo) -> bool {
+        let rid = flo.realm_id();
+        if !self.config.accepts_realm(&rid) {
+            return false;
+        }
+        if let Ok(realm) = TryInto::<FloRealm>::try_into(flo.clone()) {
+            let newer = self
+                .pending_realms
+                .get(&rid)
+                .map_or(true, |p| realm.flo().version() > p.flo().version());
+            if newer {
+                if self.pending_realms.len() >= Self::MAX_PENDING_REALMS {
+                    let first = self.pending_realms.keys().next().cloned();
+                    first.map(|id| self.pending_realms.remove(&id));
+                }
+                self.pending_realms.insert(rid.clone(), realm);
+            }
+        } else if flo.flo_type() == AuthData::FLO_TYPE && self.pending_realms.contains_key(&rid) {
+            let pending = self.pending_auths.entry(rid.clone()).or_default();
+            if !pending.contains(&flo) {
+                if pending.len() >= Self::MAX_PENDING_AUTHS {
+                    pending.remove(0);
+                }
+                pending.push(flo);
+            }
+        }
+        let Some(realm) = self.pending_realms.get(&rid).cloned() else {
+            return false;
+        };
+        if self.create_realm(realm).is_err() {
+            return false;
+        }
+        self.pending_realms.remove(&rid);
+        true
+    }
+
+    /// Requests for the Auths the pending realms are signed through.
+    fn request_missing_auths(&self) -> Vec<MessageNeighbour> {
+        self.pending_realms
+            .iter()
+            .filter_map(|(rid, realm)| {
+                let pending = self.pending_auths.get(rid).map_or(&[][..], |p| p);
+                let missing = std::iter::once(realm.flo())
+                    .chain(pending.iter())
+                    .flat_map(|flo| RealmStorage::missing_auths(None, flo, pending))
+                    .filter(|id| !pending.iter().any(|p| &p.flo_id() == id))
+                    .unique()
+                    .collect::<Vec<_>>();
+                (!missing.is_empty()).then(|| MessageNeighbour::RequestFlos(rid.clone(), missing))
+            })
+            .collect()
+    }
+
     fn create_realm(&mut self, realm: FloRealm) -> anyhow::Result<()> {
         if !self.config.accepts_realm(&realm.realm_id()) {
             return Err(CoreError::RealmNotAccepted.into());
@@ -485,7 +546,9 @@ impl Messages {
         //     realm.version()
         // );
         let id = realm.flo().realm_id();
-        let dsc = RealmStorage::new(self.config.clone(), realm)?;
+        let pending = self.pending_auths.entry(id.clone()).or_default();
+        let mut dsc = RealmStorage::new_with(self.config.clone(), realm, pending)?;
+        Self::retry_pending(&mut dsc, pending);
         self.realms.insert(id.clone(), dsc);
         // log::info!("Realm {}: {}", id, self.realms.get(&id).is_some());
         Ok(())
@@ -772,6 +835,78 @@ mod tests {
         let got = msg.msg_dest(MessageDest::FloValue(fc.clone()));
         assert_eq!(vec![InternOut::Storage(DHTStorageOut::FloValue(fc))], got);
         assert!(msg.read_flo(&big.global_id()).is_none());
+        Ok(())
+    }
+
+    /// A realm whose data is signed through Auth `x`, with `x`.
+    fn realm_through_auth() -> anyhow::Result<(Flo, Flo)> {
+        use crate::flo::auth::FloAuth;
+        use flcrypto::{access::ConditionLink, signer::SignerTrait, signer_ed25519::SignerEd25519};
+
+        let (k, a) = (SignerEd25519::new(), SignerEd25519::new());
+        let v = |s: &flcrypto::signer::Signer| Condition::Verifier(s.verifier());
+        let config = RealmConfig {
+            max_space: 100_000,
+            max_flo_size: 10_000,
+        };
+        let realm = FloRealm::new("root", v(&k).to_link(), config)?;
+        let (x, kx) = FloAuth::genesis(realm.realm_id());
+        let x = x.set(v(&kx), v(&k).to_link(), v(&a).to_link(), None, &[&kx])?;
+        let realm = realm.update_writer_signers(v(&k), ConditionLink::Auth(x.auth_id()), &[&k])?;
+        let as_x = Condition::Auth(x.auth_id(), x.auth_version(), Box::new(v(&a)));
+        let realm = realm.edit_data_signers(as_x, |r| r.set_service("s", FloID::rnd()), &[&a])?;
+        Ok((realm.flo().clone(), x.flo().clone()))
+    }
+
+    fn node() -> Messages {
+        Messages::new(
+            DataStorageTemp::new_box(),
+            DHTConfig::default(NodeID::rnd()),
+        )
+    }
+
+    /// Delivers the neighbour messages between `a` and `b`, starting with `b`
+    /// asking `a` for its realms, until there are no more.
+    fn sync(a: &mut Messages, b: &mut Messages) {
+        let mut queue = vec![(true, MessageNeighbour::RequestRealmIDs)];
+        for _ in 0..20 {
+            let mut next = vec![];
+            for (to_a, msg) in queue.drain(..) {
+                let (to, from) = if to_a { (&mut *a, &*b) } else { (&mut *b, &*a) };
+                let origin = from.config.our_id;
+                for out in to.msg_neighbour(origin, msg) {
+                    if let InternOut::Routing(DHTRouterIn::MessageNeighbour(_, wrap)) = out {
+                        if let Some(mn) = wrap.unwrap_yaml(MODULE_NAME) {
+                            next.push((!to_a, mn));
+                        }
+                    }
+                }
+            }
+            if next.is_empty() {
+                return;
+            }
+            queue = next;
+        }
+    }
+
+    /// BUG-2: a realm signed through an Auth is joined once the Auth arrives.
+    #[test]
+    fn realm_signed_through_auth() -> anyhow::Result<()> {
+        let (realm, x) = realm_through_auth()?;
+        let realm_gid = GlobalID::new(realm.realm_id(), realm.flo_id());
+
+        let mut first = node();
+        first.msg_dht_storage(DHTStorageIn::StoreFlo(realm.clone()));
+        assert!(first.read_flo(&realm_gid).is_none(), "x is missing");
+        first.msg_dht_storage(DHTStorageIn::StoreFlo(x.clone()));
+        assert!(first.read_flo(&realm_gid).is_some());
+        assert!(first.read_flo(&x.global_id()).is_some());
+
+        let mut joining = node();
+        sync(&mut first, &mut joining);
+        let joined = joining.read_flo(&realm_gid).map(|(flo, _)| flo);
+        assert_eq!(Some(realm), joined);
+        assert!(joining.read_flo(&x.global_id()).is_some());
         Ok(())
     }
 
