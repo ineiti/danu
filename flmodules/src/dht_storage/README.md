@@ -24,3 +24,29 @@ For more details, refer to [Flo](../flo/README.md).
   usage will be done with the `Blob`.
 - `Badge`, `ACE` and `Rules` refer to control structures for the signatures and the verification,
   allowing flexible configuration of the access to the `Flo`s.
+# Synchronization
+
+Every minute, each node synchronizes every realm with its neighbours:
+
+1. It sends `RequestFloHash(realm, filter)` to each neighbour. The neighbour
+   replies with `FloHash`: the hash of the `FloMeta`s (ID, version, number of
+   cuckoos) of the Flos passing the filter.
+2. If that hash equals the node's own hash, or the hash of the last full list
+   received from this neighbour, nothing more is sent.
+3. Otherwise the node sends `RequestFloMetasFiltered(realm, filter)`, gets the
+   filtered `AvailableFlos`, and requests the Flos it is missing with
+   `RequestFlos`. Once nothing is missing, it remembers the hash of that list.
+
+The filter is the node's `SyncFilter`:
+- `All` while the realm still has room for an average Flo;
+- `MinScore(rule, score)` once it is full: only Flos scoring at least as much
+  as the lowest-scoring Flo the node would evict. The realm Flo and the
+  FloAuths are never evicted and always pass.
+
+The score comes from the `EvictionRule` in the `DHTConfig`, which also decides
+which Flo is evicted first. `EvictionRule::Depth` scores a Flo by the number of
+leading bits its ID shares with the node's ID.
+
+A node learns about new realms with `RequestRealmIDs`, and fetches a new
+realm completely with `RequestFlos` and `RequestFloMetas`. These older
+messages are still answered for nodes which don't know `RequestFloHash`.

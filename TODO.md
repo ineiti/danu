@@ -8,11 +8,11 @@ network). In the production realm, 622 Flos (584 of them `Verifier`s) give
 about 106 kB per reply. With 3 neighbours, that is about 450 MB/day in each
 direction per node, and it grows with every new Flo and neighbour.
 
-## 1. Send FloMetas only when they changed
+## 1. Send FloMetas only when they changed — done
 
 Design: [docs/superpowers/specs/2026-12-03-dht-sync-hash-design.md](docs/superpowers/specs/2026-12-03-dht-sync-hash-design.md).
 Each node asks every neighbour for a hash of only the Flos it would keep (by
-depth from its ID), and downloads the `FloMeta` list only when that hash
+the score of its `EvictionRule`), and downloads the `FloMeta` list only when that hash
 changed since the last full sync.
 
 ## 2. Don't re-request Flos that would be dropped
