@@ -53,7 +53,7 @@ impl Node {
                     our_id: router_node.config.info.get_id(),
                     realms: vec![],
                     owned: vec![],
-                    timeout: 10,
+                    timeout: 1000,
                 },
                 timer.broker.clone(),
                 dht_router.broker.clone(),
