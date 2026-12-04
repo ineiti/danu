@@ -41,6 +41,11 @@ Every minute, each node synchronizes every realm with its neighbours:
    requested again, until a FloAuth arrives in the realm or an hour has
    passed.
 
+Each missing Flo is requested from one neighbour at a time: the first
+neighbour offering it gets the request. If the Flo doesn't arrive within two
+syncs, or that neighbour disconnects, the next neighbour offering it gets the
+request. The same holds for a new realm.
+
 The filter is the node's `SyncFilter`:
 - `All` while the realm still has room for an average Flo;
 - `MinScore(rule, score)` once it is full: only Flos scoring more than the

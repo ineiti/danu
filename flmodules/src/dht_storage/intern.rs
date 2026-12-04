@@ -121,6 +121,12 @@ pub struct Messages {
     rejected: HashMap<RealmID, HashSet<(FloID, FloRevision)>>,
     /// Syncs since the rejected Flos were last cleared.
     syncs: u32,
+    /// Flos requested from a neighbour and not received yet, with the
+    /// neighbour and the tick of the request, so each Flo is requested from
+    /// one neighbour at a time.
+    in_flight: HashMap<(RealmID, FloID), (NodeID, u64)>,
+    /// Number of SyncFromNeighbors so far.
+    ticks: u64,
     nodes: Vec<NodeID>,
     config: DHTConfig,
     ds: Box<dyn DataStorage + Send>,
@@ -140,6 +146,8 @@ impl Messages {
             requested_filter: HashMap::new(),
             rejected: HashMap::new(),
             syncs: 0,
+            in_flight: HashMap::new(),
+            ticks: 0,
             config,
             nodes: vec![],
             ds,
@@ -160,7 +168,9 @@ impl Messages {
             DHTRouterOut::NodeList(nodes) => {
                 let first_node = self.nodes.is_empty() && !nodes.is_empty();
                 self.last_synced.retain(|(id, _, _), _| nodes.contains(id));
-                self.requested_filter.retain(|(id, _), _| nodes.contains(id));
+                self.requested_filter
+                    .retain(|(id, _), _| nodes.contains(id));
+                self.in_flight.retain(|_, (id, _)| nodes.contains(id));
                 self.nodes = nodes;
                 if first_node {
                     return vec![MessageNeighbour::RequestRealmIDs
@@ -213,6 +223,10 @@ impl Messages {
                     self.syncs = 0;
                     self.rejected.clear();
                 }
+                self.ticks += 1;
+                let ticks = self.ticks;
+                self.in_flight
+                    .retain(|_, (_, tick)| ticks - *tick < Self::IN_FLIGHT_TICKS);
                 let mut out = vec![MessageNeighbour::RequestRealmIDs
                     .to_broadcast()
                     .expect("Creating Request broadcast")];
@@ -358,6 +372,11 @@ impl Messages {
                 accepted_realms
                     .iter()
                     .filter(|id| !self.realms.contains_key(id))
+                    .filter(|id| {
+                        !self
+                            .in_flight
+                            .contains_key(&((*id).clone(), (***id).into()))
+                    })
                     .flat_map(|rid| {
                         [
                             MessageNeighbour::RequestFlos(rid.clone(), vec![(**rid).into()]),
@@ -387,13 +406,10 @@ impl Messages {
                 {
                     Some(Some(needed)) => vec![MessageNeighbour::RequestFlos(realm_id, needed)],
                     Some(None) => {
-                        if let Some(filter) =
-                            self.requested_filter.get(&(origin, realm_id.clone()))
+                        if let Some(filter) = self.requested_filter.get(&(origin, realm_id.clone()))
                         {
-                            self.last_synced.insert(
-                                (origin, realm_id, filter.clone()),
-                                metas_hash(&flo_metas),
-                            );
+                            self.last_synced
+                                .insert((origin, realm_id, filter.clone()), metas_hash(&flo_metas));
                         }
                         vec![]
                     }
@@ -411,7 +427,9 @@ impl Messages {
                 let needs_sync = self.realms.get(&realm_id).is_some_and(|realm| {
                     filter == realm.sync_filter()
                         && hash != realm.flo_hash(&self.config.our_id, &filter)
-                        && self.last_synced.get(&(origin, realm_id.clone(), filter.clone()))
+                        && self
+                            .last_synced
+                            .get(&(origin, realm_id.clone(), filter.clone()))
                             != Some(&hash)
                 });
                 if needs_sync {
@@ -441,6 +459,7 @@ impl Messages {
                 .map_or(vec![], |flos| vec![MessageNeighbour::Flos(flos)]),
             MessageNeighbour::Flos(flo_cuckoos) => {
                 for (flo, cuckoos) in flo_cuckoos {
+                    self.in_flight.remove(&(flo.realm_id(), flo.flo_id()));
                     intern.extend(self.store_flo(flo.clone()));
                     self.remember_rejected(&flo);
                     self.realms.get_mut(&flo.realm_id()).map(|realm| {
@@ -453,10 +472,36 @@ impl Messages {
             }
         }
         .into_iter()
+        .filter_map(|msg| self.claim(origin, msg))
         .filter_map(|msg| msg.to_neighbour(origin))
         .collect::<Vec<_>>();
         msgs.extend(intern);
         msgs
+    }
+
+    /// Syncs after which an unanswered RequestFlos is dropped, so the Flos
+    /// can be requested from another neighbour.
+    const IN_FLIGHT_TICKS: u64 = 2;
+
+    /// Removes from a RequestFlos to `origin` the Flos already requested,
+    /// and records the others as in flight. Returns None if nothing is
+    /// left to request.
+    fn claim(&mut self, origin: NodeID, msg: MessageNeighbour) -> Option<MessageNeighbour> {
+        let MessageNeighbour::RequestFlos(realm_id, ids) = msg else {
+            return Some(msg);
+        };
+        let ids = ids
+            .into_iter()
+            .filter(|id| {
+                let key = (realm_id.clone(), id.clone());
+                if self.in_flight.contains_key(&key) {
+                    return false;
+                }
+                self.in_flight.insert(key, (origin, self.ticks));
+                true
+            })
+            .collect::<Vec<_>>();
+        (!ids.is_empty()).then(|| MessageNeighbour::RequestFlos(realm_id, ids))
     }
 
     /// Syncs after which the rejected Flos are requested again: one hour.
@@ -804,7 +849,7 @@ mod tests {
         use super::*;
 
         /// A realm whose Flo has the RealmID as FloID, like in production.
-        fn realm() -> anyhow::Result<FloRealm> {
+        pub(super) fn realm() -> anyhow::Result<FloRealm> {
             FloRealm::new(
                 "root",
                 Condition::Pass.to_link(),
@@ -815,7 +860,7 @@ mod tests {
             )
         }
 
-        fn node(fr: &FloRealm, flos: &[Flo]) -> (Messages, NodeID) {
+        pub(super) fn node(fr: &FloRealm, flos: &[Flo]) -> (Messages, NodeID) {
             let id = NodeID::rnd();
             let mut msg = Messages::new(DataStorageTemp::new_box(), DHTConfig::default(id));
             msg.msg_dht_storage(DHTStorageIn::StoreFlo(fr.clone().into()));
@@ -825,13 +870,13 @@ mod tests {
             (msg, id)
         }
 
-        fn flos(fr: &FloRealm, n: usize) -> Vec<Flo> {
+        pub(super) fn flos(fr: &FloRealm, n: usize) -> Vec<Flo> {
             (0..n)
                 .map(|i| FloTesting::new(fr.realm_id(), &format!("flo{i}")).into())
                 .collect()
         }
 
-        fn neighbour_msgs(out: &[InternOut]) -> Vec<(NodeID, MessageNeighbour)> {
+        pub(super) fn neighbour_msgs(out: &[InternOut]) -> Vec<(NodeID, MessageNeighbour)> {
             out.iter()
                 .filter_map(|o| match o {
                     InternOut::Routing(DHTRouterIn::MessageNeighbour(dst, nw)) => {
@@ -844,12 +889,16 @@ mod tests {
 
         /// Delivers the neighbour messages of `out` to `to`, coming from
         /// `from`.
-        fn deliver(to: &mut Messages, from: NodeID, out: &[InternOut]) -> Vec<InternOut> {
+        pub(super) fn deliver(
+            to: &mut Messages,
+            from: NodeID,
+            out: &[InternOut],
+        ) -> Vec<InternOut> {
             out.iter()
                 .filter_map(|o| match o {
-                    InternOut::Routing(DHTRouterIn::MessageNeighbour(_, nw)) => Some(
-                        to.msg_dht_router(DHTRouterOut::MessageNeighbour(from, nw.clone())),
-                    ),
+                    InternOut::Routing(DHTRouterIn::MessageNeighbour(_, nw)) => {
+                        Some(to.msg_dht_router(DHTRouterOut::MessageNeighbour(from, nw.clone())))
+                    }
                     _ => None,
                 })
                 .flatten()
@@ -891,13 +940,17 @@ mod tests {
         }
 
         /// A Flo the realm rejects: `size * 3` is bigger than its `max_space`.
-        fn too_large(fr: &FloRealm) -> Flo {
+        pub(super) fn too_large(fr: &FloRealm) -> Flo {
             FloTesting::new(fr.realm_id(), &"x".repeat(40_000)).into()
         }
 
         /// Sends `msg` from `from` to `to`, and returns the neighbour
         /// messages `to` answers with.
-        fn send(to: &mut Messages, from: NodeID, msg: MessageNeighbour) -> Vec<MessageNeighbour> {
+        pub(super) fn send(
+            to: &mut Messages,
+            from: NodeID,
+            msg: MessageNeighbour,
+        ) -> Vec<MessageNeighbour> {
             let out = msg.to_neighbour(to.config.our_id).unwrap();
             neighbour_msgs(&deliver(to, from, &[out]))
                 .into_iter()
@@ -906,7 +959,7 @@ mod tests {
         }
 
         /// `b` offers `bad` to `a`: returns true if `a` asks for it.
-        fn requests(a: &mut Messages, b_id: NodeID, fr: &FloRealm, bad: &Flo) -> bool {
+        pub(super) fn requests(a: &mut Messages, b_id: NodeID, fr: &FloRealm, bad: &Flo) -> bool {
             let mut metas = a.realms[&fr.realm_id()].get_flo_metas();
             metas.push(FloMeta {
                 id: bad.flo_id(),
@@ -919,7 +972,7 @@ mod tests {
         }
 
         /// `a` gets `bad` from `b`, and doesn't store it.
-        fn reject(a: &mut Messages, b_id: NodeID, bad: &Flo) {
+        pub(super) fn reject(a: &mut Messages, b_id: NodeID, bad: &Flo) {
             send(a, b_id, MessageNeighbour::Flos(vec![(bad.clone(), vec![])]));
             assert!(a.read_flo(&bad.global_id()).is_none());
         }
@@ -977,7 +1030,8 @@ mod tests {
                 U256::rnd(),
             );
             let y = serde_yaml::to_string(&m)?;
-            let back: MessageNeighbour = serde_yaml::from_str(&y).map_err(|e| anyhow::anyhow!("{e}: {y}"))?;
+            let back: MessageNeighbour =
+                serde_yaml::from_str(&y).map_err(|e| anyhow::anyhow!("{e}: {y}"))?;
             assert_eq!(m, back);
             Ok(())
         }
@@ -1098,6 +1152,97 @@ mod tests {
             a.msg_dht_router(DHTRouterOut::NodeList(vec![]));
             connect(&mut a, b_id);
             assert!(has_filtered_request(&round(&mut a, a_id, &mut b, b_id)));
+            Ok(())
+        }
+    }
+
+    mod fetch_once {
+        use super::hash_sync::{node, *};
+        use super::*;
+
+        /// `a` holds only the realm, and has two neighbours offering `fs`.
+        fn setup() -> anyhow::Result<(Messages, FloRealm, Vec<Flo>, NodeID, NodeID)> {
+            let fr = realm()?;
+            let fs = flos(&fr, 3);
+            let (mut a, _) = node(&fr, &[]);
+            let (b1, b2) = (NodeID::rnd(), NodeID::rnd());
+            a.msg_dht_router(DHTRouterOut::NodeList(vec![b1, b2]));
+            Ok((a, fr, fs, b1, b2))
+        }
+
+        /// `from` offers the realm with `fs` to `a`: returns the requested
+        /// FloIDs.
+        fn offer(a: &mut Messages, from: NodeID, fr: &FloRealm, fs: &[Flo]) -> Vec<FloID> {
+            let (b, _) = node(fr, fs);
+            let metas = b.realms[&fr.realm_id()].get_flo_metas();
+            requested(&send(
+                a,
+                from,
+                MessageNeighbour::AvailableFlos(fr.realm_id(), metas),
+            ))
+        }
+
+        fn requested(msgs: &[MessageNeighbour]) -> Vec<FloID> {
+            msgs.iter()
+                .flat_map(|m| match m {
+                    MessageNeighbour::RequestFlos(_, ids) => ids.clone(),
+                    _ => vec![],
+                })
+                .collect()
+        }
+
+        #[test]
+        fn flos_requested_from_one_neighbour() -> anyhow::Result<()> {
+            let (mut a, fr, fs, b1, b2) = setup()?;
+            assert_eq!(3, offer(&mut a, b1, &fr, &fs).len());
+            assert!(offer(&mut a, b2, &fr, &fs).is_empty());
+            Ok(())
+        }
+
+        #[test]
+        fn realm_requested_from_one_neighbour() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let mut a = Messages::new(
+                DataStorageTemp::new_box(),
+                DHTConfig::default(NodeID::rnd()),
+            );
+            let (b1, b2) = (NodeID::rnd(), NodeID::rnd());
+            a.msg_dht_router(DHTRouterOut::NodeList(vec![b1, b2]));
+            let msg = MessageNeighbour::AvailableRealmIDs(vec![fr.realm_id()]);
+            assert_eq!(2, send(&mut a, b1, msg.clone()).len());
+            assert!(send(&mut a, b2, msg).is_empty());
+            Ok(())
+        }
+
+        #[test]
+        fn unanswered_request_times_out() -> anyhow::Result<()> {
+            let (mut a, fr, fs, b1, b2) = setup()?;
+            offer(&mut a, b1, &fr, &fs);
+            a.msg_dht_storage(DHTStorageIn::SyncFromNeighbors);
+            assert!(offer(&mut a, b2, &fr, &fs).is_empty());
+            a.msg_dht_storage(DHTStorageIn::SyncFromNeighbors);
+            assert_eq!(3, offer(&mut a, b2, &fr, &fs).len());
+            Ok(())
+        }
+
+        #[test]
+        fn received_flo_no_longer_in_flight() -> anyhow::Result<()> {
+            let (mut a, fr, _, b1, b2) = setup()?;
+            let bad = too_large(&fr);
+            assert!(requests(&mut a, b1, &fr, &bad));
+            reject(&mut a, b1, &bad);
+            let (auth, _) = crate::flo::auth::FloAuth::genesis(fr.realm_id());
+            a.msg_dht_storage(DHTStorageIn::StoreFlo(auth.flo().clone()));
+            assert!(requests(&mut a, b2, &fr, &bad));
+            Ok(())
+        }
+
+        #[test]
+        fn disconnect_frees_requests() -> anyhow::Result<()> {
+            let (mut a, fr, fs, b1, b2) = setup()?;
+            offer(&mut a, b1, &fr, &fs);
+            a.msg_dht_router(DHTRouterOut::NodeList(vec![b2]));
+            assert_eq!(3, offer(&mut a, b2, &fr, &fs).len());
             Ok(())
         }
     }

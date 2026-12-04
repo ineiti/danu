@@ -26,16 +26,13 @@ changed since the last full sync.
 - The remembered Flos of a realm are cleared when a FloAuth is stored in it,
   and all of them every 60 syncs (one hour).
 
-## 3. Fetch missing Flos from one neighbour only
+## 3. Fetch missing Flos from one neighbour only — done
 
-A node missing a realm or Flos sends `RequestFlos` to every neighbour that
-offers them (`MessageNeighbour::AvailableRealmIDs` and `AvailableFlos` in
-`flmodules/src/dht_storage/intern.rs`), so it downloads the same Flos once per
-neighbour. A new peer pulls the whole realm (> 500 kB) from each neighbour.
+Design: [docs/superpowers/specs/2026-12-04-dht-fetch-once-design.md](docs/superpowers/specs/2026-12-04-dht-fetch-once-design.md).
 
-- Remember which Flos have been requested and from whom, and request each
-  missing Flo from only one neighbour.
-- If no answer arrives within a timeout, request it from another neighbour.
+Each missing Flo or new realm is requested from the first neighbour offering
+it. It is requested from another neighbour if it doesn't arrive within two
+syncs or the first neighbour disconnects.
 
 ## 4. Evict by distance, age and number of reads
 
