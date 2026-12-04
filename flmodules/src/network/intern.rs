@@ -49,6 +49,8 @@ pub(super) enum InternOut {
 }
 
 const UPDATE_INTERVAL: usize = 60;
+/// Ticks an outgoing connection setup may take before [Intern::connect] starts a new one.
+const SETUP_TIMEOUT: usize = 10;
 
 pub(super) struct Intern {
     node_config: NodeConfig,
@@ -173,6 +175,9 @@ impl Intern {
     }
 
     fn msg_tick(&mut self) -> Vec<InternOut> {
+        for ioc in self.connections.values_mut() {
+            ioc.tick();
+        }
         self.get_update -= 1;
         (self.get_update == 0)
             .then(|| {
@@ -263,15 +268,14 @@ impl Intern {
             log::trace!("Already connected to {}", dst);
             vec![]
         } else {
-            if self.connection_state_check(dst, &Direction::Outgoing, &ConnectionState::Setup) {
-                // TODO: with the Helium browser, this message appears a lot. And then Helium doesn't
-                // connect with webrtc.
-                log::warn!(
-                    "Asking to connect to {dst} while connection setup is in place - starting new setup"
-                );
-            } else {
-                self.connection_state_set(*dst, &Direction::Outgoing, ConnectionState::Setup);
+            if let Some(ticks) = self.connections.get(dst).and_then(|ioc| ioc.setup_ticks()) {
+                if ticks < SETUP_TIMEOUT {
+                    log::trace!("Connection setup to {dst} is running since {ticks} ticks");
+                    return vec![];
+                }
+                log::debug!("Connection setup to {dst} timed out - starting new setup");
             }
+            self.connection_state_set(*dst, &Direction::Outgoing, ConnectionState::Setup);
             vec![InternOut::WebRTC(WebRTCConnIn::Connect(*dst))]
         }
     }
@@ -352,6 +356,8 @@ enum ConnectionState {
 struct IOConnection {
     incoming: ConnectionState,
     outgoing: ConnectionState,
+    /// Ticks since the outgoing connection went into [ConnectionState::Setup].
+    outgoing_setup_ticks: usize,
 }
 
 impl IOConnection {
@@ -359,9 +365,19 @@ impl IOConnection {
         let mut ioc = IOConnection {
             incoming: ConnectionState::None,
             outgoing: ConnectionState::None,
+            outgoing_setup_ticks: 0,
         };
         ioc.set(dir, state);
         ioc
+    }
+
+    fn tick(&mut self) {
+        self.outgoing_setup_ticks += 1;
+    }
+
+    /// Ticks since the outgoing setup started, if it is still running.
+    fn setup_ticks(&self) -> Option<usize> {
+        (self.outgoing == ConnectionState::Setup).then_some(self.outgoing_setup_ticks)
     }
 
     fn get(&self, dir: &Direction) -> &ConnectionState {
@@ -374,7 +390,12 @@ impl IOConnection {
     fn set(&mut self, dir: &Direction, state: ConnectionState) {
         match dir {
             Direction::Incoming => self.incoming = state,
-            Direction::Outgoing => self.outgoing = state,
+            Direction::Outgoing => {
+                if state == ConnectionState::Setup {
+                    self.outgoing_setup_ticks = 0;
+                }
+                self.outgoing = state
+            }
         }
     }
 }
@@ -452,5 +473,67 @@ where
 {
     fn into_vec(self) -> Vec<D> {
         self.into_iter().map(std::convert::Into::into).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(dst: NodeID) -> InternIn {
+        InternIn::Network(NetworkIn::MessageToNode(
+            dst,
+            NetworkWrapper {
+                module: "Test".into(),
+                msg: "msg".into(),
+            },
+        ))
+    }
+
+    async fn connects(intern: &mut Intern, msg: InternIn, dst: NodeID) -> usize {
+        intern
+            .messages(vec![msg])
+            .await
+            .iter()
+            .filter(|out| **out == InternOut::WebRTC(WebRTCConnIn::Connect(dst)))
+            .count()
+    }
+
+    #[tokio::test]
+    async fn test_connect_waits_for_setup() -> anyhow::Result<()> {
+        let mut intern = Intern::start(NodeConfig::new()).await?.0;
+        let dst = NodeID::rnd();
+
+        assert_eq!(1, connects(&mut intern, message(dst), dst).await);
+        // A running setup is not restarted by messages or connection requests.
+        assert_eq!(0, connects(&mut intern, message(dst), dst).await);
+        let connect = InternIn::Network(NetworkIn::Connect(dst));
+        assert_eq!(0, connects(&mut intern, connect.clone(), dst).await);
+
+        // Once the setup timed out, a new setup is started.
+        for _ in 0..SETUP_TIMEOUT {
+            intern.messages(vec![InternIn::Tick]).await;
+        }
+        assert_eq!(1, connects(&mut intern, message(dst), dst).await);
+        assert_eq!(0, connects(&mut intern, connect, dst).await);
+
+        // After a disconnection, a new setup starts right away.
+        {
+            let dir = Direction::Outgoing;
+            intern
+                .messages(vec![InternIn::WebRTC(WebRTCConnOut::Message(
+                    dst,
+                    NCOutput::Connected(dir.clone()),
+                ))])
+                .await;
+            intern
+                .messages(vec![InternIn::WebRTC(WebRTCConnOut::Message(
+                    dst,
+                    NCOutput::Disconnected(dir),
+                ))])
+                .await;
+        }
+        assert_eq!(1, connects(&mut intern, message(dst), dst).await);
+        Ok(())
     }
 }
