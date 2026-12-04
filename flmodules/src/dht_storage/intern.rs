@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use flarch::{
     broker::SubsystemHandler,
@@ -115,6 +115,12 @@ pub struct Messages {
     last_synced: HashMap<(NodeID, RealmID, SyncFilter), U256>,
     /// The filter of the last RequestFloMetasFiltered sent to a neighbour.
     requested_filter: HashMap<(NodeID, RealmID), SyncFilter>,
+    /// Flos received from a neighbour which weren't stored, so they're not
+    /// requested again. Cleared when a FloAuth arrives in the realm, and
+    /// every [Self::REJECTED_RESET] syncs.
+    rejected: HashMap<RealmID, HashSet<(FloID, FloRevision)>>,
+    /// Syncs since the rejected Flos were last cleared.
+    syncs: u32,
     nodes: Vec<NodeID>,
     config: DHTConfig,
     ds: Box<dyn DataStorage + Send>,
@@ -132,6 +138,8 @@ impl Messages {
             forwarded: VecDeque::new(),
             last_synced: HashMap::new(),
             requested_filter: HashMap::new(),
+            rejected: HashMap::new(),
+            syncs: 0,
             config,
             nodes: vec![],
             ds,
@@ -200,6 +208,11 @@ impl Messages {
                 out
             }
             DHTStorageIn::SyncFromNeighbors => {
+                self.syncs += 1;
+                if self.syncs >= Self::REJECTED_RESET {
+                    self.syncs = 0;
+                    self.rejected.clear();
+                }
                 let mut out = vec![MessageNeighbour::RequestRealmIDs
                     .to_broadcast()
                     .expect("Creating Request broadcast")];
@@ -361,10 +374,16 @@ impl Messages {
                     vec![MessageNeighbour::AvailableFlos(realm_id, fm)]
                 }),
             MessageNeighbour::AvailableFlos(realm_id, flo_metas) => {
+                let rejected = self.rejected.get(&realm_id);
+                let wanted = flo_metas
+                    .iter()
+                    .filter(|m| !rejected.is_some_and(|r| r.contains(&(m.id.clone(), m.version))))
+                    .cloned()
+                    .collect::<Vec<_>>();
                 match self
                     .realms
                     .get(&realm_id)
-                    .map(|realm| realm.sync_available(&flo_metas))
+                    .map(|realm| realm.sync_available(&wanted))
                 {
                     Some(Some(needed)) => vec![MessageNeighbour::RequestFlos(realm_id, needed)],
                     Some(None) => {
@@ -423,6 +442,7 @@ impl Messages {
             MessageNeighbour::Flos(flo_cuckoos) => {
                 for (flo, cuckoos) in flo_cuckoos {
                     intern.extend(self.store_flo(flo.clone()));
+                    self.remember_rejected(&flo);
                     self.realms.get_mut(&flo.realm_id()).map(|realm| {
                         cuckoos
                             .into_iter()
@@ -437,6 +457,27 @@ impl Messages {
         .collect::<Vec<_>>();
         msgs.extend(intern);
         msgs
+    }
+
+    /// Syncs after which the rejected Flos are requested again: one hour.
+    const REJECTED_RESET: u32 = 60;
+    /// The maximum number of rejected Flos remembered per realm.
+    const MAX_REJECTED: usize = 1000;
+
+    /// Remembers `flo` if it arrived from a neighbour but wasn't stored.
+    fn remember_rejected(&mut self, flo: &Flo) {
+        if self
+            .realms
+            .get(&flo.realm_id())
+            .is_none_or(|realm| realm.has_flo(flo))
+        {
+            return;
+        }
+        let rejected = self.rejected.entry(flo.realm_id()).or_default();
+        if rejected.len() >= Self::MAX_REJECTED {
+            rejected.clear();
+        }
+        rejected.insert((flo.flo_id(), flo.version()));
     }
 
     fn read_flo(&self, id: &GlobalID) -> Option<FloCuckoo> {
@@ -507,6 +548,9 @@ impl Messages {
             }
             if new_flo {
                 Self::retry_pending(realm, pending);
+                if flo.flo_type() == AuthData::FLO_TYPE {
+                    self.rejected.remove(&flo.realm_id());
+                }
             } else if flo.flo_type() == AuthData::FLO_TYPE
                 && !realm.has_flo(&flo)
                 && !pending.iter().any(|p| p.flo_id() == flo.flo_id())
@@ -844,6 +888,85 @@ mod tests {
 
         fn connect(a: &mut Messages, b_id: NodeID) {
             a.msg_dht_router(DHTRouterOut::NodeList(vec![b_id]));
+        }
+
+        /// A Flo the realm rejects: `size * 3` is bigger than its `max_space`.
+        fn too_large(fr: &FloRealm) -> Flo {
+            FloTesting::new(fr.realm_id(), &"x".repeat(40_000)).into()
+        }
+
+        /// Sends `msg` from `from` to `to`, and returns the neighbour
+        /// messages `to` answers with.
+        fn send(to: &mut Messages, from: NodeID, msg: MessageNeighbour) -> Vec<MessageNeighbour> {
+            let out = msg.to_neighbour(to.config.our_id).unwrap();
+            neighbour_msgs(&deliver(to, from, &[out]))
+                .into_iter()
+                .map(|(_, m)| m)
+                .collect()
+        }
+
+        /// `b` offers `bad` to `a`: returns true if `a` asks for it.
+        fn requests(a: &mut Messages, b_id: NodeID, fr: &FloRealm, bad: &Flo) -> bool {
+            let mut metas = a.realms[&fr.realm_id()].get_flo_metas();
+            metas.push(FloMeta {
+                id: bad.flo_id(),
+                cuckoos: 0,
+                version: bad.version(),
+            });
+            send(a, b_id, MessageNeighbour::AvailableFlos(fr.realm_id(), metas))
+                .iter()
+                .any(|m| matches!(m, MessageNeighbour::RequestFlos(_, ids) if ids.contains(&bad.flo_id())))
+        }
+
+        /// `a` gets `bad` from `b`, and doesn't store it.
+        fn reject(a: &mut Messages, b_id: NodeID, bad: &Flo) {
+            send(a, b_id, MessageNeighbour::Flos(vec![(bad.clone(), vec![])]));
+            assert!(a.read_flo(&bad.global_id()).is_none());
+        }
+
+        #[test]
+        fn rejected_flo_not_requested_again() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (mut a, _) = node(&fr, &[]);
+            let b_id = NodeID::rnd();
+            connect(&mut a, b_id);
+            let bad = too_large(&fr);
+            assert!(requests(&mut a, b_id, &fr, &bad));
+            reject(&mut a, b_id, &bad);
+            assert!(!requests(&mut a, b_id, &fr, &bad));
+            Ok(())
+        }
+
+        #[test]
+        fn rejected_flo_retried_after_an_hour() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (mut a, _) = node(&fr, &[]);
+            let b_id = NodeID::rnd();
+            connect(&mut a, b_id);
+            let bad = too_large(&fr);
+            reject(&mut a, b_id, &bad);
+            for _ in 0..59 {
+                a.msg_dht_storage(DHTStorageIn::SyncFromNeighbors);
+            }
+            assert!(!requests(&mut a, b_id, &fr, &bad));
+            a.msg_dht_storage(DHTStorageIn::SyncFromNeighbors);
+            assert!(requests(&mut a, b_id, &fr, &bad));
+            Ok(())
+        }
+
+        #[test]
+        fn rejected_flo_retried_after_new_auth() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (mut a, _) = node(&fr, &[]);
+            let b_id = NodeID::rnd();
+            connect(&mut a, b_id);
+            let bad = too_large(&fr);
+            reject(&mut a, b_id, &bad);
+            let (auth, _) = crate::flo::auth::FloAuth::genesis(fr.realm_id());
+            a.msg_dht_storage(DHTStorageIn::StoreFlo(auth.flo().clone()));
+            assert!(a.read_flo(&auth.global_id()).is_some());
+            assert!(requests(&mut a, b_id, &fr, &bad));
+            Ok(())
         }
 
         #[test]

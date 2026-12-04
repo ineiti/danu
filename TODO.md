@@ -14,19 +14,17 @@ Design: [docs/superpowers/specs/2026-12-03-dht-sync-hash-design.md](docs/superpo
 Each node asks every neighbour for a hash of only the Flos it would keep (by
 the score of its `EvictionRule`), and downloads the `FloMeta` list only when that hash
 changed since the last full sync.
-A Flo a neighbour offers but which never verifies locally still makes the
-full list come back every minute, until item 2 is done.
 
-## 2. Don't re-request Flos that would be dropped
+## 2. Don't re-request Flos that would be dropped — done
 
-`RealmStorage::sync_available` (`flmodules/src/dht_storage/core.rs`) requests
-every Flo that is missing locally, even if the realm is full and the Flo
-would be evicted right away (`upsert_flo_with` / `remove_lowest_score`). Once a
-realm reaches `max_space`, every evicted Flo is fetched again from every
-neighbour each minute.
-
-- `sync_available` skips Flos which `upsert_flo_with` would not keep
-  (distance and free space), and Flos which don't verify.
+- A full realm only asks for Flos scoring more than its lowest kept score,
+  as only those can be stored (`RealmStorage::sync_filter`).
+- A Flo received from a neighbour but not stored (doesn't verify, too large,
+  doesn't fit) is remembered per realm with its version, and left out when
+  comparing the neighbour's `AvailableFlos`. A newer version is still
+  fetched.
+- The remembered Flos of a realm are cleared when a FloAuth is stored in it,
+  and all of them every 60 syncs (one hour).
 
 ## 3. Fetch missing Flos from one neighbour only
 

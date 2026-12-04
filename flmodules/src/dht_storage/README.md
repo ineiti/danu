@@ -24,6 +24,7 @@ For more details, refer to [Flo](../flo/README.md).
   usage will be done with the `Blob`.
 - `Badge`, `ACE` and `Rules` refer to control structures for the signatures and the verification,
   allowing flexible configuration of the access to the `Flo`s.
+
 # Synchronization
 
 Every minute, each node synchronizes every realm with its neighbours:
@@ -36,6 +37,9 @@ Every minute, each node synchronizes every realm with its neighbours:
 3. Otherwise the node sends `RequestFloMetasFiltered(realm, filter)`, gets the
    filtered `AvailableFlos`, and requests the Flos it is missing with
    `RequestFlos`. Once nothing is missing, it remembers the hash of that list.
+   Flos received but not stored (they don't verify or don't fit) aren't
+   requested again, until a FloAuth arrives in the realm or an hour has
+   passed.
 
 The filter is the node's `SyncFilter`:
 - `All` while the realm still has room for an average Flo;
