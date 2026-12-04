@@ -361,7 +361,7 @@ impl From<DHTRouterOut> for InternOut {
 
 impl TranslateFrom<TimerMessage> for InternIn {
     fn translate(msg: TimerMessage) -> Option<Self> {
-        (msg == TimerMessage::Second).then(|| InternIn::Tick)
+        (msg == TimerMessage::TenSeconds).then(|| InternIn::Tick)
     }
 }
 

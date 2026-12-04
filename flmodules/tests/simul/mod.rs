@@ -159,6 +159,7 @@ impl Simul {
     pub async fn tick(&mut self) -> anyhow::Result<()> {
         self.settle().await?;
         self.timer.broker.emit_msg_out(TimerMessage::Second)?;
+        self.timer.broker.emit_msg_out(TimerMessage::TenSeconds)?;
         self.settle().await
     }
 

@@ -431,6 +431,7 @@ mod tests {
             self.nodes.push(n_s.clone());
             self.simul.send_node_info().await?;
             self.tick.broker.emit_msg_out(TimerMessage::Second)?;
+            self.tick.broker.emit_msg_out(TimerMessage::TenSeconds)?;
             Ok(n_s)
         }
 

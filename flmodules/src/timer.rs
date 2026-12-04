@@ -7,6 +7,7 @@ use flarch::tasks::{now, spawn_local, Interval};
 #[derive(Debug, Clone, PartialEq)]
 pub enum TimerMessage {
     Second,
+    TenSeconds,
     Minute,
 }
 
@@ -41,6 +42,12 @@ impl Timer {
                     .emit_msg_out(TimerMessage::Second)
                     .err()
                     .map(|e| log::error!("While emitting timer: {e:?}"));
+                if seconds % 10 == 0 {
+                    broker_cl
+                        .emit_msg_out(TimerMessage::TenSeconds)
+                        .err()
+                        .map(|e| log::error!("While emitting timer: {e:?}"));
+                }
                 if seconds == 60 {
                     broker_cl
                         .emit_msg_out(TimerMessage::Minute)
@@ -67,10 +74,21 @@ impl Timer {
         timer
             .add_translator_o_ti(
                 broker,
-                Box::new(move |m| match m {
-                    TimerMessage::Second => Some(msg.clone()),
-                    TimerMessage::Minute => None,
-                }),
+                Box::new(move |m| (m == TimerMessage::Second).then(|| msg.clone())),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn ten_seconds<I: Message + 'static, O: Message + 'static>(
+        mut timer: BrokerTimer,
+        broker: Broker<I, O>,
+        msg: I,
+    ) -> anyhow::Result<()> {
+        timer
+            .add_translator_o_ti(
+                broker,
+                Box::new(move |m| (m == TimerMessage::TenSeconds).then(|| msg.clone())),
             )
             .await?;
         Ok(())
@@ -84,10 +102,7 @@ impl Timer {
         timer
             .add_translator_o_ti(
                 broker,
-                Box::new(move |m| match m {
-                    TimerMessage::Second => None,
-                    TimerMessage::Minute => Some(msg.clone()),
-                }),
+                Box::new(move |m| (m == TimerMessage::Minute).then(|| msg.clone())),
             )
             .await?;
         Ok(())

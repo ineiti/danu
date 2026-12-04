@@ -75,10 +75,7 @@ impl DHTRouter {
             InternIn::DHTRouter,
             InternOut::DHTRouter
         );
-        #[cfg(feature = "testing")]
-        Timer::second(timer, intern, InternIn::Tick).await?;
-        #[cfg(not(feature = "testing"))]
-        Timer::minute(timer, intern, InternIn::Tick).await?;
+        Timer::ten_seconds(timer, intern, InternIn::Tick).await?;
 
         Ok(DHTRouter { broker, stats })
     }
@@ -136,7 +133,7 @@ mod tests {
                 .await?;
         }
 
-        timer.settle_msg_out(TimerMessage::Second).await?;
+        timer.settle_msg_out(TimerMessage::TenSeconds).await?;
 
         let dhtm_closest = |id: NodeID, module: &str, msg: &str| {
             DHTRouterIn::MessageClosest(
