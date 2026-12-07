@@ -9,7 +9,7 @@ No need to
 - buy a token to participate, your node will receive some after 1 minute
 - get rich by investing early in a Ponzi scheme
 
-For a more thorough introduction to the goals of fledger, see here: [Fledger Docs](https://fledg.re)
+For a more thorough introduction to the goals of fledger, see here: [Fledger Docs](https://danu.li)
 
 A first use-case of Fledger is to have a decentralized chat-application:
 1. A user clicks on the link to the website
