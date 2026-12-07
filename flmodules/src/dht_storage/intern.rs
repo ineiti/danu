@@ -162,6 +162,11 @@ impl Messages {
             DHTRouterOut::MessageClosest(origin, _last_hop, key, msg) => msg
                 .unwrap_yaml(MODULE_NAME)
                 .map(|mn| self.msg_routing(true, origin, key, mn)),
+            DHTRouterOut::MessageHop(origin, _last_hop, next_hop, key, msg) => {
+                Some(vec![InternOut::Routing(DHTRouterIn::ForwardHop(
+                    origin, next_hop, key, msg,
+                ))])
+            }
             DHTRouterOut::MessageDest(_origin, _last_hop, msg) => {
                 msg.unwrap_yaml(MODULE_NAME).map(|mn| self.msg_dest(mn))
             }

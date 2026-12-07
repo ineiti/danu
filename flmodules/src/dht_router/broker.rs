@@ -28,6 +28,13 @@ pub enum DHTRouterIn {
     /// Routes the message to a specific node. No guarantee can be given
     /// as to the delivery of the message.
     MessageDirect(NodeID, NetworkWrapper),
+    /// Routes the message to the closest node representing the ID, but
+    /// every node on the route gets it as [DHTRouterOut::MessageHop] and
+    /// forwards it itself with [DHTRouterIn::ForwardHop].
+    MessageClosestHop(U256, NetworkWrapper),
+    /// ForwardHop(origin, next_hop, key, msg) passes a message received
+    /// with [DHTRouterOut::MessageHop] on to the next hop.
+    ForwardHop(NodeID, NodeID, U256, NetworkWrapper),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -37,6 +44,9 @@ pub enum DHTRouterOut {
     MessageRouting(NodeID, NodeID, NodeID, U256, NetworkWrapper),
     // MessageClosest(origin, last_hop, key, msg)
     MessageClosest(NodeID, NodeID, U256, NetworkWrapper),
+    // MessageHop(origin, last_hop, next_hop, key, msg): a message sent with
+    // [DHTRouterIn::MessageClosestHop], which is not forwarded by the router.
+    MessageHop(NodeID, NodeID, NodeID, U256, NetworkWrapper),
     // MessageDest(origin, last_hop, msg)
     MessageDest(NodeID, NodeID, NetworkWrapper),
     /// List of currently active nodes

@@ -42,6 +42,9 @@ pub enum ModuleMessage {
     /// should get an opportunity for cache in all nodes it passes through.
     /// No messages are emitted during routing.
     Direct(NodeID, NodeID, NetworkWrapper),
+    /// Like Closest, but each node on the path forwards the message itself
+    /// after receiving it as [DHTRouterOut::MessageHop].
+    ClosestHop(NodeID, U256, NetworkWrapper),
 }
 
 /// The messages here represent all possible interactions with this module.
@@ -101,6 +104,9 @@ impl Intern {
                 ModuleMessage::Closest(orig, key, msg) => {
                     self.message_closest(orig, from, key, msg)
                 }
+                ModuleMessage::ClosestHop(orig, key, msg) => {
+                    self.message_closest_hop(orig, from, key, msg)
+                }
                 ModuleMessage::Direct(orig, dst, msg) => self.message_direct(orig, from, dst, msg),
                 ModuleMessage::Neighbour(network_wrapper) => {
                     vec![DHTRouterOut::MessageNeighbour(from, network_wrapper).into()]
@@ -134,6 +140,16 @@ impl Intern {
                 .collect(),
             DHTRouterIn::MessageClosest(key, msg) => self.new_closest(key, msg),
             DHTRouterIn::MessageDirect(key, msg) => self.new_direct(key, msg),
+            DHTRouterIn::MessageClosestHop(key, msg) => self
+                .next_hop(&key, None)
+                .map(|next_hop| {
+                    vec![ModuleMessage::ClosestHop(self.core.config.root, key, msg)
+                        .wrapper_network(next_hop)]
+                })
+                .unwrap_or_default(),
+            DHTRouterIn::ForwardHop(orig, next_hop, key, msg) => {
+                vec![ModuleMessage::ClosestHop(orig, key, msg).wrapper_network(next_hop)]
+            }
             DHTRouterIn::MessageNeighbour(dst, network_wrapper) => {
                 if !self.connected.contains(&dst) {
                     log::warn!(
@@ -253,6 +269,26 @@ impl Intern {
         }
     }
 
+    fn next_hop(&self, key: &U256, last_hop: Option<&NodeID>) -> Option<NodeID> {
+        self.closest_or_connected(key.clone(), last_hop)
+            .first()
+            .cloned()
+    }
+
+    fn message_arrived(
+        &self,
+        orig: NodeID,
+        last_hop: NodeID,
+        key: U256,
+        msg: NetworkWrapper,
+    ) -> Vec<InternOut> {
+        if key == self.core.config.root {
+            vec![DHTRouterOut::MessageDest(orig, last_hop, msg).into()]
+        } else {
+            vec![DHTRouterOut::MessageClosest(orig, last_hop, key, msg).into()]
+        }
+    }
+
     fn message_closest(
         &self,
         orig: NodeID,
@@ -260,21 +296,28 @@ impl Intern {
         key: U256,
         msg: NetworkWrapper,
     ) -> Vec<InternOut> {
-        match self
-            .closest_or_connected(key.clone(), Some(&last_hop))
-            .first()
-        {
-            Some(&next_hop) => vec![
+        match self.next_hop(&key, Some(&last_hop)) {
+            Some(next_hop) => vec![
                 ModuleMessage::Closest(orig, key, msg.clone()).wrapper_network(next_hop),
                 DHTRouterOut::MessageRouting(orig, last_hop, next_hop, key, msg).into(),
             ],
-            None => {
-                if key == self.core.config.root {
-                    vec![DHTRouterOut::MessageDest(orig, last_hop, msg).into()]
-                } else {
-                    vec![DHTRouterOut::MessageClosest(orig, last_hop, key, msg).into()]
-                }
+            None => self.message_arrived(orig, last_hop, key, msg),
+        }
+    }
+
+    // Like message_closest, but lets the storage forward the message.
+    fn message_closest_hop(
+        &self,
+        orig: NodeID,
+        last_hop: NodeID,
+        key: U256,
+        msg: NetworkWrapper,
+    ) -> Vec<InternOut> {
+        match self.next_hop(&key, Some(&last_hop)) {
+            Some(next_hop) => {
+                vec![DHTRouterOut::MessageHop(orig, last_hop, next_hop, key, msg).into()]
             }
+            None => self.message_arrived(orig, last_hop, key, msg),
         }
     }
 
@@ -413,5 +456,135 @@ mod tests {
         assert_eq!(4, out.len());
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod hop_tests {
+    use std::str::FromStr;
+
+    use flarch::nodeids::{NodeIDs, U256};
+
+    use super::*;
+
+    fn intern(root: &str, connected: &[&str]) -> Intern {
+        let mut i = Intern::new(Config {
+            root: U256::from_str(root).unwrap(),
+            k: 1,
+            ping_interval: 2,
+            ping_timeout: 4,
+        })
+        .0;
+        let ids: Vec<NodeID> = connected
+            .iter()
+            .map(|s| U256::from_str(s).unwrap())
+            .collect();
+        i.msg_network(RouterOut::NodeIDsConnected(NodeIDs::from(ids)));
+        i
+    }
+
+    fn payload() -> NetworkWrapper {
+        NetworkWrapper::wrap_yaml("Test", &"payload".to_string()).unwrap()
+    }
+
+    fn sent_modules(out: &[InternOut]) -> Vec<(NodeID, ModuleMessage)> {
+        out.iter()
+            .filter_map(|o| match o {
+                InternOut::Network(RouterIn::NetworkWrapperToNetwork(dst, w)) => {
+                    w.unwrap_yaml(MODULE_NAME).map(|m| (*dst, m))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn closest_hop_is_not_forwarded() {
+        let from = U256::from_str("80").unwrap();
+        let target = U256::from_str("40").unwrap();
+        let orig = U256::from_str("c0").unwrap();
+        let mut i = intern("00", &["80", "40"]);
+        let w = ModuleMessage::ClosestHop(orig, target, payload());
+        let out = i
+            .messages(vec![InternIn::Network(
+                RouterOut::NetworkWrapperFromNetwork(
+                    from,
+                    NetworkWrapper::wrap_yaml(MODULE_NAME, &w).unwrap(),
+                ),
+            )])
+            .await;
+        let hops: Vec<_> = out
+            .iter()
+            .filter_map(|o| match o {
+                InternOut::DHTRouter(DHTRouterOut::MessageHop(o, l, n, k, m)) => {
+                    Some((*o, *l, *n, *k, m.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(vec![(orig, from, target, target, payload())], hops);
+        assert!(sent_modules(&out).iter().all(|(_, m)| !matches!(
+            m,
+            ModuleMessage::Closest(..) | ModuleMessage::ClosestHop(..)
+        )));
+    }
+
+    #[tokio::test]
+    async fn forward_hop_sends_closest_hop() {
+        let orig = U256::from_str("c0").unwrap();
+        let next = U256::from_str("40").unwrap();
+        let key = U256::from_str("41").unwrap();
+        let mut i = intern("00", &["40"]);
+        let out = i
+            .messages(vec![InternIn::DHTRouter(DHTRouterIn::ForwardHop(
+                orig,
+                next,
+                key,
+                payload(),
+            ))])
+            .await;
+        assert_eq!(1, out.len());
+        assert_eq!(
+            vec![(next, ModuleMessage::ClosestHop(orig, key, payload()))],
+            sent_modules(&out)
+        );
+    }
+
+    #[tokio::test]
+    async fn closest_hop_at_closest_node() {
+        let from = U256::from_str("80").unwrap();
+        let orig = U256::from_str("c0").unwrap();
+        let key = U256::from_str("01").unwrap();
+        let mut i = intern("00", &[]);
+        let w = ModuleMessage::ClosestHop(orig, key, payload());
+        let out = i
+            .messages(vec![InternIn::Network(
+                RouterOut::NetworkWrapperFromNetwork(
+                    from,
+                    NetworkWrapper::wrap_yaml(MODULE_NAME, &w).unwrap(),
+                ),
+            )])
+            .await;
+        assert!(out.iter().any(|o| matches!(o,
+            InternOut::DHTRouter(DHTRouterOut::MessageClosest(o, l, k, m))
+                if *o == orig && *l == from && *k == key && *m == payload())));
+        assert!(sent_modules(&out).is_empty());
+    }
+
+    #[tokio::test]
+    async fn closest_hop_starts_from_self() {
+        let key = U256::from_str("40").unwrap();
+        let root = U256::from_str("00").unwrap();
+        let mut i = intern("00", &["40"]);
+        let out = i
+            .messages(vec![InternIn::DHTRouter(DHTRouterIn::MessageClosestHop(
+                key,
+                payload(),
+            ))])
+            .await;
+        assert_eq!(
+            vec![(key, ModuleMessage::ClosestHop(root, key, payload()))],
+            sent_modules(&out)
+        );
     }
 }
