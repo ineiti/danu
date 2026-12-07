@@ -172,6 +172,9 @@ pub struct RealmStorage {
     flos: HashMap<FloID, FloStorage>,
     distances: HashMap<usize, Vec<FloID>>,
     pub size: u64,
+    /// How often this node saw each Flo being read, stored here or not.
+    #[serde(default)]
+    reads: HashMap<FloID, u32>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -221,6 +224,7 @@ impl RealmStorage {
             flos: HashMap::new(),
             distances: HashMap::new(),
             size: 0,
+            reads: HashMap::new(),
         };
         s.put(realm.flo().clone());
         Ok(s)
@@ -462,9 +466,57 @@ impl RealmStorage {
 
     /// The score of `fs` for this node.
     fn score(&self, fs: &FloStorage) -> u64 {
-        self.dht_config
-            .eviction
-            .score(&self.dht_config.our_id, fs, now())
+        self.score_id(&fs.flo.flo_id())
+    }
+
+    /// The score of the Flo `id` for this node: its depth plus a bonus for
+    /// its reads, so a Flo read 2^k times counts as if it shared k more bits
+    /// with this node's ID.
+    pub(super) fn score_id(&self, id: &FloID) -> u64 {
+        let depth = match self.dht_config.eviction {
+            EvictionRule::Depth => KNode::get_depth(&self.dht_config.our_id, id) as u64,
+        };
+        depth + (1 + self.reads(id)).ilog2() as u64
+    }
+
+    /// When a read count reaches this value, all counts of the realm are
+    /// halved.
+    pub const MAX_COUNT: u32 = 1024;
+    /// The maximum number of read counts kept per realm.
+    pub const MAX_READS: usize = 10_000;
+
+    /// Counts a read of the Flo `id`. Counts don't decay with time, they only
+    /// shrink relative to the other Flos being read.
+    pub fn count_read(&mut self, id: &FloID) {
+        if !self.reads.contains_key(id) && self.reads.len() >= Self::MAX_READS {
+            if let Some(lowest) = self
+                .reads
+                .iter()
+                .min_by_key(|(_, count)| **count)
+                .map(|(id, _)| id.clone())
+            {
+                self.reads.remove(&lowest);
+            }
+        }
+        let count = self.reads.entry(id.clone()).or_insert(0);
+        *count += 1;
+        if *count >= Self::MAX_COUNT {
+            self.reads.values_mut().for_each(|c| *c /= 2);
+            self.reads.retain(|_, c| *c > 0);
+        }
+    }
+
+    /// How often this node saw the Flo `id` being read.
+    pub fn reads(&self, id: &FloID) -> u32 {
+        self.reads.get(id).cloned().unwrap_or(0)
+    }
+
+    /// Whether the Flo `id` would be stored if it arrived now.
+    pub fn would_keep(&self, id: &FloID) -> bool {
+        match self.sync_filter() {
+            SyncFilter::All => true,
+            SyncFilter::MinScore(_, min) => self.score_id(id) >= min,
+        }
     }
 
     /// The total size of the evictable Flos scoring less than `score`.
@@ -886,6 +938,138 @@ mod tests {
         neighbour.put(boundary.clone());
         let offered = neighbour.get_flo_metas_filtered(&root, &filter);
         assert!(!offered.iter().any(|m| m.id == boundary.flo_id()));
+        Ok(())
+    }
+
+    /// Like [get_flo_depth], but the Flo verifies.
+    fn get_pass_flo_depth(root: &NodeID, rid: &RealmID, depth: usize) -> Flo {
+        loop {
+            let flo = Flo::from_content(
+                rid.clone(),
+                FloConfig::new(Cuckoo::None),
+                ConditionLink::Pass,
+                ConditionLink::Pass,
+                &U256::rnd(),
+            );
+            if KNode::get_depth(root, &*flo.flo_id()) == depth {
+                return flo;
+            }
+        }
+    }
+
+    fn read_n(storage: &mut RealmStorage, id: &FloID, n: u32) {
+        for _ in 0..n {
+            storage.count_read(id);
+        }
+    }
+
+    #[test]
+    fn reads_raise_score() -> anyhow::Result<()> {
+        let (mut storage, root) = storage_depths()?;
+        let rid = storage.realm_id.clone();
+        let flo = get_flo_depth(&root, &rid, 2);
+        storage.put(flo.clone());
+        let id = flo.flo_id();
+        let mut scores = vec![storage.score_id(&id)];
+        for n in [1, 2, 4] {
+            read_n(&mut storage, &id, n);
+            scores.push(storage.score_id(&id));
+        }
+        assert_eq!(vec![2, 3, 4, 5], scores);
+        Ok(())
+    }
+
+    #[test]
+    fn popular_far_flo_survives() -> anyhow::Result<()> {
+        let root = U256::from_str("00")?;
+        let realm = get_realm_depth(&root, 0);
+        let rid = realm.realm_id();
+        let mut storage = RealmStorage::new(DHTConfig::default(root), realm)?;
+        storage.realm_config.max_space = 1_000_000;
+        let far = get_pass_flo_depth(&root, &rid, 0);
+        let near = get_pass_flo_depth(&root, &rid, 1);
+        assert!(storage.upsert_flo(far.clone()));
+        assert!(storage.upsert_flo(near.clone()));
+        read_n(&mut storage, &far.flo_id(), 8);
+        let flo_size = FloStorage::from(near.clone()).size() as u64;
+        storage.realm_config.max_space = storage.size + flo_size / 2;
+
+        let new = get_pass_flo_depth(&root, &rid, 2);
+        storage.upsert_flo(new.clone());
+        assert!(storage.flos.contains_key(&new.flo_id()));
+        assert!(storage.flos.contains_key(&far.flo_id()));
+        assert!(!storage.flos.contains_key(&near.flo_id()));
+        Ok(())
+    }
+
+    #[test]
+    fn counts_halve_at_max() -> anyhow::Result<()> {
+        let (mut storage, _) = storage_depths()?;
+        let (a, b) = (FloID::rnd(), FloID::rnd());
+        read_n(&mut storage, &a, 1023);
+        read_n(&mut storage, &b, 11);
+        assert_eq!(1023, storage.reads(&a));
+        storage.count_read(&a);
+        assert_eq!(512, storage.reads(&a));
+        assert_eq!(5, storage.reads(&b));
+        Ok(())
+    }
+
+    #[test]
+    fn reads_bounded() -> anyhow::Result<()> {
+        let (mut storage, _) = storage_depths()?;
+        let kept = FloID::rnd();
+        read_n(&mut storage, &kept, 2);
+        for _ in 0..RealmStorage::MAX_READS {
+            storage.count_read(&FloID::rnd());
+        }
+        assert_eq!(RealmStorage::MAX_READS, storage.reads.len());
+        assert_eq!(2, storage.reads(&kept));
+        Ok(())
+    }
+
+    #[test]
+    fn reads_persist() -> anyhow::Result<()> {
+        let (mut storage, _) = storage_depths()?;
+        let id = FloID::rnd();
+        read_n(&mut storage, &id, 3);
+        let back: RealmStorage = serde_yaml::from_str(&serde_yaml::to_string(&storage)?)?;
+        assert_eq!(3, back.reads(&id));
+        assert_eq!(storage, back);
+
+        // Data stored before the read counts existed.
+        storage.reads.clear();
+        let yaml = serde_yaml::to_string(&storage)?;
+        let indent = yaml
+            .lines()
+            .find_map(|l| l.find("realm_id:"))
+            .expect("realm_id field");
+        let old = yaml
+            .lines()
+            .filter(|l| !(l.find("reads:") == Some(indent) && l[..indent].trim().is_empty()))
+            .join("\n");
+        assert_ne!(yaml.lines().count(), old.lines().count());
+        let back: RealmStorage = serde_yaml::from_str(&old)?;
+        assert_eq!(storage, back);
+        Ok(())
+    }
+
+    #[test]
+    fn would_keep_follows_filter() -> anyhow::Result<()> {
+        let (mut storage, root) = storage_depths()?;
+        let rid = storage.realm_id.clone();
+        let id = get_flo_depth(&root, &rid, 1).flo_id();
+        storage.realm_config.max_space = 1_000_000;
+        assert!(storage.would_keep(&id));
+        let avg = storage.size / storage.flo_count() as u64;
+        storage.realm_config.max_space = storage.size + avg / 2;
+        assert_eq!(
+            SyncFilter::MinScore(EvictionRule::Depth, 2),
+            storage.sync_filter()
+        );
+        assert!(!storage.would_keep(&id));
+        storage.count_read(&id);
+        assert!(storage.would_keep(&id));
         Ok(())
     }
 
