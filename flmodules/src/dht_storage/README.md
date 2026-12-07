@@ -87,5 +87,5 @@ times counts as if its ID shared k more bits with the node's ID.
 
 A node fetches a Flo it doesn't store, with its own `ReadFlo`, after it saw
 four reads of it, if the Flo would score high enough to be kept, and at most
-once an hour per Flo. Flos kept for their reads aren't synced from neighbours,
+once an hour per Flo, with at most 1000 fetches per hour. Flos kept for their reads aren't synced from neighbours,
 which filter by depth only: they are refreshed by reads.

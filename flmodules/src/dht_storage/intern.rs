@@ -385,6 +385,7 @@ impl Messages {
             || realm.reads(fid) < Self::FETCH_READS
             || !realm.would_keep(fid)
             || self.fetched.contains_key(&key)
+            || self.fetched.len() >= Self::MAX_FETCHED
         {
             return vec![];
         }
@@ -427,8 +428,13 @@ impl Messages {
                 self.realms
                     .get_mut(&flo.realm_id())
                     .map(|realm| realm.store_cuckoo_ids(&flo.flo_id(), cuckoos.clone()));
-                // Never pass on a Flo which doesn't verify.
-                (valid && !known).then(|| DHTStorageOut::FloValue((flo, cuckoos)).into())
+                // Never pass on a Flo which doesn't verify. A Flo creating its
+                // realm only verifies once stored.
+                let stored = self
+                    .read_flo(&flo.global_id())
+                    .is_some_and(|fc| fc.0 == flo);
+                ((valid || stored) && !known)
+                    .then(|| DHTStorageOut::FloValue((flo, cuckoos)).into())
             }
             MessageDest::UnknownFlo(key) => Some(DHTStorageOut::ValueMissing(key).into()),
             MessageDest::CookooIDs(gid, cids) => Some(DHTStorageOut::CuckooIDs(gid, cids).into()),
@@ -580,6 +586,8 @@ impl Messages {
     pub(super) const FETCH_READS: u32 = 4;
     /// Syncs after which a Flo can be fetched again: one hour.
     pub(super) const FETCH_PAUSE: u64 = 60;
+    /// The maximum number of Flos fetched per [Self::FETCH_PAUSE].
+    pub(super) const MAX_FETCHED: usize = 1000;
 
     /// Syncs after which an unanswered RequestFlos is dropped, so the Flos
     /// can be requested from another neighbour.
@@ -1585,6 +1593,43 @@ mod tests {
             assert_eq!(1, fetched.len());
             a.msg_dest(MessageDest::FloValue((f.clone(), vec![])));
             assert!(a.read_flo(&f.global_id()).is_some());
+            Ok(())
+        }
+
+        #[test]
+        fn reader_emits_new_realm() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let mut a = Messages::new(
+                DataStorageTemp::new_box(),
+                DHTConfig::default(NodeID::rnd()),
+            );
+            let flo: Flo = fr.clone().into();
+            let out = a.msg_dest(MessageDest::FloValue((flo.clone(), vec![])));
+            assert_eq!(1, values(&out));
+            assert!(a.read_flo(&flo.global_id()).is_some());
+            Ok(())
+        }
+
+        #[test]
+        fn fetches_bounded() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let f = hash_sync::flos(&fr, 1).remove(0);
+            let (mut a, _) = node(&fr, &[]);
+            for _ in 0..Messages::MAX_FETCHED {
+                a.fetched.insert((fr.realm_id(), FloID::rnd()), 0);
+            }
+            for _ in 0..Messages::FETCH_READS {
+                let out = hop(
+                    &mut a,
+                    NodeID::rnd(),
+                    NodeID::rnd(),
+                    &fr.realm_id(),
+                    &f.flo_id(),
+                    None,
+                );
+                assert!(fetches(&out).is_empty());
+            }
+            assert_eq!(Messages::MAX_FETCHED, a.fetched.len());
             Ok(())
         }
 
