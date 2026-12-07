@@ -45,8 +45,10 @@ pub enum MessageClosest {
     // Stores the given Flo in the closest node, and all nodes on the route
     // which have enough place left.
     StoreFlo(Flo),
-    // Request a Flo. The FloID is in the DHTRouting::Request.
-    ReadFlo(RealmID),
+    // Request a Flo. The FloID is in the DHTRouting::Request. The revision
+    // is the newest version already sent to the reader by the nodes on the
+    // route: a node only answers with a newer version.
+    ReadFlo(RealmID, Option<FloRevision>),
     // Request Cuckoos for the given ID. The FloID is in the DHTRouting::Request.
     GetCuckooIDs(RealmID),
     // Store the Cuckoo-ID in the relevant Flo. The DHTRouting::Request(key) is the
@@ -163,9 +165,7 @@ impl Messages {
                 .unwrap_yaml(MODULE_NAME)
                 .map(|mn| self.msg_routing(true, origin, key, mn)),
             DHTRouterOut::MessageHop(origin, _last_hop, next_hop, key, msg) => {
-                Some(vec![InternOut::Routing(DHTRouterIn::ForwardHop(
-                    origin, next_hop, key, msg,
-                ))])
+                Some(self.msg_hop(origin, next_hop, key, msg))
             }
             DHTRouterOut::MessageDest(_origin, _last_hop, msg) => {
                 msg.unwrap_yaml(MODULE_NAME).map(|mn| self.msg_dest(mn))
@@ -203,9 +203,8 @@ impl Messages {
             DHTStorageIn::StoreFlo(flo) => self.store_flo(flo),
             DHTStorageIn::ReadFlo(id) => vec![match self.read_flo(&id) {
                 Some(df) => DHTStorageOut::FloValue(df.clone()).into(),
-                None => MessageClosest::ReadFlo(id.realm_id().clone())
-                    .to_intern_out(id.flo_id().clone().into())
-                    // .inspect(|msg| log::info!("{} sends {msg:?}", self.config.our_id))
+                None => MessageClosest::ReadFlo(id.realm_id().clone(), None)
+                    .to_hop(id.flo_id().clone().into())
                     .expect("Creating ReadFlo message"),
             }],
             DHTStorageIn::ReadCuckooIDs(id) => {
@@ -279,26 +278,8 @@ impl Messages {
             MessageClosest::StoreFlo(flo) => {
                 return self.store_flo(flo);
             }
-            MessageClosest::ReadFlo(rid) => {
-                // log::info!(
-                //     "{} got request for {}/{} from {}",
-                //     self.config.our_id,
-                //     key,
-                //     rid,
-                //     origin
-                // );
-                // log::info!("{}", self.realms.get(&rid).is_some());
-                if let Some(fc) = self
-                    .realms
-                    .get(&rid)
-                    .and_then(|realm| realm.get_flo_cuckoo(&fid))
-                {
-                    // log::info!("sends flo {:?}", fc.0);
-                    return MessageDest::FloValue(fc)
-                        .to_intern_out(origin)
-                        // .inspect(|msg| log::info!("{} sends {msg:?}", self.config.our_id))
-                        .map_or(vec![], |msg| vec![msg]);
-                }
+            MessageClosest::ReadFlo(rid, sent) => {
+                return self.read_route(origin, key, rid, sent).0;
             }
             MessageClosest::GetCuckooIDs(rid) => {
                 let parent = GlobalID::new(rid.clone(), fid.clone());
@@ -321,12 +302,72 @@ impl Messages {
         vec![]
     }
 
+    /// Handles a message routed hop by hop: a ReadFlo is answered if this
+    /// node stores a newer version than the one already sent, and every
+    /// message is passed on to the next hop.
+    fn msg_hop(
+        &mut self,
+        origin: NodeID,
+        next_hop: NodeID,
+        key: U256,
+        msg: NetworkWrapper,
+    ) -> Vec<InternOut> {
+        let (mut out, msg) = match msg.unwrap_yaml(MODULE_NAME) {
+            Some(MessageClosest::ReadFlo(rid, sent)) => {
+                let (out, carried) = self.read_route(origin, key, rid.clone(), sent);
+                let fwd =
+                    NetworkWrapper::wrap_yaml(MODULE_NAME, &MessageClosest::ReadFlo(rid, carried))
+                        .unwrap_or(msg);
+                (out, fwd)
+            }
+            _ => (vec![], msg),
+        };
+        out.push(InternOut::Routing(DHTRouterIn::ForwardHop(
+            origin, next_hop, key, msg,
+        )));
+        out
+    }
+
+    /// Answers a ReadFlo to `origin` if a version newer than `sent` is
+    /// stored. Returns the answer and the newest version sent to `origin`.
+    fn read_route(
+        &mut self,
+        origin: NodeID,
+        key: U256,
+        rid: RealmID,
+        sent: Option<FloRevision>,
+    ) -> (Vec<InternOut>, Option<FloRevision>) {
+        let fid: FloID = key.into();
+        match self
+            .realms
+            .get(&rid)
+            .and_then(|realm| realm.get_flo_cuckoo(&fid))
+        {
+            Some(fc) if sent.is_none_or(|v| fc.0.version() > v) => {
+                let version = fc.0.version();
+                (
+                    MessageDest::FloValue(fc)
+                        .to_intern_out(origin)
+                        .into_iter()
+                        .collect(),
+                    Some(version),
+                )
+            }
+            _ => (vec![], sent),
+        }
+    }
+
     fn msg_dest(&mut self, msg: MessageDest) -> Vec<InternOut> {
         match msg {
             MessageDest::FloValue(fc) => {
                 // log::info!("{} stores {:?}", self.config.our_id, flo.0);
                 let (flo, cuckoos) = fc;
-                let id = flo.global_id();
+                // Several nodes on the route can answer: only a newer
+                // version than the stored one is passed on.
+                let known = self
+                    .realms
+                    .get(&flo.realm_id())
+                    .is_some_and(|realm| realm.has_flo(&flo));
                 // A valid Flo might not fit in the storage.
                 let valid = self.verifies(&flo);
                 self.store_flo(flo.clone());
@@ -334,9 +375,7 @@ impl Messages {
                     .get_mut(&flo.realm_id())
                     .map(|realm| realm.store_cuckoo_ids(&flo.flo_id(), cuckoos.clone()));
                 // Never pass on a Flo which doesn't verify.
-                self.read_flo(&id)
-                    .or(valid.then_some((flo, cuckoos)))
-                    .map(|fc| DHTStorageOut::FloValue(fc).into())
+                (valid && !known).then(|| DHTStorageOut::FloValue((flo, cuckoos)).into())
             }
             MessageDest::UnknownFlo(key) => Some(DHTStorageOut::ValueMissing(key).into()),
             MessageDest::CookooIDs(gid, cids) => Some(DHTStorageOut::CuckooIDs(gid, cids).into()),
@@ -788,6 +827,16 @@ impl MessageClosest {
     }
 }
 
+impl MessageClosest {
+    /// Routes the message hop by hop, so each node on the route can
+    /// handle it before passing it on.
+    fn to_hop(&self, dst: NodeID) -> Option<InternOut> {
+        NetworkWrapper::wrap_yaml(MODULE_NAME, self)
+            .ok()
+            .map(|msg_wrap| InternOut::Routing(DHTRouterIn::MessageClosestHop(dst, msg_wrap)))
+    }
+}
+
 impl MessageDest {
     fn to_intern_out(&self, dst: NodeID) -> Option<InternOut> {
         NetworkWrapper::wrap_yaml(MODULE_NAME, self)
@@ -1161,6 +1210,217 @@ mod tests {
         }
     }
 
+    mod read_route {
+        use flcrypto::{signer::SignerTrait, signer_ed25519::SignerEd25519};
+
+        use super::hash_sync::{node, realm};
+        use super::*;
+        use crate::flo::{
+            blob::{Blob, BlobPath, FloBlob},
+            flo::FloData,
+        };
+
+        /// Two versions of one Flo in the realm `fr`.
+        pub(super) fn versions(fr: &FloRealm) -> anyhow::Result<(Flo, Flo)> {
+            let (s_a, s_w) = (SignerEd25519::new(), SignerEd25519::new());
+            let c_w = Condition::Verifier(s_w.verifier());
+            let fw = FloBlob::from_type_conds(
+                fr.realm_id(),
+                FloConfig::new(Cuckoo::None),
+                Condition::Verifier(s_a.verifier()).to_link(),
+                c_w.to_link(),
+                Blob::new("test"),
+            )?;
+            let fw1 = fw.edit_data_signers(c_w, |b| b.set_path("1".into()), &[&s_w])?;
+            Ok((fw.flo().clone(), fw1.flo().clone()))
+        }
+
+        pub(super) fn wrap(msg: &MessageClosest) -> NetworkWrapper {
+            NetworkWrapper::wrap_yaml(MODULE_NAME, msg).unwrap()
+        }
+
+        /// Delivers a ReadFlo to `a` as a route node.
+        pub(super) fn hop(
+            a: &mut Messages,
+            reader: NodeID,
+            next: NodeID,
+            rid: &RealmID,
+            id: &FloID,
+            sent: Option<FloRevision>,
+        ) -> Vec<InternOut> {
+            a.msg_dht_router(DHTRouterOut::MessageHop(
+                reader,
+                NodeID::rnd(),
+                next,
+                (**id).into(),
+                wrap(&MessageClosest::ReadFlo(rid.clone(), sent)),
+            ))
+        }
+
+        pub(super) fn forward(
+            reader: NodeID,
+            next: NodeID,
+            rid: &RealmID,
+            id: &FloID,
+            sent: Option<FloRevision>,
+        ) -> InternOut {
+            InternOut::Routing(DHTRouterIn::ForwardHop(
+                reader,
+                next,
+                (**id).into(),
+                wrap(&MessageClosest::ReadFlo(rid.clone(), sent)),
+            ))
+        }
+
+        pub(super) fn answer(reader: NodeID, flo: &Flo) -> InternOut {
+            MessageDest::FloValue((flo.clone(), vec![]))
+                .to_intern_out(reader)
+                .unwrap()
+        }
+
+        fn values(out: &[InternOut]) -> usize {
+            out.iter()
+                .filter(|o| matches!(o, InternOut::Storage(DHTStorageOut::FloValue(_))))
+                .count()
+        }
+
+        #[test]
+        fn read_starts_hop() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (mut a, _) = node(&fr, &[]);
+            let (v0, _) = versions(&fr)?;
+            let out = a.msg_dht_storage(DHTStorageIn::ReadFlo(v0.global_id()));
+            assert_eq!(
+                vec![InternOut::Routing(DHTRouterIn::MessageClosestHop(
+                    v0.flo_id().into(),
+                    wrap(&MessageClosest::ReadFlo(fr.realm_id(), None))
+                ))],
+                out
+            );
+            Ok(())
+        }
+
+        #[test]
+        fn route_node_answers_and_forwards() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (v0, v1) = versions(&fr)?;
+            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let (reader, next) = (NodeID::rnd(), NodeID::rnd());
+            let (rid, id) = (fr.realm_id(), v1.flo_id());
+            let out = hop(&mut a, reader, next, &rid, &id, None);
+            assert_eq!(
+                vec![
+                    answer(reader, &v1),
+                    forward(reader, next, &rid, &id, Some(v1.version()))
+                ],
+                out
+            );
+            assert!(v0.version() < v1.version());
+            Ok(())
+        }
+
+        #[test]
+        fn route_node_same_version_only_forwards() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (_, v1) = versions(&fr)?;
+            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let (reader, next) = (NodeID::rnd(), NodeID::rnd());
+            let (rid, id) = (fr.realm_id(), v1.flo_id());
+            let out = hop(&mut a, reader, next, &rid, &id, Some(v1.version()));
+            assert_eq!(
+                vec![forward(reader, next, &rid, &id, Some(v1.version()))],
+                out
+            );
+            Ok(())
+        }
+
+        #[test]
+        fn route_node_older_version_keeps_carried() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (v0, v1) = versions(&fr)?;
+            let (mut a, _) = node(&fr, &[v0.clone()]);
+            let (reader, next) = (NodeID::rnd(), NodeID::rnd());
+            let (rid, id) = (fr.realm_id(), v1.flo_id());
+            let out = hop(&mut a, reader, next, &rid, &id, Some(v1.version()));
+            assert_eq!(
+                vec![forward(reader, next, &rid, &id, Some(v1.version()))],
+                out
+            );
+            Ok(())
+        }
+
+        #[test]
+        fn route_node_without_flo_forwards_unchanged() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (v0, _) = versions(&fr)?;
+            let (reader, next) = (NodeID::rnd(), NodeID::rnd());
+            let (rid, id) = (fr.realm_id(), v0.flo_id());
+            let (mut a, _) = node(&fr, &[]);
+            let out = hop(&mut a, reader, next, &rid, &id, Some(v0.version()));
+            assert_eq!(
+                vec![forward(reader, next, &rid, &id, Some(v0.version()))],
+                out
+            );
+            let mut b = Messages::new(
+                DataStorageTemp::new_box(),
+                DHTConfig::default(NodeID::rnd()),
+            );
+            let out = hop(&mut b, reader, next, &rid, &id, None);
+            assert_eq!(vec![forward(reader, next, &rid, &id, None)], out);
+            Ok(())
+        }
+
+        #[test]
+        fn closest_node_answers_only_newer() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (_, v1) = versions(&fr)?;
+            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let reader = NodeID::rnd();
+            let closest = |a: &mut Messages, sent| {
+                a.msg_dht_router(DHTRouterOut::MessageClosest(
+                    reader,
+                    NodeID::rnd(),
+                    v1.flo_id().into(),
+                    wrap(&MessageClosest::ReadFlo(fr.realm_id(), sent)),
+                ))
+            };
+            assert!(closest(&mut a, Some(v1.version())).is_empty());
+            assert_eq!(vec![answer(reader, &v1)], closest(&mut a, None));
+            Ok(())
+        }
+
+        #[test]
+        fn reader_emits_only_newer() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (v0, v1) = versions(&fr)?;
+            let (mut a, _) = node(&fr, &[]);
+            let value = |flo: &Flo| MessageDest::FloValue((flo.clone(), vec![]));
+            assert_eq!(1, values(&a.msg_dest(value(&v0))));
+            assert_eq!(0, values(&a.msg_dest(value(&v0))));
+            assert_eq!(1, values(&a.msg_dest(value(&v1))));
+            assert_eq!(0, values(&a.msg_dest(value(&v0))));
+            assert_eq!(Some(v1.clone()), a.read_flo(&v1.global_id()).map(|fc| fc.0));
+            Ok(())
+        }
+
+        #[test]
+        fn reader_drops_unverified() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (v0, v1) = versions(&fr)?;
+            let mut forged = v1.clone();
+            if let FloData::Written { data, .. } = &mut forged.data {
+                *data = v0.data().clone();
+            } else {
+                panic!("v1 should be written data");
+            }
+            let (mut a, _) = node(&fr, &[]);
+            let out = a.msg_dest(MessageDest::FloValue((forged.clone(), vec![])));
+            assert_eq!(0, values(&out));
+            assert!(a.read_flo(&forged.global_id()).is_none());
+            Ok(())
+        }
+    }
+
     mod fetch_once {
         use super::hash_sync::{node, *};
         use super::*;
@@ -1384,17 +1644,19 @@ mod tests {
 
         let genuine = msg.msg_dest(MessageDest::FloValue(value(fa1.flo())));
         assert_eq!(vec![out(fa1.flo())], genuine);
-        // With a stored version, the stored one is returned.
+        // With a stored version, nothing older or forged is passed on.
         for flo in [&forged, fa0.flo()] {
-            let got = msg.msg_dest(MessageDest::FloValue(value(flo)));
-            assert_eq!(vec![out(fa1.flo())], got);
+            assert!(msg.msg_dest(MessageDest::FloValue(value(flo))).is_empty());
         }
 
         // Data can be tampered with, too.
         let mut data = fa1.flo().clone();
         data.data = FloData::Initial(fa0.flo().data().clone());
-        let got = msg.msg_dest(MessageDest::FloValue(value(&data)));
-        assert_eq!(vec![out(fa1.flo())], got);
+        assert!(msg.msg_dest(MessageDest::FloValue(value(&data))).is_empty());
+        assert_eq!(
+            Some(fa1.flo().clone()),
+            msg.read_flo(&fa1.flo().global_id()).map(|fc| fc.0)
+        );
         Ok(())
     }
 
