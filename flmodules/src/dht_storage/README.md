@@ -52,10 +52,40 @@ The filter is the node's `SyncFilter`:
   lowest-scoring Flo the node would evict, as only those can be stored. The realm Flo and the
   FloAuths are never evicted and always pass.
 
-The score comes from the `EvictionRule` in the `DHTConfig`, which also decides
-which Flo is evicted first. `EvictionRule::Depth` scores a Flo by the number of
-leading bits its ID shares with the node's ID.
+The score of the filter comes from the `EvictionRule` in the `DHTConfig`.
+`EvictionRule::Depth` scores a Flo by the number of leading bits its ID shares
+with the node's ID. Neighbours answer `RequestFloHash` and
+`RequestFloMetasFiltered` with this depth only, so both sides compute the same
+hash. Eviction adds the read bonus described below.
 
 A node learns about new realms with `RequestRealmIDs`, and fetches a new
 realm completely with `RequestFlos` and `RequestFloMetas`. These older
 messages are still answered for nodes which don't know `RequestFloHash`.
+
+# Reading and replicas
+
+A `ReadFlo` travels hop by hop towards the node closest to the Flo's ID
+(`DHTRouterIn::MessageClosestHop`). It carries the newest version already sent
+to the reader. Each node on the route that stores a newer version sends it to
+the reader with `MessageDest::FloValue`, and passes the request on with its own
+version (`DHTRouterIn::ForwardHop`). So the request always reaches the closest
+node, and the reader gets the full Flo once, plus once per newer version found
+further along the route. The reader passes on a `FloValue` only if it verifies
+and is newer than the version it stores.
+
+Every node storing the realm counts the reads it sees, on the route, at the
+closest node, and from local requests, also for Flos it doesn't store:
+- counts don't decay with time; when a count reaches 1024, all counts of the
+  realm are halved;
+- at most 10 000 counts are kept per realm: a new Flo replaces the one with the
+  lowest count;
+- the counts are stored with the realm, and saved on the next sync after they
+  changed.
+
+A stored Flo scores `depth + log2(1 + reads)` for eviction, so a Flo read 2^k
+times counts as if its ID shared k more bits with the node's ID.
+
+A node fetches a Flo it doesn't store, with its own `ReadFlo`, after it saw
+four reads of it, if the Flo would score high enough to be kept, and at most
+once an hour per Flo. Flos kept for their reads aren't synced from neighbours,
+which filter by depth only: they are refreshed by reads.

@@ -34,18 +34,10 @@ Each missing Flo or new realm is requested from the first neighbour offering
 it. It is requested from another neighbour if it doesn't arrive within two
 syncs or the first neighbour disconnects.
 
-## 4. Evict by distance, age and number of reads
+## 4. More replicas for popular Flos — done
 
-Today `RealmStorage::remove_furthest` (`flmodules/src/dht_storage/core.rs`)
-only looks at the distance between our ID and the FloID: the evictable Flo
-with the smallest depth goes first. `FloStorage` already has `time_create`,
-`time_update`, `time_read` and `reads`, but they are never used, and only
-`time_create` is set.
+Design: [docs/superpowers/specs/2026-12-07-dht-popular-replicas-design.md](docs/superpowers/specs/2026-12-07-dht-popular-replicas-design.md).
 
-- Update `time_update` when a newer version is stored, and `time_read` /
-  `reads` when the Flo is served (`ReadFlo`, `RequestFlos`).
-- Evict by a score that combines distance, age and reads, so popular or
-  recently updated Flos survive longer even when they are far from our ID.
-- The score is the one `EvictionRule` from the sync design (item 1), so
-  eviction and the sync filter always agree on what a node keeps.
-- Open: whether read counts are only local, or shared between nodes.
+Each node counts the reads it sees and adds `log2(1 + reads)` to a Flo's depth
+when evicting, and fetches Flos read often. A `ReadFlo` goes hop by hop and is
+answered only with versions newer than the one already sent.
