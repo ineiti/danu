@@ -129,6 +129,8 @@ pub struct Messages {
     in_flight: HashMap<(RealmID, FloID), (NodeID, u64)>,
     /// Number of SyncFromNeighbors so far.
     ticks: u64,
+    /// Read counts changed since the realms were last saved.
+    reads_dirty: bool,
     nodes: Vec<NodeID>,
     config: DHTConfig,
     ds: Box<dyn DataStorage + Send>,
@@ -150,6 +152,7 @@ impl Messages {
             syncs: 0,
             in_flight: HashMap::new(),
             ticks: 0,
+            reads_dirty: false,
             config,
             nodes: vec![],
             ds,
@@ -201,11 +204,14 @@ impl Messages {
         // log::warn!("Storing {msg:?}");
         match msg {
             DHTStorageIn::StoreFlo(flo) => self.store_flo(flo),
-            DHTStorageIn::ReadFlo(id) => vec![match self.read_flo(&id) {
-                Some(df) => DHTStorageOut::FloValue(df.clone()).into(),
-                None => MessageClosest::ReadFlo(id.realm_id().clone(), None)
-                    .to_hop(id.flo_id().clone().into())
-                    .expect("Creating ReadFlo message"),
+            DHTStorageIn::ReadFlo(id) => vec![{
+                self.count_read(id.realm_id(), id.flo_id());
+                match self.read_flo(&id) {
+                    Some(df) => DHTStorageOut::FloValue(df.clone()).into(),
+                    None => MessageClosest::ReadFlo(id.realm_id().clone(), None)
+                        .to_hop(id.flo_id().clone().into())
+                        .expect("Creating ReadFlo message"),
+                }
             }],
             DHTStorageIn::ReadCuckooIDs(id) => {
                 let mut out: Vec<InternOut> = self
@@ -228,6 +234,10 @@ impl Messages {
                     self.rejected.clear();
                 }
                 self.ticks += 1;
+                if self.reads_dirty {
+                    self.reads_dirty = false;
+                    self.save();
+                }
                 let ticks = self.ticks;
                 self.in_flight
                     .retain(|_, (_, tick)| ticks - *tick < Self::IN_FLIGHT_TICKS);
@@ -338,6 +348,7 @@ impl Messages {
         sent: Option<FloRevision>,
     ) -> (Vec<InternOut>, Option<FloRevision>) {
         let fid: FloID = key.into();
+        self.count_read(&rid, &fid);
         match self
             .realms
             .get(&rid)
@@ -355,6 +366,21 @@ impl Messages {
             }
             _ => (vec![], sent),
         }
+    }
+
+    /// Counts a read of `fid` if this node stores the realm `rid`.
+    fn count_read(&mut self, rid: &RealmID, fid: &FloID) {
+        if let Some(realm) = self.realms.get_mut(rid) {
+            realm.count_read(fid);
+            self.reads_dirty = true;
+        }
+    }
+
+    /// Persists all realms.
+    fn save(&mut self) {
+        serde_yaml::to_string(&self.realms)
+            .ok()
+            .map(|s| (*self.ds).set(MODULE_NAME, &s));
     }
 
     fn msg_dest(&mut self, msg: MessageDest) -> Vec<InternOut> {
@@ -668,9 +694,7 @@ impl Messages {
         }
 
         if ret.len() > 0 {
-            serde_yaml::to_string(&self.realms)
-                .ok()
-                .map(|s| (*self.ds).set(MODULE_NAME, &s));
+            self.save();
             ret.push(self.get_stats());
         }
         ret
@@ -1282,6 +1306,114 @@ mod tests {
             out.iter()
                 .filter(|o| matches!(o, InternOut::Storage(DHTStorageOut::FloValue(_))))
                 .count()
+        }
+
+        #[test]
+        fn route_reads_counted() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (_, v1) = versions(&fr)?;
+            let missing = hash_sync::flos(&fr, 1).remove(0);
+            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let rid = fr.realm_id();
+            for id in [v1.flo_id(), missing.flo_id()] {
+                for _ in 0..2 {
+                    hop(&mut a, NodeID::rnd(), NodeID::rnd(), &rid, &id, None);
+                }
+                assert_eq!(2, a.realms[&rid].reads(&id));
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn closest_reads_counted() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (_, v1) = versions(&fr)?;
+            let (mut a, _) = node(&fr, &[v1.clone()]);
+            a.msg_dht_router(DHTRouterOut::MessageClosest(
+                NodeID::rnd(),
+                NodeID::rnd(),
+                v1.flo_id().into(),
+                wrap(&MessageClosest::ReadFlo(fr.realm_id(), None)),
+            ));
+            assert_eq!(1, a.realms[&fr.realm_id()].reads(&v1.flo_id()));
+            Ok(())
+        }
+
+        #[test]
+        fn local_read_counted() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (_, v1) = versions(&fr)?;
+            let (mut a, _) = node(&fr, &[v1.clone()]);
+            a.msg_dht_storage(DHTStorageIn::ReadFlo(v1.global_id()));
+            assert_eq!(1, a.realms[&fr.realm_id()].reads(&v1.flo_id()));
+            Ok(())
+        }
+
+        #[test]
+        fn unknown_realm_read_only_forwarded() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (v0, _) = versions(&fr)?;
+            let mut a = Messages::new(
+                DataStorageTemp::new_box(),
+                DHTConfig::default(NodeID::rnd()),
+            );
+            let (reader, next) = (NodeID::rnd(), NodeID::rnd());
+            let (rid, id) = (fr.realm_id(), v0.flo_id());
+            let out = hop(&mut a, reader, next, &rid, &id, None);
+            assert_eq!(vec![forward(reader, next, &rid, &id, None)], out);
+            assert!(a.realms.is_empty());
+            assert!(
+                a.msg_dht_storage(DHTStorageIn::ReadFlo(v0.global_id()))
+                    .len()
+                    == 1
+            );
+            Ok(())
+        }
+
+        #[test]
+        fn sync_saves_counts() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (_, v1) = versions(&fr)?;
+            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let rid = fr.realm_id();
+            hop(
+                &mut a,
+                NodeID::rnd(),
+                NodeID::rnd(),
+                &rid,
+                &v1.flo_id(),
+                None,
+            );
+            let reload = |a: &Messages| Messages::new(a.ds.clone(), a.config.clone());
+            assert_eq!(0, reload(&a).realms[&rid].reads(&v1.flo_id()));
+            a.msg_dht_storage(DHTStorageIn::SyncFromNeighbors);
+            assert_eq!(1, reload(&a).realms[&rid].reads(&v1.flo_id()));
+            Ok(())
+        }
+
+        #[test]
+        fn idle_syncs_keep_counts() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (_, v1) = versions(&fr)?;
+            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let rid = fr.realm_id();
+            for _ in 0..3 {
+                hop(
+                    &mut a,
+                    NodeID::rnd(),
+                    NodeID::rnd(),
+                    &rid,
+                    &v1.flo_id(),
+                    None,
+                );
+            }
+            for _ in 0..1000 {
+                a.msg_dht_storage(DHTStorageIn::SyncFromNeighbors);
+            }
+            assert_eq!(3, a.realms[&rid].reads(&v1.flo_id()));
+            let b = Messages::new(a.ds.clone(), a.config.clone());
+            assert_eq!(3, b.realms[&rid].reads(&v1.flo_id()));
+            Ok(())
         }
 
         #[test]
