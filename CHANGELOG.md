@@ -31,14 +31,13 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
 - flmodules::flo
   - `EncryptedData` / `FloEncrypted` — AES256-GCM encrypted Flo with one slot per
     authorized decryptor, unencrypted `clear` field, and nonce-prepended `ciphertext`
-  - `Account` / `FloAccount` — account Flo with public key material in clear and private
-    keys encrypted in `EncryptedData`; supports `secret_add/rm`, `signer_add/rm`,
-    `update_secrets`, and password-based decryption via Argon2id
+  - `AccountKeys` / `FloKeys` — the keys Flo of a `FloAuth`: the `AccountSecrets` of an Auth,
+    sealed to its recipients
 
 ### Removed
 - flmodules::flo
   - `FloEncryptionBox` / `EncryptionBox` (slots now inline in `FloEncrypted`)
-  - `FlAccount` / old `FloAccount` (replaced by `Account` + new `FloAccount`)
+  - `FlAccount` / `FloAccount` (replaced by the keys Flo of a `FloAuth`)
 - package
   - clean npm package for front-end development
   - use BroadcastChannel to allow for multiple tabs

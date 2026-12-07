@@ -1369,8 +1369,7 @@ mod tests {
         #[test]
         fn password_signs_as_auth() -> anyhow::Result<()> {
             use crate::flo::crypto::{
-                account::AccountSecrets,
-                keys::{AccountKeys, FloKeys},
+                keys::{AccountKeys, AccountSecrets, FloKeys},
             };
             use flcrypto::{
                 encryptor::{DecryptorTrait, Encryptor},

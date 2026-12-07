@@ -18,12 +18,13 @@ use flcrypto::{
     encryptor::{Decryptor, DecryptorTrait, Encryptor, EncryptorError},
     encryptor_argon::DecryptorArgon,
     encryptor_x25519::DecryptorX25519,
+    signer::Signer,
     signer_ed25519::SignerEd25519,
     tofrombytes::ToFromBytes,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{account::AccountSecrets, encryption::EncryptedData};
+use super::encryption::EncryptedData;
 use crate::{
     dht_storage::core::{Cuckoo, FloConfig},
     flo::{
@@ -31,6 +32,13 @@ use crate::{
         realm::RealmID,
     },
 };
+
+/// The private keys of an Auth, sealed in its [AccountKeys].
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct AccountSecrets {
+    pub decryptors: Vec<Decryptor>,
+    pub signers: Vec<Signer>,
+}
 
 /// The keys of an Auth, sealed to its recipients.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

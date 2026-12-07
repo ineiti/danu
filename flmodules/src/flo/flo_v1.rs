@@ -236,7 +236,7 @@ pub(crate) mod test {
     fn legacy_flo_types() {
         use crate::flo::{
             blob::{Blob, BlobTag},
-            crypto::{account::Account, badge::BadgeCond, encryption::EncryptedData},
+            crypto::{badge::BadgeCond, encryption::EncryptedData},
             realm::Realm,
         };
         use crate::testing::wallet::Testing;
@@ -248,7 +248,6 @@ pub(crate) mod test {
         assert_eq!(t("BlobTag"), BlobTag::FLO_TYPE);
         assert_eq!(t("BadgeCond"), BadgeCond::FLO_TYPE);
         assert_eq!(t("EncryptedData"), EncryptedData::FLO_TYPE);
-        assert_eq!(t("Account"), Account::FLO_TYPE);
         assert_eq!(t("Testing"), Testing::FLO_TYPE);
     }
 
