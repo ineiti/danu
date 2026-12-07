@@ -131,6 +131,9 @@ pub struct Messages {
     ticks: u64,
     /// Read counts changed since the realms were last saved.
     reads_dirty: bool,
+    /// Flos fetched because they're read often, with the tick of the fetch,
+    /// so each is fetched at most once every [Self::FETCH_PAUSE] syncs.
+    fetched: HashMap<(RealmID, FloID), u64>,
     nodes: Vec<NodeID>,
     config: DHTConfig,
     ds: Box<dyn DataStorage + Send>,
@@ -153,6 +156,7 @@ impl Messages {
             in_flight: HashMap::new(),
             ticks: 0,
             reads_dirty: false,
+            fetched: HashMap::new(),
             config,
             nodes: vec![],
             ds,
@@ -239,6 +243,8 @@ impl Messages {
                     self.save();
                 }
                 let ticks = self.ticks;
+                self.fetched
+                    .retain(|_, tick| ticks - *tick < Self::FETCH_PAUSE);
                 self.in_flight
                     .retain(|_, (_, tick)| ticks - *tick < Self::IN_FLIGHT_TICKS);
                 let mut out = vec![MessageNeighbour::RequestRealmIDs
@@ -364,8 +370,29 @@ impl Messages {
                     Some(version),
                 )
             }
-            _ => (vec![], sent),
+            _ => (self.fetch_popular(&rid, &fid), sent),
         }
+    }
+
+    /// Fetches the Flo `fid`, which is not stored here, if it is read often
+    /// enough to be kept, and wasn't fetched recently.
+    fn fetch_popular(&mut self, rid: &RealmID, fid: &FloID) -> Vec<InternOut> {
+        let Some(realm) = self.realms.get(rid) else {
+            return vec![];
+        };
+        let key = (rid.clone(), fid.clone());
+        if realm.get_flo_cuckoo(fid).is_some()
+            || realm.reads(fid) < Self::FETCH_READS
+            || !realm.would_keep(fid)
+            || self.fetched.contains_key(&key)
+        {
+            return vec![];
+        }
+        self.fetched.insert(key, self.ticks);
+        MessageClosest::ReadFlo(rid.clone(), None)
+            .to_hop(fid.clone().into())
+            .into_iter()
+            .collect()
     }
 
     /// Counts a read of `fid` if this node stores the realm `rid`.
@@ -548,6 +575,11 @@ impl Messages {
         msgs.extend(intern);
         msgs
     }
+
+    /// Reads after which a Flo not stored here is fetched.
+    pub(super) const FETCH_READS: u32 = 4;
+    /// Syncs after which a Flo can be fetched again: one hour.
+    pub(super) const FETCH_PAUSE: u64 = 60;
 
     /// Syncs after which an unanswered RequestFlos is dropped, so the Flos
     /// can be requested from another neighbour.
@@ -1239,6 +1271,7 @@ mod tests {
 
         use super::hash_sync::{node, realm};
         use super::*;
+        use crate::dht_router::kademlia::KNode;
         use crate::flo::{
             blob::{Blob, BlobPath, FloBlob},
             flo::FloData,
@@ -1413,6 +1446,145 @@ mod tests {
             assert_eq!(3, a.realms[&rid].reads(&v1.flo_id()));
             let b = Messages::new(a.ds.clone(), a.config.clone());
             assert_eq!(3, b.realms[&rid].reads(&v1.flo_id()));
+            Ok(())
+        }
+
+        fn fetches(out: &[InternOut]) -> Vec<(U256, MessageClosest)> {
+            out.iter()
+                .filter_map(|o| match o {
+                    InternOut::Routing(DHTRouterIn::MessageClosestHop(key, w)) => {
+                        w.unwrap_yaml(MODULE_NAME).map(|m| (*key, m))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// A Flo of `fr` at `depth` from `id`.
+        fn flo_at(fr: &FloRealm, id: &NodeID, depth: usize, seed: &mut usize) -> Flo {
+            loop {
+                *seed += 1;
+                let flo: Flo = FloTesting::new(fr.realm_id(), &format!("depth{seed}")).into();
+                if KNode::get_depth(id, &*flo.flo_id()) == depth {
+                    return flo;
+                }
+            }
+        }
+
+        /// A node with a full realm of Flos at `depth`, so it only keeps
+        /// Flos scoring more than `depth`.
+        fn full_node(depth: usize, seed: &mut usize) -> anyhow::Result<(Messages, FloRealm)> {
+            let fr = FloRealm::new(
+                "root",
+                Condition::Pass.to_link(),
+                RealmConfig {
+                    max_space: 20_000,
+                    max_flo_size: 10_000,
+                },
+            )?;
+            let (mut a, id) = node(&fr, &[]);
+            let rid = fr.realm_id();
+            while a.realms[&rid].sync_filter() == SyncFilter::All {
+                a.msg_dht_storage(DHTStorageIn::StoreFlo(flo_at(&fr, &id, depth, seed)));
+            }
+            assert_eq!(
+                SyncFilter::MinScore(EvictionRule::Depth, depth as u64 + 1),
+                a.realms[&rid].sync_filter()
+            );
+            Ok((a, fr))
+        }
+
+        #[test]
+        fn passing_reads_fetch_once() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let f = hash_sync::flos(&fr, 1).remove(0);
+            let (mut a, _) = node(&fr, &[]);
+            let (rid, id) = (fr.realm_id(), f.flo_id());
+            let read =
+                |a: &mut Messages| fetches(&hop(a, NodeID::rnd(), NodeID::rnd(), &rid, &id, None));
+            for _ in 0..3 {
+                assert!(read(&mut a).is_empty());
+            }
+            assert_eq!(
+                vec![(
+                    id.clone().into(),
+                    MessageClosest::ReadFlo(rid.clone(), None)
+                )],
+                read(&mut a)
+            );
+            for _ in 0..4 {
+                assert!(read(&mut a).is_empty());
+            }
+            for _ in 0..Messages::FETCH_PAUSE - 1 {
+                a.msg_dht_storage(DHTStorageIn::SyncFromNeighbors);
+            }
+            assert!(read(&mut a).is_empty());
+            a.msg_dht_storage(DHTStorageIn::SyncFromNeighbors);
+            assert_eq!(1, read(&mut a).len());
+            Ok(())
+        }
+
+        #[test]
+        fn stored_flo_not_fetched() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let f = hash_sync::flos(&fr, 1).remove(0);
+            let (mut a, _) = node(&fr, &[f.clone()]);
+            for _ in 0..8 {
+                let out = hop(
+                    &mut a,
+                    NodeID::rnd(),
+                    NodeID::rnd(),
+                    &fr.realm_id(),
+                    &f.flo_id(),
+                    Some(f.version()),
+                );
+                assert!(fetches(&out).is_empty());
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn unkeepable_not_fetched() -> anyhow::Result<()> {
+            let mut seed = 0;
+            let (mut a, fr) = full_node(3, &mut seed)?;
+            let our_id = a.config.our_id;
+            let f = flo_at(&fr, &our_id, 0, &mut seed);
+            for _ in 0..Messages::FETCH_READS * 2 {
+                let out = hop(
+                    &mut a,
+                    NodeID::rnd(),
+                    NodeID::rnd(),
+                    &fr.realm_id(),
+                    &f.flo_id(),
+                    None,
+                );
+                assert!(fetches(&out).is_empty());
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn fetched_flo_kept() -> anyhow::Result<()> {
+            let mut seed = 0;
+            let (mut a, fr) = full_node(2, &mut seed)?;
+            let our_id = a.config.our_id;
+            let rid = fr.realm_id();
+            let f = flo_at(&fr, &our_id, 1, &mut seed);
+            let mut fetched = vec![];
+            for _ in 0..Messages::FETCH_READS {
+                let out = hop(
+                    &mut a,
+                    NodeID::rnd(),
+                    NodeID::rnd(),
+                    &rid,
+                    &f.flo_id(),
+                    None,
+                );
+                fetched.extend(fetches(&out));
+            }
+            assert_eq!(1, fetched.len());
+            a.msg_dest(MessageDest::FloValue((f.clone(), vec![])));
+            assert!(a.read_flo(&f.global_id()).is_some());
             Ok(())
         }
 
