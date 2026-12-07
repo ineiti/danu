@@ -155,18 +155,23 @@ mod tests {
         cl_rnd.emit_msg_out(RouterOut::NodeInfosConnected(list.clone()))?;
         wp_rnd.emit_msg_out(RouterOut::NodeInfosConnected(list))?;
 
+        let url = serve_once("hello proxy")?;
         let (tx, mut rx) = channel(1);
         spawn_local(async move {
-            let mut resp = cl.get("https://fledg.re").await.expect("fetching fledg.re");
-            log::debug!("Got response struct with headers: {resp:?}");
-            let content = resp.text().await.expect("getting text");
-            log::debug!("Got text from content: {content:?}");
-            tx.send(1).await.expect("sending done");
+            let res = async {
+                let mut resp = cl.get(&url).await?;
+                log::debug!("Got response struct with headers: {resp:?}");
+                resp.text().await
+            }
+            .await;
+            tx.send(res.map_err(|e| e.to_string()))
+                .await
+                .expect("sending done");
         });
 
-        loop {
-            if let Ok(_) = rx.try_recv() {
-                log::debug!("Done");
+        for _ in 0..200 {
+            if let Ok(res) = rx.try_recv() {
+                assert_eq!("hello proxy", res.map_err(|e| anyhow::anyhow!(e))?);
                 return Ok(());
             }
 
@@ -187,5 +192,24 @@ mod tests {
             log::debug!("Waiting");
             wait_ms(100).await;
         }
+        anyhow::bail!("No response from the proxy within 20 seconds")
+    }
+
+    /// Serves `body` once on a local port, and returns its URL.
+    fn serve_once(body: &'static str) -> anyhow::Result<String> {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/", listener.local_addr()?);
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accepting connection");
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).expect("writing response");
+        });
+        Ok(url)
     }
 }
