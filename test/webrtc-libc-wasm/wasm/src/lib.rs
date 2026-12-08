@@ -1,10 +1,6 @@
 use wasm_bindgen::prelude::*;
 
-use flarch::{
-    broker::Destination,
-    tasks::wait_ms,
-    web_rtc::connection::ConnectionConfig,
-};
+use flarch::{broker::Destination, tasks::wait_ms, web_rtc::connection::ConnectionConfig};
 use flmodules::{
     network::{
         broker::{NetworkIn, NetworkOut},

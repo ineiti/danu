@@ -5,7 +5,7 @@ use flarch::broker::serialize_to_json;
 use flarch::data_storage::DataStorageIndexedDB;
 use flmodules::dht_storage::broker::DHTStorageIn;
 use flmodules::timer::Timer;
-use serde::{Serialize};
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 use web_sys::ReadableStream;
 
@@ -58,7 +58,9 @@ impl DaNode {
     pub async fn get_state(&mut self) -> WasmResult<StateInit> {
         let snapshot = self.proxy.state.clone();
         let initial = snapshot.borrow().clone();
-        let (stream, _) = self.proxy.broker
+        let (stream, _) = self
+            .proxy
+            .broker
             .get_async_iterable_out_translate(Box::new(move |msg| {
                 let ProxyOut::Update(update) = msg;
                 Some(serialize_to_json(&StateUpdateMsg {
@@ -67,7 +69,10 @@ impl DaNode {
                 }))
             }))
             .await?;
-        Ok(StateInit { stream, state: initial })
+        Ok(StateInit {
+            stream,
+            state: initial,
+        })
     }
 
     pub async fn get_realm(&mut self, id: RealmID) -> Result<RealmObserver, WasmError> {

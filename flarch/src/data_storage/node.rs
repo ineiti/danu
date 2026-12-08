@@ -1,6 +1,6 @@
 use crate::data_storage::{DataStorage, StorageError};
-use wasm_bindgen::{prelude::*, JsValue};
 use async_trait::async_trait;
+use wasm_bindgen::{prelude::*, JsValue};
 
 #[wasm_bindgen(
     inline_js = "module.exports.fswrite = function(name, str) { fs.writeFileSync(name, str); }
@@ -25,7 +25,7 @@ impl DataStorageNode {
     pub fn new(base: String) -> Self {
         Self { base }
     }
-    
+
     fn name(&self, key: &str) -> String {
         if self.base.is_empty() {
             format!("fledger_{}.yaml", key)

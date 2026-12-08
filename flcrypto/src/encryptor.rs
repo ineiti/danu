@@ -1,7 +1,7 @@
 use bytes::Bytes;
+use dawasm::wasm_data;
 use enum_dispatch::enum_dispatch;
 use flarch::nodeids::U256;
-use dawasm::wasm_data;
 use flmacro::AsU256;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -182,7 +182,10 @@ impl EncryptorSlots {
     ) -> anyhow::Result<Self> {
         let sym_key = self.decrypt(existing_decryptor)?;
         let mut new_map = self.0.clone();
-        new_map.insert(new_encryptor.get_id(), Self::slot_for(new_encryptor, &sym_key)?);
+        new_map.insert(
+            new_encryptor.get_id(),
+            Self::slot_for(new_encryptor, &sym_key)?,
+        );
         Ok(Self(new_map))
     }
 

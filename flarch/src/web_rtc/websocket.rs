@@ -1,6 +1,6 @@
 //! # Websocket structures for the broker implementations
-//! 
-//! These are the structures used by the [`crate::broker::BrokerWSClient`] and 
+//!
+//! These are the structures used by the [`crate::broker::BrokerWSClient`] and
 //! [`crate::broker::BrokerWSServer`].
 //! The wasm and libc implementations will return one of these brokers and then
 //! interpret the messages received.
@@ -41,7 +41,7 @@ pub enum WSSError {
     #[error(transparent)]
     Join(#[from] tokio::task::JoinError),
     /// Tokio error while getting client
-    #[cfg(target_family="unix")]
+    #[cfg(target_family = "unix")]
     #[error(transparent)]
     Client(#[from] tokio_tungstenite::tungstenite::Error),
     /// Generic IO error

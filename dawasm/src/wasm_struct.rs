@@ -244,8 +244,7 @@ fn gen_named_struct(
             });
             // `new` converts each complex field per-field from a wrapper
             // instance (or plain object) via `gen_serde_from_js`.
-            let ctor_from_js =
-                gen_serde_from_js(quote! { __field_val }, ty);
+            let ctor_from_js = gen_serde_from_js(quote! { __field_val }, ty);
             ctor_field_idents.push(field_name.clone());
             ctor_field_exprs.push(quote! {
                 {

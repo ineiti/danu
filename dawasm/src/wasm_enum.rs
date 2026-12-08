@@ -2,9 +2,7 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Fields, ItemEnum};
 
-use crate::wasm_common::{
-    is_simple_enum, is_wasm_native, variant_value_ts, variant_value_ts_json,
-};
+use crate::wasm_common::{is_simple_enum, is_wasm_native, variant_value_ts, variant_value_ts_json};
 
 /// `#[wasm_data]` / `#[wasm_data(constructor)]` on an enum. `constructor` gates
 /// only the whole-object `new(val)` builder; `.variant`/`.value`/`.enum`,

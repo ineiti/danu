@@ -15,9 +15,7 @@ pub struct WebSocketClient {
 }
 
 impl WebSocketClient {
-    pub async fn connect(
-        url: &str,
-    ) -> anyhow::Result<Broker<WSClientIn, WSClientOut>> {
+    pub async fn connect(url: &str) -> anyhow::Result<Broker<WSClientIn, WSClientOut>> {
         let wsw = WebSocketClient {
             url: url.to_string(),
             ws: None,

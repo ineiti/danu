@@ -1,5 +1,5 @@
 use std::sync::{
-    atomic::{AtomicU32, AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
     Arc,
 };
 

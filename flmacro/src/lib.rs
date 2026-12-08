@@ -420,4 +420,3 @@ pub fn test_async_stack(attr: TokenStream, item: TokenStream) -> TokenStream {
 
     output.into()
 }
-

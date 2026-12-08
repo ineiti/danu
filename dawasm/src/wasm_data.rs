@@ -18,7 +18,10 @@ pub fn expand(attr: TokenStream, item: Item) -> TokenStream {
     let (generated, ident) = match item {
         Item::Struct(item) => {
             let ident = item.ident.clone();
-            (wasm_struct::expand(StructMode::Data { constructor }, item), ident)
+            (
+                wasm_struct::expand(StructMode::Data { constructor }, item),
+                ident,
+            )
         }
         Item::Enum(item) => {
             let ident = item.ident.clone();

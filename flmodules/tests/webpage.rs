@@ -143,11 +143,7 @@ async fn page_full() -> anyhow::Result<()> {
         None,
         wallet_root.get_badge_cond(),
     )
-    .root_tag(
-        "fledger".to_string(),
-        None,
-        wallet_root.get_badge_cond(),
-    );
+    .root_tag("fledger".to_string(), None, wallet_root.get_badge_cond());
     let rv_root = rv_builder.build().await?;
     let root_page = rv_root.get_root_page().expect("Getting root page");
     let root_tag = rv_root.get_root_tag().expect("Getting root tag");

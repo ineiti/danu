@@ -25,9 +25,7 @@ async fn gossip(nbr_nodes: usize) -> anyhow::Result<()> {
         let nbr = net
             .nodes
             .values_mut()
-            .map(|node_timer| {
-                node_timer.messages()
-            })
+            .map(|node_timer| node_timer.messages())
             .reduce(|n, nbr| n + nbr)
             .unwrap();
         log::debug!("Messages in network: #{nbr}");
@@ -78,7 +76,7 @@ async fn add_chat_message(net: &mut NetworkSimul, id: &U256, step: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[tokio::test]
     async fn gossip_2() -> anyhow::Result<()> {
         gossip(2).await?;

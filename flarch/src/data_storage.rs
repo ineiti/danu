@@ -42,7 +42,7 @@ impl Clone for Box<dyn DataStorage + Send> {
     }
 }
 
-impl std::fmt::Debug for Box<dyn DataStorage + Send>{
+impl std::fmt::Debug for Box<dyn DataStorage + Send> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Box<DataStorage>").finish()
     }
@@ -59,7 +59,7 @@ impl DataStorageTemp {
             kvs: Arc::new(Mutex::new(HashMap::new())),
         }
     }
-    
+
     pub fn new_box() -> Box<Self> {
         Box::new(Self {
             kvs: Arc::new(Mutex::new(HashMap::new())),

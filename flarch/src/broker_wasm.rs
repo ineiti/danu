@@ -332,9 +332,7 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
     ///
     /// Each message is converted to its JS wrapper class instance, so the stream
     /// produces typed objects with methods (not plain serde objects).
-    pub async fn get_async_iterable_out(
-        &mut self,
-    ) -> anyhow::Result<(WasmReadableStream<O>, usize)>
+    pub async fn get_async_iterable_out(&mut self) -> anyhow::Result<(WasmReadableStream<O>, usize)>
     where
         O: WasmWrappable + 'static,
     {
@@ -428,9 +426,7 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
     /// ```typescript
     /// for await (const msg of broker.get_async_iterable_in()) { ... }
     /// ```
-    pub async fn get_async_iterable_in(
-        &mut self,
-    ) -> anyhow::Result<(WasmReadableStream<I>, usize)>
+    pub async fn get_async_iterable_in(&mut self) -> anyhow::Result<(WasmReadableStream<I>, usize)>
     where
         I: WasmWrappable + 'static,
     {
@@ -613,7 +609,9 @@ mod wasm_tests {
 
     fn read_value(sig: &wasm_bindgen::JsValue) -> Option<f64> {
         let key = wasm_bindgen::JsValue::from_str("value");
-        js_sys::Reflect::get(sig, &key).ok().and_then(|v| v.as_f64())
+        js_sys::Reflect::get(sig, &key)
+            .ok()
+            .and_then(|v| v.as_f64())
     }
 
     /// Yields to the microtask queue so the spawned `from_watch` task can run.
@@ -648,8 +646,7 @@ mod wasm_tests {
     async fn from_watch_skips_none() {
         let (tx, rx) = tokio::sync::watch::channel(0u32);
         // Only forward odd values.
-        let sig: WasmSignal<u32> =
-            WasmSignal::from_watch(rx, |&v| (v % 2 == 1).then_some(v));
+        let sig: WasmSignal<u32> = WasmSignal::from_watch(rx, |&v| (v % 2 == 1).then_some(v));
         let js: wasm_bindgen::JsValue = sig.into();
 
         // Seed value 0 is even -> skipped, stays undefined.

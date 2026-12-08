@@ -119,7 +119,8 @@ impl Intern {
 impl SubsystemHandler<InternIn, InternOut> for Intern {
     // The message handler necessary for implementing a broker.
     async fn messages(&mut self, msgs: Vec<InternIn>) -> Vec<InternOut> {
-        let out = msgs.into_iter()
+        let out = msgs
+            .into_iter()
             .inspect(|msg| log::debug!("{msg:?}"))
             .flat_map(|msg| match msg {
                 InternIn::Timer => self.msg_timer(),
