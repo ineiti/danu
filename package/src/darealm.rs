@@ -27,7 +27,6 @@ use web_sys::ReadableStream;
 
 use crate::{
     error::WasmError,
-    ids::FloID,
     proxy::{
         proxy::{BrokerProxy, NodeIn, ProxyIn, ProxyOut},
         state::{State, StateUpdate},
@@ -61,7 +60,10 @@ impl RealmObserver {
 
 #[wasm_bindgen]
 impl RealmObserver {
-    pub async fn get_flo_page_id(&mut self, id: FloID) -> Result<ReadableStream, WasmError> {
+    pub async fn get_flo_page_id(
+        &mut self,
+        id: flo::WasmFloID,
+    ) -> Result<ReadableStream, WasmError> {
         self.get_flo::<blob::BlobPage>(FloIDPath::ID(id.into()))
             .await
     }

@@ -25,10 +25,7 @@ use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 use wasm_bindgen::prelude::wasm_bindgen;
 
-use crate::{
-    ids,
-    proxy::{broadcast::TabID, intern::NodeOut},
-};
+use crate::proxy::{broadcast::TabID, intern::NodeOut};
 
 #[derive(Tsify)]
 pub struct NodeConfig {
@@ -158,13 +155,18 @@ impl State {
     }
 }
 
-#[wasm_bindgen]
 impl State {
-    pub fn get_system_realm(&self) -> Option<ids::RealmID> {
+    pub fn system_realm(&self) -> Option<&RealmID> {
         self.config
             .as_ref()
             .and_then(|conf| conf.system_realm.as_ref())
-            .map(|rid| ids::RealmID::new(rid.clone()))
+    }
+}
+
+#[wasm_bindgen]
+impl State {
+    pub fn get_system_realm(&self) -> Option<realm::WasmRealmID> {
+        self.system_realm().map(|rid| rid.clone().into())
     }
 }
 

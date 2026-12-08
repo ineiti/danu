@@ -13,6 +13,5 @@ pub mod daflo;
 pub mod danode;
 pub mod darealm;
 pub mod error;
-pub mod ids;
 pub mod proxy;
 mod status_bar;

@@ -51,6 +51,9 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - using @danu/danu for a clean frontend
 
 ### Fixed
+- package
+  - the wasm build: use the `FloID` and `RealmID` classes of flmodules instead of
+    defining them a second time
 - cli/fledger
   - better following of updates and display of realms
 - flcrypto

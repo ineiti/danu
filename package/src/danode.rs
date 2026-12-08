@@ -4,6 +4,7 @@ use flarch::add_translator;
 use flarch::broker::serialize_to_json;
 use flarch::data_storage::DataStorageIndexedDB;
 use flmodules::dht_storage::broker::DHTStorageIn;
+use flmodules::flo::realm::WasmRealmID;
 use flmodules::timer::Timer;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -11,7 +12,6 @@ use web_sys::ReadableStream;
 
 use crate::darealm::RealmObserver;
 use crate::error::{WasmError, WasmResult};
-use crate::ids::RealmID;
 use crate::proxy::broadcast::TabID;
 use crate::proxy::proxy::{NodeIn, Proxy, ProxyIn, ProxyOut};
 use crate::proxy::state::{State, StateUpdate};
@@ -75,7 +75,7 @@ impl DaNode {
         })
     }
 
-    pub async fn get_realm(&mut self, id: RealmID) -> Result<RealmObserver, WasmError> {
+    pub async fn get_realm(&mut self, id: WasmRealmID) -> Result<RealmObserver, WasmError> {
         Ok(RealmObserver::start(
             self.proxy.broker.clone(),
             self.proxy.state.clone(),

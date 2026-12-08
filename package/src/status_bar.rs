@@ -168,8 +168,8 @@ impl StatusBar {
     /// Update the stored page list in the expanded section
     fn update_page_list(&self) -> anyhow::Result<()> {
         let mut pages = vec![];
-        if let Some(rid) = &self.state.borrow().get_system_realm() {
-            if let Some(flos) = self.state.borrow().flos.get(&rid.get_id()) {
+        if let Some(rid) = self.state.borrow().system_realm() {
+            if let Some(flos) = self.state.borrow().flos.get(rid) {
                 for flo in flos {
                     if let Ok(page) = FloBlobPage::try_from(flo.1 .0.clone()) {
                         pages.push(page.get_path().unwrap_or(&"unknown".to_string()).clone())
