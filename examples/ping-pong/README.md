@@ -4,8 +4,8 @@ A simple example for the flarch crate that shows how it can
 be used with a shared code and a short implementation for
 libc and wasm:
 
-- [shared](shared/README.md) - contains the shared code between the wasm and libc implementation
-- [libc](libc/README.md) - a binary implementation using libc
+- [shared](shared/) - contains the shared code between the wasm and libc implementation
+- [libc](libc/) - a binary implementation using libc
 - [wasm](wasm/README.md) - an implementation for wasm using yew and trunk
 
 To run the example, simply type:

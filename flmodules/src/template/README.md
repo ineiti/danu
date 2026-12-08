@@ -7,7 +7,7 @@ which send and receive messages.
 [Broker]s can be connected together to build complex systems,
 where the internal state of each element is hidden from the
 other modules.
-This module has two templates for different complexities of
+This module has three templates for different complexities of
 [Broker]s:
 
 - [Simple](./simple/README.md) has a single input/output queue
@@ -16,6 +16,6 @@ channels them to an internal message [Broker]
 - [Persistent](./persistent/README.md) shows how to add configuration
 and persistent storage to a module
 
-It is to be noted that some of the modules in [flmodules](../README.md)
+It is to be noted that some of the modules in [flmodules](../../README.md)
 also have a `core.rs` file which implements more complex behaviour.
 This is for easier unit-testing.

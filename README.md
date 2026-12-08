@@ -70,6 +70,8 @@ of the network code:
   _flmodules_ together and with the network
 - [flarch](./flarch) - architecture dependant implementations for some async tools
 - [flmacro](./flmacro) - macro for easier definitions of `async_trait(?Send)`
+- [flcrypto](./flcrypto) - signers, verifiers, N-of-T conditions and encryption
+- [dawasm](./dawasm) - `wasm-bindgen` helper macros for the wasm exports
 
 ### Binaries
 
@@ -78,13 +80,15 @@ The following components are available that are used to create the fledger-binar
   - [Signalling server](./cli/flsignal) - the signalling server for the WebRTC connections
   - [Fledger node](./cli/fledger) - a fledger node implementation for the command line
 - [Browser implementation](./flbrowser) - web-frontend using the wasm-implementation
+- [npm package](./package) - the `@fledger/danu` wasm library for TypeScript
+- [Frontend](./frontend) - the new web-frontend using `@fledger/danu`
 
 ### Implementations and Tests
 
 These are the actual implementations of the WebRTC and Websocket for wasm and libc:
 - [WebRTC and Websocket implementations](./flarch) - wasm and libc implementations for WebRTC and Websockets
 - [Test directory](./test) - several implementations for testing
-- [Example directory](./example) - example for how to use flarch
+- [Example directory](./examples) - examples for how to use flarch
 
 ## Next steps
 

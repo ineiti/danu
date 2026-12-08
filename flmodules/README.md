@@ -42,8 +42,8 @@ This is the dependencies between the different modules:
 
 - `Signal` is the root of all control
   - `Network` sets up its connections using `Signal`
-    - `RandomConnection` uses the `Network` to set up connections
-    - `Router` is an abstraction of the `Network` or the `RandomConnection`
+    - `RandomConnections` uses the `Network` to set up connections
+    - `Router` is an abstraction of the `Network` or the `RandomConnections`
         - `DHT_Router` uses `Router`
             - `DHT_Storage` uses `DHT_Router`
         - `WebProxy` uses `Router`
@@ -94,8 +94,8 @@ Testing your new module should be done in three steps:
    It abstracts the router in a useful way, while still allowing you to have
    some control of the message flow.
    Depending on what you're doing, it might also be worth using the
-   [full_simul](./src/testing/full_simul.rs) which has an as-close-as-possible
-   simulation of all the messages.
+   [network_simul](./src/testing/network_simul.rs), which is closer to the
+   real network.
 
 ### Full end-to-end Tests
 

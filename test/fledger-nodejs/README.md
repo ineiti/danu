@@ -1,5 +1,4 @@
 # Fledger Node
 
-This uses the [WASM implementation](../lib) of the [Fledger node](../../common)
-by putting a small UI around it.
-It is then run by the node runtime.
+This compiles the [Fledger node](../../flnode) to wasm ([src](./src)) and
+puts a small runner around it ([run](./run)), which is executed by node.

@@ -6,7 +6,7 @@ Browser library for Fledger network, compiled to WebAssembly.
 
 For local development:
 ```bash
-npm install file:../package/pkg
+npm install file:../package
 ```
 
 When published:
@@ -17,68 +17,38 @@ npm install @fledger/danu
 ## Usage
 
 ```typescript
-import init, { FlNode, initialize } from '@fledger/danu';
+import { effect } from "@preact/signals-core";
+import init, { DaNode, FledgerState, initialize } from "@fledger/danu";
 
-// Initialize WASM module
+// Initialize the wasm module, logging and panic hooks
 await init();
-
-// Set up logging and panic hooks
 initialize();
 
-// Create a node instance
-const node = new FlNode();
+// Start a node with the default signalling server and an IndexedDB storage,
+// or use DaNode.from_config(storage_name, signal_server, stun_server, turn_server)
+const node = await DaNode.from_default();
 
-// Connect to signal server
-await node.connect('wss://signal.fledg.re');
+// Optional: show a status bar in the div with the given id
+await node.set_status_div("danu-stats");
 
-// Get connection status
-const status = node.get_connection_status();
-console.log(status);
-
-// Get statistics
-const stats = node.get_stats();
-console.log(stats);
-
-// Set up event listener for asynchronous events
-node.set_event_listener((event) => {
-  console.log('Event:', event.type, event.data);
-
-  switch (event.type) {
-    case 'connecting':
-      console.log('Connecting to:', event.data.signal_server);
-      break;
-    case 'connected':
-      console.log('Connected!');
-      break;
-    case 'message':
-      console.log('Message received:', event.data);
-      break;
-    // ... handle other events
-  }
-});
-
-// Remove event listener when done
-node.remove_event_listener();
+// Follow the state of the node as preact signals
+const init_state = await node.get_state();
+const state = await FledgerState.create(init_state.stream, init_state.state);
+effect(() => console.log("Connected:", state.$signalConnected.value));
+effect(() => console.log("Realms:", state.$realm_ids.value));
 ```
 
-## Event System
+`node.get_realm(id)` returns a `RealmObserver`, whose `get_flo_page_id` and
+`get_flo_page_path` stream the pages of that realm.
 
-The package emits events for asynchronous operations. Set up a listener to receive them:
+`DaNode` instances in several tabs of the same browser share one node: one tab is
+the leader and the others proxy to it (`state.$is_leader`, `state.$tab_list`).
 
-```typescript
-node.set_event_listener((event: { type: string, data: any }) => {
-  // Handle events
-});
-```
+## Testing
 
-**Common Event Types:**
-- `connecting` - Connection attempt started
-- `connected` - Successfully connected
-- `disconnected` - Connection closed
-- `message` - Message received from peer
-- `peer_joined` - Peer joined the network
-- `peer_left` - Peer left the network
-- `error` - An error occurred
+```bash
+make build
+npm test
 ```
 
 ## Building
@@ -99,9 +69,8 @@ make pack
 
 ## Requirements
 
-- Rust toolchain
-- wasm-pack (`cargo install wasm-pack`)
-- Node.js >= 18
+Run the commands inside `devbox shell` from `danu/`: it provides Rust, wasm-pack and
+Node.js.
 
 ## License
 

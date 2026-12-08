@@ -2,7 +2,7 @@
 
 Macros for the use in fledger.
 
-## platrform_async_trait
+## platform_async_trait
 
 This holds the macro for defining an `async_trait` either with or without the
 `Send` trait.

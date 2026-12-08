@@ -5,8 +5,8 @@ others. It defines a basic set of messages and a broker, which can then be exten
 network connection modules.
 
 Two examples are implemented:
-- `RouterRandom` uses the `RandomConnection` broker to handle the network and forwards messages as appropriate
-- `RouterDirect` uses the `Network` broker to handle the network. One problem with this is that the `Connected`
+- `RouterRandom` uses the `RandomConnections` broker to handle the network and forwards messages as appropriate
+- `RouterNetwork` uses the `Network` broker to handle the network. One problem with this is that the `Connected`
 and `Disconnected` messages from the `Network` broker need to be handled here.
 
 To implement a new example who has the `Available`, `Connected`, `Disconnected` messages, the simplest way is to
