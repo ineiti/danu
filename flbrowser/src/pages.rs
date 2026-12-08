@@ -25,6 +25,7 @@ pub struct Pages {
 }
 
 impl Pages {
+    #[allow(clippy::new_ret_no_self)]
     pub async fn new(
         mut rv: RealmView,
         mut rx: broadcast::Receiver<Button>,
@@ -62,7 +63,7 @@ impl Pages {
         if let Some(hash) = web.get_hash() {
             if hash.starts_with("#web") {
                 if let Ok(page) = rv
-                    .get_page_from_path(&hash.trim_start_matches("#web"))
+                    .get_page_from_path(hash.trim_start_matches("#web"))
                     .cloned()
                 {
                     return Ok(page);
@@ -155,7 +156,7 @@ impl Pages {
             return (None, pp.1);
         }
 
-        return (None, path.trim_start_matches("/").replace("/", "_"));
+        (None, path.trim_start_matches("/").replace("/", "_"))
     }
 
     async fn store_edit_page(&mut self) -> anyhow::Result<()> {
@@ -264,8 +265,8 @@ impl Pages {
 
     async fn set_editable_pages(&mut self) {
         let mut our_pages = vec![];
-        for (_, fp) in &self.rv.pages.storage.clone() {
-            let cond = self.rv.get_cond(&fp).await;
+        for fp in self.rv.pages.storage.clone().values() {
+            let cond = self.rv.get_cond(fp).await;
             if cond.can_signers(&self.signers.iter().collect::<Vec<_>>()) {
                 our_pages.push((
                     self.rv

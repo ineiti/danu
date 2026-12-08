@@ -47,10 +47,10 @@ async fn main() -> anyhow::Result<()> {
 async fn create_node() -> anyhow::Result<Node> {
     let storage = DataStorageTemp::new();
     let node_config = Node::get_config(storage.clone_box())?;
-    Ok(Node::start_network(
+    Node::start_network(
         Box::new(storage),
         node_config,
         ConnectionConfig::from_signal("ws://localhost:8765"),
     )
-    .await?)
+    .await
 }

@@ -42,11 +42,7 @@ impl RouterSimul {
         let nm_broker = Broker::new();
 
         self.nsh_broker
-            .add_translator_direct(
-                nm_broker.clone(),
-                Self::nsh_net(id.clone()),
-                Self::net_nsh(id),
-            )
+            .add_translator_direct(nm_broker.clone(), Self::nsh_net(id), Self::net_nsh(id))
             .await?;
         self.nsh_broker
             .emit_msg_in(NSHubMessageIn::NewClient(nc.info.clone()))?;
@@ -57,7 +53,7 @@ impl RouterSimul {
     fn nsh_net(our_id: U256) -> Translate<NSHubMessageOut, RouterOut> {
         Box::new(move |msg| {
             let NSHubMessageOut::ToClient(dst, net_msg) = msg;
-            return (dst == our_id).then_some(net_msg);
+            (dst == our_id).then_some(net_msg)
         })
     }
 

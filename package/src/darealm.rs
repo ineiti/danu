@@ -165,7 +165,7 @@ impl Intern {
             .get(service)
             .ok_or_else(|| anyhow::anyhow!("Service not found"))?;
         let parts = path.trim_start_matches('/').split('/').collect::<Vec<_>>();
-        self.get_flo_path_internal(&parts, &[root.clone()])
+        self.get_flo_path_internal(&parts, std::slice::from_ref(root))
     }
 
     fn get_flo_path_internal(

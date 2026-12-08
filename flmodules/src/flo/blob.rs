@@ -71,7 +71,7 @@ impl FloBlobPage {
     ) -> anyhow::Result<Self> {
         let links = parent
             .map(|p| [("parents".to_string(), vec![p])].into_iter().collect())
-            .unwrap_or(HashMap::new());
+            .unwrap_or_default();
         Self::from_type_cuckoo(
             realm,
             cond,
@@ -165,7 +165,7 @@ impl FloBlobTag {
     ) -> anyhow::Result<Self> {
         let links = parent
             .map(|p| [("parents".to_string(), vec![p])].into_iter().collect())
-            .unwrap_or(HashMap::new());
+            .unwrap_or_default();
         Self::from_type_cuckoo(
             realm,
             cond,
@@ -265,13 +265,13 @@ pub trait BlobFamily: BlobAccess {
     fn add_parent(&mut self, parent: BlobID) {
         self.links_mut()
             .entry("parents".into())
-            .or_insert_with(Vec::new)
+            .or_default()
             .push(parent);
     }
     fn rm_parent(&mut self, parent: &BlobID) {
-        self.links_mut()
-            .get_mut("parents")
-            .map(|parents| parents.retain(|p| p != parent));
+        if let Some(parents) = self.links_mut().get_mut("parents") {
+            parents.retain(|p| p != parent)
+        }
     }
     fn get_parents(&self) -> Vec<BlobID> {
         self.links().get("parents").unwrap_or(&vec![]).clone()
@@ -282,13 +282,13 @@ pub trait BlobFamily: BlobAccess {
     fn add_child(&mut self, child: BlobID) {
         self.links_mut()
             .entry("children".into())
-            .or_insert_with(Vec::new)
+            .or_default()
             .push(child);
     }
     fn rm_child(&mut self, child: &BlobID) {
-        self.links_mut()
-            .get_mut("children")
-            .map(|children| children.retain(|c| c != child));
+        if let Some(children) = self.links_mut().get_mut("children") {
+            children.retain(|c| c != child)
+        }
     }
     fn get_children(&self) -> Vec<BlobID> {
         self.links().get("children").unwrap_or(&vec![]).clone()
@@ -306,7 +306,7 @@ pub trait BlobPath: BlobAccess {
 
 impl BlobAccess for Blob {
     fn get_blob(&self) -> &Blob {
-        &self
+        self
     }
 
     fn get_blob_mut(&mut self) -> &mut Blob {

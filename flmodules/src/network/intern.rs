@@ -127,10 +127,10 @@ impl Intern {
                 let mut out = vec![];
                 let dir = pi.get_direction(&own_id);
                 if self.connected_only(&remote_node, &dir) {
-                    out.push(NetworkOut::Disconnected(remote_node.clone()).into());
+                    out.push(NetworkOut::Disconnected(remote_node).into());
                     self.send_connections();
                 }
-                self.connection_state_set(remote_node.clone(), &dir, ConnectionState::Setup);
+                self.connection_state_set(remote_node, &dir, ConnectionState::Setup);
                 out.push(InternOut::WebRTC(WebRTCConnIn::Message(
                     remote_node,
                     NCInput::Setup(dir, pi.message),
@@ -289,10 +289,10 @@ impl Intern {
             self.connection_state_set(*dst, &Direction::Incoming, ConnectionState::None);
             self.connection_state_set(*dst, &Direction::Outgoing, ConnectionState::None);
             self.send_connections();
-            return vec![
+            vec![
                 NetworkOut::Disconnected(*dst).into(),
                 InternOut::WebRTC(WebRTCConnIn::Message(*dst, NCInput::Disconnect)),
-            ];
+            ]
         }
     }
 
@@ -300,8 +300,8 @@ impl Intern {
         self.tx.clone().map(|tx| {
             tx.send(
                 self.connections
-                    .iter()
-                    .filter_map(|(id, _)| self.connected(id).then(|| id.clone()))
+                    .keys()
+                    .filter_map(|id| self.connected(id).then_some(*id))
                     .collect::<Vec<_>>(),
             )
             .is_err()

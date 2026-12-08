@@ -26,7 +26,7 @@ async fn dht_large() -> anyhow::Result<()> {
 
     let mut simul = Simul::new().await?;
     let mut nodes = simul.new_nodes_raw(nbr_nodes - 1).await?;
-    let mut root = simul.new_nodes(1).await?.get(0).unwrap().clone();
+    let mut root = simul.new_nodes(1).await?.first().unwrap().clone();
     nodes.push(root.clone());
 
     let rv_builder = RealmViewBuilder::new(

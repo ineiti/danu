@@ -214,7 +214,7 @@ impl Node {
     /// corresponding NodeInfo in the local storage are dropped.
     pub fn nodes_info(&self, ids: Vec<NodeID>) -> anyhow::Result<Vec<NodeInfo>> {
         let mut nodeinfos = self.nodes_info_all()?;
-        Ok(ids.iter().filter_map(|id| nodeinfos.remove(&id)).collect())
+        Ok(ids.iter().filter_map(|id| nodeinfos.remove(id)).collect())
     }
 
     /// Gets the current list of connected nodes - these are the nodes that this node is
@@ -272,7 +272,7 @@ impl Node {
         }
     }
 
-    /// Static method
+    // Static method
 
     /// Fetches the config
     pub fn get_config(storage: Box<dyn DataStorage>) -> anyhow::Result<NodeConfig> {
@@ -340,7 +340,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .broker
-            .settle_msg_in(GossipIn::AddEvent(event.clone()).into())
+            .settle_msg_in(GossipIn::AddEvent(event.clone()))
             .await?;
 
         let nd2 = Node::start(
@@ -357,7 +357,7 @@ mod tests {
             .borrow()
             .events(Category::TextMessage);
         assert_eq!(1, events.len());
-        assert_eq!(&event, events.get(0).unwrap());
+        assert_eq!(&event, events.first().unwrap());
         Ok(())
     }
 

@@ -139,6 +139,7 @@ pub struct NodeConnection {
 impl NodeConnection {
     /// Create a new [`NodeConnection`] that will wait for a first message before
     /// setting up an outgoing connection.
+    #[allow(clippy::new_ret_no_self)]
     pub async fn new(spawner: &WebRTCSpawner) -> anyhow::Result<Broker<NCInput, NCOutput>> {
         let mut broker = Broker::new();
         broker
@@ -180,7 +181,7 @@ impl NodeConnection {
                     return self
                         .msg_queue
                         .drain(..)
-                        .map(|msg| WebRTCInput::Text(msg))
+                        .map(WebRTCInput::Text)
                         .map(|msg| match dir {
                             Direction::Incoming => NCOutput::Incoming(msg),
                             Direction::Outgoing => NCOutput::Outgoing(msg),
@@ -195,10 +196,10 @@ impl NodeConnection {
     // First try to send through outgoing queue, if that fails, try incoming queue.
     fn send_queue(&mut self) -> Vec<NCOutput> {
         let mut out = vec![];
-        if self.msg_queue.len() > 0 {
+        if !self.msg_queue.is_empty() {
             out.extend(self.send(Direction::Outgoing, self.state_outgoing));
         }
-        if self.msg_queue.len() > 0 {
+        if !self.msg_queue.is_empty() {
             out.extend(self.send(Direction::Incoming, self.state_incoming));
         }
         out
@@ -221,10 +222,10 @@ impl NodeConnection {
             NCInput::GetStates => {
                 let mut out = vec![];
                 if let Some(state) = self.state_incoming {
-                    out.push(NCOutput::State(Direction::Incoming, state.clone()));
+                    out.push(NCOutput::State(Direction::Incoming, state));
                 }
                 if let Some(state) = self.state_outgoing {
-                    out.push(NCOutput::State(Direction::Outgoing, state.clone()));
+                    out.push(NCOutput::State(Direction::Outgoing, state));
                 }
                 out
             }
@@ -314,7 +315,7 @@ impl Packet {
         let chunks = msg
             .chars()
             .collect::<Vec<_>>()
-            .chunks(WEBRTC_MAX_SIZE as usize)
+            .chunks(WEBRTC_MAX_SIZE)
             .map(|chunk| chunk.iter().collect::<String>())
             .collect::<Vec<_>>();
         let id = U256::rnd();
@@ -324,7 +325,7 @@ impl Packet {
             .enumerate()
             .map(|(part, data)| {
                 serde_json::to_string(&Self {
-                    id: Some(id.clone()),
+                    id: Some(id),
                     part: Some(part),
                     total,
                     data,
@@ -343,7 +344,7 @@ struct PacketCollector {
 impl PacketCollector {
     fn new_packet(&mut self, p: Packet) -> Option<String> {
         match Self::get_params(&p) {
-            None => return Some(p.data),
+            None => Some(p.data),
             Some((id, total, part)) => {
                 // Add the new packet to the list.
                 if let Some(e) = self
@@ -359,7 +360,7 @@ impl PacketCollector {
                 self.packets
                     .iter()
                     .find(|(_, parts)| parts.iter().all(|p| p.is_some()))
-                    .map(|(id, _)| id.clone())
+                    .map(|(id, _)| *id)
                     .and_then(|id| self.packets.remove(&id))
                     .map(|parts| parts.into_iter().flatten().collect())
             }

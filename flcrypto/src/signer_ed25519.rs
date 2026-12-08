@@ -30,6 +30,7 @@ impl SignerTrait for SignerEd25519 {
 }
 
 impl SignerEd25519 {
+    #[allow(clippy::new_ret_no_self)]
     pub fn new() -> Signer {
         Signer::Ed25519(Self {
             keypair: ed25519_dalek::SigningKey::generate(&mut OsRng),

@@ -32,6 +32,7 @@ pub enum ProxyIn {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum NodeIn {
     DHTRouter(DHTRouterIn),
     DHTStorage(DHTStorageIn),
@@ -59,10 +60,10 @@ impl Proxy {
         mut timer: BrokerTimer,
     ) -> anyhow::Result<Proxy> {
         let mut broker = Broker::new();
-        let mut bc = Broadcast::start("danode", tab_id.clone()).await?;
+        let mut bc = Broadcast::start("danode", tab_id).await?;
         let node_config = node::Node::get_config(ds.clone_box())?;
         let (mut intern, state) =
-            Intern::start(ds, node_config.clone(), tab_id.clone(), 2, netconf).await?;
+            Intern::start(ds, node_config.clone(), tab_id, 2, netconf).await?;
 
         add_translator!(timer, o_ti, intern, TimerMessage::Second => InternIn::Timer);
         add_translator!(broker, i_ti, intern, ProxyIn::Node(m) => InternIn::NodeIn(m));

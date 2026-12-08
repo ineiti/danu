@@ -107,7 +107,7 @@ impl DaNode {
             proxy: Proxy::start(
                 DataStorageIndexedDB::new("node_state").await?,
                 nc,
-                id.clone(),
+                id,
                 Timer::start().await?.broker,
             )
             .await?,
@@ -116,7 +116,7 @@ impl DaNode {
     }
 
     async fn ssd(&mut self, div_id: String) -> anyhow::Result<usize> {
-        let b = StatusBar::new(self.id.clone(), &div_id, self.proxy.state.clone()).await?;
+        let b = StatusBar::new(self.id, &div_id, self.proxy.state.clone()).await?;
         Ok(
             add_translator!(self.proxy.broker, o_ti, b, ProxyOut::Update(su) => StatusBarIn::Update(su)),
         )

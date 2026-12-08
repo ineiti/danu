@@ -160,7 +160,7 @@ impl RealmView {
     }
 
     pub async fn set_realm_http(&mut self, id: BlobID, signers: &[&Signer]) -> anyhow::Result<()> {
-        Ok(self.set_realm_service("http", id, signers).await?)
+        self.set_realm_service("http", id, signers).await
     }
 
     pub fn create_tag(
@@ -169,13 +169,7 @@ impl RealmView {
         parent: Option<BlobID>,
         cond: Condition,
     ) -> anyhow::Result<FloBlobTag> {
-        Ok(Self::create_tag_cuckoo(
-            self,
-            name,
-            parent,
-            cond,
-            Cuckoo::None,
-        )?)
+        Self::create_tag_cuckoo(self, name, parent, cond, Cuckoo::None)
     }
 
     pub fn create_tag_cuckoo(
@@ -208,7 +202,7 @@ impl RealmView {
         self.realm =
             self.realm
                 .edit_data_signers(cond, |r| r.set_service(name, (*id).into()), signers)?;
-        Ok(self.dht_storage.store_flo(self.realm.clone().into())?)
+        self.dht_storage.store_flo(self.realm.clone().into())
     }
 
     pub async fn get_realm_service(&self, name: &str) -> Option<&FloID> {
@@ -369,7 +363,7 @@ impl RealmView {
     pub async fn get_tap_out(
         &mut self,
     ) -> anyhow::Result<(UnboundedReceiver<DHTStorageOut>, usize)> {
-        Ok(self.dht_storage.broker.get_tap_out().await?)
+        self.dht_storage.broker.get_tap_out().await
     }
 
     pub async fn get_cond<T: FloContent + std::fmt::Debug>(
@@ -547,7 +541,7 @@ mod tests {
         let page = FloBlobPage::new_cuckoo(
             rs.realm.clone(),
             Condition::Pass.to_link(),
-            path.into(),
+            path,
             Bytes::from("<html></html>"),
             parent.clone(),
             cuckoo,
@@ -556,7 +550,7 @@ mod tests {
         if let Some(c) = page.flo().flo_config().cuckoo_parent() {
             rs.cuckoos
                 .entry((**c).into())
-                .or_insert_with(Vec::new)
+                .or_default()
                 .push(page.blob_id());
         }
         if let Some(p) = &parent {

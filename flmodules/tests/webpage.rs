@@ -152,12 +152,12 @@ async fn page_full() -> anyhow::Result<()> {
     let noise_nodes = simul.new_nodes(nbr_noise).await?;
     simul.log_connections();
     simul.sync_check(&rv_root.realm).await?;
-    simul.sync_check(&root_tag).await?;
-    simul.sync_check(&root_page).await?;
+    simul.sync_check(root_tag).await?;
+    simul.sync_check(root_page).await?;
 
     let mut rv_noise = RealmView::new_first(noise_nodes[0].dht_storage.clone()).await?;
-    assert!(rv_noise.pages.storage.len() > 0);
-    assert!(rv_noise.tags.storage.len() > 0);
+    assert!(!rv_noise.pages.storage.is_empty());
+    assert!(!rv_noise.tags.storage.is_empty());
     assert_eq!(root_page.blob_id(), rv_noise.pages.root);
     assert_eq!(root_tag.blob_id(), rv_noise.tags.root);
 
@@ -191,8 +191,8 @@ async fn page_full() -> anyhow::Result<()> {
     let new_node = simul.new_node().await?;
     simul.log_connections();
     simul.sync_check(&rv_root.realm).await?;
-    simul.sync_check_cuckoos(&root_page, cuckoo_nbr).await?;
-    simul.sync_check_cuckoos(&root_tag, cuckoo_nbr).await?;
+    simul.sync_check_cuckoos(root_page, cuckoo_nbr).await?;
+    simul.sync_check_cuckoos(root_tag, cuckoo_nbr).await?;
     let rv_new = RealmView::new_first(new_node.dht_storage.clone()).await?;
     assert_eq!(cuckoo_nbr + 1, rv_new.pages.storage.len());
     assert_eq!(cuckoo_nbr + 1, rv_new.tags.storage.len());

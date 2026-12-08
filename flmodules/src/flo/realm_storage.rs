@@ -93,7 +93,7 @@ where
                 .filter_map(|id| self.storage.get(id))
                 .find(|f| f.get_path().map(|p| p == part.0).unwrap_or(false))
             {
-                if part.1.len() == 0 {
+                if part.1.is_empty() {
                     return Ok(f);
                 } else {
                     let children = f.get_children();
@@ -119,7 +119,7 @@ where
                 self.storage.insert((*flo.flo_id()).into(), flo.clone());
                 let blob_id: BlobID = (*flo.flo_id()).into();
                 if *bid != blob_id {
-                    let cuckoos = self.cuckoos.entry(bid.clone()).or_insert_with(Vec::new);
+                    let cuckoos = self.cuckoos.entry(bid.clone()).or_default();
                     if !cuckoos.contains(&blob_id) {
                         cuckoos.push(blob_id);
                     }

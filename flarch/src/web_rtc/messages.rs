@@ -252,6 +252,6 @@ impl PeerInfo {
         if self.id_init == *local {
             return Direction::Outgoing;
         }
-        return Direction::Incoming;
+        Direction::Incoming
     }
 }

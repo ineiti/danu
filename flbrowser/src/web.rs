@@ -98,16 +98,16 @@ impl Web {
 
     fn _scroll_to_bottom(&self, id: &str) {
         if let Some(messages_element) = self.document.get_element_by_id(id) {
-            messages_element
-                .dyn_ref::<web_sys::HtmlElement>()
-                .map(|el| el.set_scroll_top(el.scroll_height()));
+            if let Some(el) = messages_element.dyn_ref::<web_sys::HtmlElement>() {
+                el.set_scroll_top(el.scroll_height());
+            }
         }
     }
 
     pub fn get_element<ET: JsCast>(&self, id: &str) -> ET {
         self.document
             .get_element_by_id(id)
-            .expect(&format!("Getting element {id}"))
+            .unwrap_or_else(|| panic!("Getting element {id}"))
             .dyn_into::<ET>()
             .map_err(|e| log::error!("Couldn't get element {id}: {e:?}"))
             .unwrap()
@@ -175,7 +175,7 @@ impl Web {
         self.set_id_inner("connected_stats", &val.connected_stats());
     }
 
-    pub fn set_editable_pages(&mut self, pages: &Vec<(String, FloID)>) {
+    pub fn set_editable_pages(&mut self, pages: &[(String, FloID)]) {
         let pages_li = pages
             .iter()
             .map(|(path, id)| {
@@ -206,7 +206,7 @@ impl Web {
     pub fn set_tab(&mut self, tab: Tab) {
         for t in Tab::all() {
             let id = t.to_id();
-            let class = (t == tab).then_some("active").unwrap_or("");
+            let class = if t == tab { "active" } else { "" };
             self.get_el(&format!("{id}-module"))
                 .set_class_name(&format!("{class} module-content"));
             self.get_el(&format!("menu-{id}")).set_class_name(class);
@@ -234,7 +234,7 @@ impl Web {
 
     fn hide_empty(&mut self, id: &str, empty: bool) -> bool {
         self.get_el(id)
-            .set_class_name(empty.then(|| "hidden").unwrap_or(""));
+            .set_class_name(if empty { "hidden" } else { "" });
         empty
     }
 
@@ -298,18 +298,6 @@ impl UL {
         Self(lis)
     }
 
-    pub fn to_string(&self) -> String {
-        format!(
-            "<ul>{}</ul>",
-            self.0
-                .clone()
-                .into_iter()
-                .map(|hl| hl.to_string())
-                .collect::<Vec<_>>()
-                .join("")
-        )
-    }
-
     pub fn push(&mut self, li: LI) {
         self.0.push(li);
     }
@@ -319,12 +307,25 @@ impl LI {
     pub fn new(str: &str) -> Self {
         Self(str.to_string(), None)
     }
-    pub fn to_string(self) -> String {
-        format!(
-            "<li>{}{}</li>",
-            self.0,
-            self.1.map(|ul| ul.to_string()).unwrap_or("".to_string())
-        )
+}
+
+impl std::fmt::Display for UL {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<ul>")?;
+        for li in &self.0 {
+            write!(f, "{li}")?;
+        }
+        write!(f, "</ul>")
+    }
+}
+
+impl std::fmt::Display for LI {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<li>{}", self.0)?;
+        if let Some(ul) = &self.1 {
+            write!(f, "{ul}")?;
+        }
+        write!(f, "</li>")
     }
 }
 
@@ -415,7 +416,7 @@ impl Values {
                     "{} - {:?}",
                     self.nodes_info
                         .get(s.0)
-                        .map(|ni| format!("{}", ni.name))
+                        .map(|ni| ni.name.to_string())
                         .unwrap_or(format!("{}", s.0)),
                     s.1.s.type_local
                 )

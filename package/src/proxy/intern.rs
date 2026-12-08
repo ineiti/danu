@@ -39,12 +39,14 @@ pub enum InternIn {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum InternOut {
     Broadcast(BroadcastToTabs),
     Update(StateUpdate),
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum NodeOut {
     DHTRouter(DHTRouterOut),
     DHTStorage(DHTStorageOut),
@@ -158,7 +160,7 @@ impl Intern {
             log::error!("Couldn't setup node: {e:?}")
         }
         vec![
-            InternOut::Update(StateUpdate::NewLeader(self.id.clone())),
+            InternOut::Update(StateUpdate::NewLeader(self.id)),
             InternOut::Update(StateUpdate::ConnectSignal(false)),
             InternOut::Update(StateUpdate::ConnectedNodes(0)),
             InternOut::Update(StateUpdate::AvailableNodes(vec![])),
@@ -191,11 +193,11 @@ impl Intern {
             self.netconf
                 .stun_server
                 .as_ref()
-                .and_then(|url| Some(HostLogin::from_url(&url.clone()))),
+                .map(|url| HostLogin::from_url(&url.clone())),
             self.netconf
                 .turn_server
                 .as_ref()
-                .and_then(|url| HostLogin::from_login_url(&url).ok()),
+                .and_then(|url| HostLogin::from_login_url(url).ok()),
         );
         self.node_config.info.modules = Modules::stable() - Modules::WEBPROXY_REQUESTS;
         let mut danu =
@@ -231,7 +233,7 @@ impl Intern {
 
     async fn tick(&mut self) -> Vec<InternOut> {
         self.counter += 1;
-        self.tabs.insert(self.id.clone(), TAB_TIMEOUT);
+        self.tabs.insert(self.id, TAB_TIMEOUT);
         let mut out = vec![];
         match self.role {
             TabRole::Search => {
@@ -240,7 +242,7 @@ impl Intern {
                         return self.set_leader().await;
                     } else {
                         out.extend(
-                            self.set_follower(self.tabs_sorted().first().unwrap().clone())
+                            self.set_follower(*self.tabs_sorted().first().unwrap())
                                 .await,
                         );
                     }

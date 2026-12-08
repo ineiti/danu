@@ -60,11 +60,8 @@ async fn main() -> anyhow::Result<()> {
                 }
             },
             Some(msg) = pp_tx.recv() => {
-                match msg {
-                    PingPongOut::ToNetwork(to, ppmsg) => {
-                        log::info!("{name}: Sending {ppmsg:?} to {}", list.get_name(&to))
-                    }
-                    _ => {}
+                if let PingPongOut::ToNetwork(to, ppmsg) = msg {
+                    log::info!("{name}: Sending {ppmsg:?} to {}", list.get_name(&to))
                 }
             },
             else => break, // Exit when all channels close

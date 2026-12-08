@@ -283,6 +283,7 @@ mod test {
     }
 
     /// An Auth at version 1, with its admin and member keys.
+    #[allow(clippy::type_complexity)]
     fn auth() -> anyhow::Result<(FloAuth, (Signer, Condition), (Signer, Condition))> {
         let (fa, k) = FloAuth::genesis(RealmID::rnd());
         let (sa, ca, la) = key();

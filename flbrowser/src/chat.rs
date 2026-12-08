@@ -22,6 +22,7 @@ pub struct Chat {
 }
 
 impl Chat {
+    #[allow(clippy::new_ret_no_self)]
     pub async fn new(
         mut gossip: Gossip,
         mut rx: broadcast::Receiver<Button>,
@@ -47,18 +48,15 @@ impl Chat {
     }
 
     async fn clicked(&mut self, btn: Button) {
-        match btn {
-            Button::SendMsg => {
-                // User clicked on the `send_msg` button
-                let msg = self.web.get_chat_msg();
-                if msg != "" {
-                    self.gossip
-                        .add_chat_message(msg)
-                        .await
-                        .expect("Should add chat message");
-                }
+        if let Button::SendMsg = btn {
+            // User clicked on the `send_msg` button
+            let msg = self.web.get_chat_msg();
+            if !msg.is_empty() {
+                self.gossip
+                    .add_chat_message(msg)
+                    .await
+                    .expect("Should add chat message");
             }
-            _ => {}
         }
     }
 

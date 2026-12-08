@@ -38,21 +38,18 @@ impl Timer {
                 }
                 last_tick = now();
                 seconds += 1;
-                broker_cl
-                    .emit_msg_out(TimerMessage::Second)
-                    .err()
-                    .map(|e| log::error!("While emitting timer: {e:?}"));
+                if let Err(e) = broker_cl.emit_msg_out(TimerMessage::Second) {
+                    log::error!("While emitting timer: {e:?}");
+                }
                 if seconds % 10 == 0 {
-                    broker_cl
-                        .emit_msg_out(TimerMessage::TenSeconds)
-                        .err()
-                        .map(|e| log::error!("While emitting timer: {e:?}"));
+                    if let Err(e) = broker_cl.emit_msg_out(TimerMessage::TenSeconds) {
+                        log::error!("While emitting timer: {e:?}");
+                    }
                 }
                 if seconds == 60 {
-                    broker_cl
-                        .emit_msg_out(TimerMessage::Minute)
-                        .err()
-                        .map(|e| log::error!("While emitting timer: {e:?}"));
+                    if let Err(e) = broker_cl.emit_msg_out(TimerMessage::Minute) {
+                        log::error!("While emitting timer: {e:?}");
+                    }
                     seconds = 0;
                 }
             }

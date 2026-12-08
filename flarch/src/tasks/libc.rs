@@ -11,7 +11,7 @@ use futures::{Future, Stream};
 /// Returns the milliseconds since 1/1/1970.
 pub fn now() -> i64 {
     use chrono::Utc;
-    Utc::now().timestamp_millis() as i64
+    Utc::now().timestamp_millis()
 }
 
 pub fn spawn_local_nosend<F: Future<Output = ()> + 'static>(_: F) {
@@ -20,7 +20,7 @@ pub fn spawn_local_nosend<F: Future<Output = ()> + 'static>(_: F) {
 
 /// Spawns the given method on the local scheduler.
 pub fn spawn_local<F: Future<Output = ()> + 'static + Send>(f: F) {
-    tokio::spawn(async { f.await });
+    tokio::spawn(f);
 }
 
 /// Waits for dur.

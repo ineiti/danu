@@ -31,5 +31,5 @@ pub async fn router_broker_start(
     let ws = WebSocketClient::connect(&connection.signal()).await?;
     let webrtc = WebRTCConn::new(web_rtc_spawner(connection)).await?;
     let net = Network::start(node.clone(), ws, webrtc, timer).await?;
-    Ok(RouterNetwork::start(net.broker).await?)
+    RouterNetwork::start(net.broker).await
 }

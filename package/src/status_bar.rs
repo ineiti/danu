@@ -33,6 +33,7 @@ pub struct StatusBar {
 }
 
 impl StatusBar {
+    #[allow(clippy::new_ret_no_self)]
     pub async fn new(
         id: TabID,
         div_id: &str,
@@ -171,7 +172,7 @@ impl StatusBar {
             if let Some(flos) = self.state.borrow().flos.get(&rid.get_id()) {
                 for flo in flos {
                     if let Ok(page) = FloBlobPage::try_from(flo.1 .0.clone()) {
-                        pages.push(page.get_path().unwrap_or(&format!("unknown")).clone())
+                        pages.push(page.get_path().unwrap_or(&"unknown".to_string()).clone())
                     }
                 }
             }
@@ -269,11 +270,11 @@ impl StatusBar {
     fn toggle_status(doc: &Document) -> anyhow::Result<(), JsValue> {
         let details = doc
             .get_element_by_id("danu-details")
-            .ok_or(format!("Didn't find danu-details"))?;
+            .ok_or("Didn't find danu-details".to_string())?;
 
         let icon = doc
             .get_element_by_id("danu-expand-icon")
-            .ok_or(format!("Didn't find danu-expand-icon"))?;
+            .ok_or("Didn't find danu-expand-icon".to_string())?;
 
         let class_list = details.class_list();
         let is_visible = class_list.contains("visible");

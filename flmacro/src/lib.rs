@@ -208,7 +208,7 @@ pub fn versioned_serde(input: TokenStream) -> TokenStream {
         .attrs
         .retain(|a| !a.path().is_ident("versions"));
 
-    let m1_conversion = if versions.len() > 0 {
+    let m1_conversion = if !versions.is_empty() {
         quote! {
             impl From<#latest_version_name_m1> for #latest_version_name {
                 fn from(value: #latest_version_name_m1) -> Self {
@@ -319,7 +319,7 @@ pub fn target_send(_attr: TokenStream, input: TokenStream) -> TokenStream {
 
     if let Ok(input_type) = syn::parse::<ItemType>(input.clone()) {
         let mut type_as_string = quote! {#input_type}.to_string();
-        type_as_string.insert_str(type_as_string.len() - 3, " + Send".into());
+        type_as_string.insert_str(type_as_string.len() - 3, " + Send");
         let modified_type: syn::ItemType =
             syn::parse_str(&type_as_string).expect("Failed to parse modified type");
 

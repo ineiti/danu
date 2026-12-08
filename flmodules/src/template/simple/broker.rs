@@ -1,9 +1,9 @@
-///! Simple template
-/// This implements a simple broker with one input and one output message.
-/// It counts the number of times it has been called, and returns every
-/// even sum.
-/// It allows to either create a broker, or a structure which also has
-/// some state which updates using the [tokio::sync::watch] channel.
+//! Simple template
+//! This implements a simple broker with one input and one output message.
+//! It counts the number of times it has been called, and returns every
+//! even sum.
+//! It allows to either create a broker, or a structure which also has
+//! some state which updates using the [tokio::sync::watch] channel.
 use anyhow::Result;
 use flarch::{
     broker::{Broker, SubsystemHandler},
@@ -73,7 +73,9 @@ impl Simple {
         match msg {
             SimpleIn::Count => {
                 self.counter += 1;
-                (self.counter % 2 == 0).then(|| SimpleOut::Sum(self.counter))
+                self.counter
+                    .is_multiple_of(2)
+                    .then_some(SimpleOut::Sum(self.counter))
             }
         }
     }

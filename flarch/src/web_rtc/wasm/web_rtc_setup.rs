@@ -90,7 +90,9 @@ impl WebRTCConnectionSetup {
     fn close(&mut self) {
         self.rp_conn.close();
         if let Some(mut rd) = self.rtc_data.try_lock() {
-            rd.as_ref().map(|r| r.close());
+            if let Some(r) = rd.as_ref() {
+                r.close()
+            }
             *rd = None;
         }
     }
@@ -101,12 +103,13 @@ impl WebRTCConnectionSetup {
             Closure::wrap(Box::new(move |ev: RtcPeerConnectionIceEvent| {
                 let mut broker = broker_cl.clone();
                 if let Some(candidate) = ev.candidate() {
-                    let cand = format!("{}", candidate.candidate());
+                    let cand = candidate.candidate().to_string();
                     wasm_bindgen_futures::spawn_local(async move {
-                        broker
+                        if let Err(e) = broker
                             .emit_msg_out(WebRTCOutput::Setup(PeerMessage::IceCandidate(cand)))
-                            .err()
-                            .map(|e| log::error!("While sending ICE candidate: {:?}", e));
+                        {
+                            log::error!("While sending ICE candidate: {:?}", e);
+                        }
                     });
                 }
             }) as Box<dyn FnMut(RtcPeerConnectionIceEvent)>);
@@ -119,14 +122,14 @@ impl WebRTCConnectionSetup {
                 let mut broker = broker_cl.clone();
                 let rp_conn = rp_conn_cl.clone();
                 wasm_bindgen_futures::spawn_local(async move {
-                    match rp_conn.ice_connection_state() {
+                    if let Err(e) = match rp_conn.ice_connection_state() {
                         RtcIceConnectionState::Failed | RtcIceConnectionState::Disconnected => {
                             broker.emit_msg_out(WebRTCOutput::Disconnected)
                         }
                         _ => broker.emit_msg_in(WebRTCInput::UpdateState),
+                    } {
+                        log::error!("While sending ICE candidate: {:?}", e);
                     }
-                    .err()
-                    .map(|e| log::error!("While sending ICE candidate: {:?}", e));
                 });
             }) as Box<dyn FnMut(RtcPeerConnectionIceEvent)>);
         rp_conn.set_oniceconnectionstatechange(Some(
@@ -206,7 +209,7 @@ impl WebRTCConnectionSetup {
             .clone()
             .ok_or_else(|| SetupError::SetupFail("Direction not set".to_string()))?;
         (dir == Direction::Outgoing)
-            .then(|| ())
+            .then_some(())
             .ok_or_else(|| SetupError::SetupFail("Should be outgoing direction".to_string()))?;
 
         if self.rp_conn.signaling_state() == RtcSignalingState::Stable {
@@ -282,10 +285,9 @@ impl WebRTCConnectionSetup {
             let dc_clone2 = dc_clone.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 rtc_data.lock().await.replace(dc_clone2.clone());
-                broker_clone
-                    .emit_msg_out(WebRTCOutput::Connected)
-                    .err()
-                    .map(|e| log::error!("While sending connection: {:?}", e));
+                if let Err(e) = broker_clone.emit_msg_out(WebRTCOutput::Connected) {
+                    log::error!("While sending connection: {:?}", e);
+                }
             });
 
             let broker_cl = broker.clone();
@@ -293,10 +295,9 @@ impl WebRTCConnectionSetup {
                 if let Some(message) = ev.data().as_string() {
                     let mut broker = broker_cl.clone();
                     wasm_bindgen_futures::spawn_local(async move {
-                        broker
-                            .emit_msg_out(WebRTCOutput::Text(message))
-                            .err()
-                            .map(|e| log::error!("While sending message: {:?}", e));
+                        if let Err(e) = broker.emit_msg_out(WebRTCOutput::Text(message)) {
+                            log::error!("While sending message: {:?}", e);
+                        }
                     });
                 }
             }) as Box<dyn FnMut(MessageEvent)>);
@@ -307,10 +308,9 @@ impl WebRTCConnectionSetup {
             let onclose_callback = Closure::wrap(Box::new(move |_: MessageEvent| {
                 let mut broker = broker_cl.clone();
                 wasm_bindgen_futures::spawn_local(async move {
-                    broker
-                        .emit_msg_out(WebRTCOutput::Disconnected)
-                        .err()
-                        .map(|e| log::error!("While sending message: {:?}", e));
+                    if let Err(e) = broker.emit_msg_out(WebRTCOutput::Disconnected) {
+                        log::error!("While sending message: {:?}", e);
+                    }
                 });
             }) as Box<dyn FnMut(MessageEvent)>);
             dc_clone.set_onclose(Some(onclose_callback.as_ref().unchecked_ref()));

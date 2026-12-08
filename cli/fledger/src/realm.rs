@@ -60,9 +60,11 @@ impl RealmHandler {
             config.max_flo_size
         );
         let signer = f.node.crypto_storage.get_signer();
-        let cond = cond_pass
-            .then(|| Condition::Pass)
-            .unwrap_or(Condition::Verifier(signer.verifier()));
+        let cond = if cond_pass {
+            Condition::Pass
+        } else {
+            Condition::Verifier(signer.verifier())
+        };
         let signers = vec![signer];
         RealmViewBuilder::new(f.ds.clone(), name, cond.clone(), signers)
             .config(config)
@@ -84,7 +86,7 @@ impl RealmHandler {
     async fn list_realms(mut f: Fledger) -> anyhow::Result<()> {
         f.loop_node(FledgerState::Sync(5)).await?;
         let rids = f.ds.get_realm_ids().await?;
-        if rids.len() == 0 {
+        if rids.is_empty() {
             println!("No realms found.");
             return Ok(());
         }

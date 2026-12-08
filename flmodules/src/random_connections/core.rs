@@ -52,7 +52,7 @@ impl RandomStats {
 
     pub fn connect(&mut self, nodes: NodeIDs) {
         self.connected.add_new(nodes.clone().0);
-        self.connecting.remove(&nodes.clone().into());
+        self.connecting.remove(&nodes.clone());
         self.new_list(nodes);
     }
 
@@ -88,13 +88,13 @@ impl RandomStats {
         unused.remove_existing(&self.connected.get_nodes());
         unused.remove_existing(&self.connecting.get_nodes());
         nodes = min(nodes, unused.0.len());
-        let connecting = NodeIDs {
-            0: unused
+        let connecting = NodeIDs(
+            unused
                 .0
                 .choose_multiple(&mut rand::thread_rng(), nodes)
                 .cloned()
                 .collect(),
-        };
+        );
         self.connecting(connecting.clone());
         connecting
     }

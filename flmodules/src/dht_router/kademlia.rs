@@ -116,7 +116,7 @@ impl Kademlia {
                 let depth_root_last = self.root_bucket.last_depth().unwrap_or(depth_last);
                 for d in std::iter::once(depth).chain(depth_last + 1..depth_root_last) {
                     let ret = self.get_nodes_depth(d);
-                    if ret.len() > 0 {
+                    if !ret.is_empty() {
                         return ret;
                     }
                 }
@@ -178,7 +178,7 @@ impl Kademlia {
         let depth = KNode::get_depth(&self.config.root, id);
         self.buckets
             .get_mut(depth)
-            .unwrap_or_else(|| &mut self.root_bucket)
+            .unwrap_or(&mut self.root_bucket)
             .node_active(id)
     }
 
@@ -222,7 +222,7 @@ impl Kademlia {
 
     fn _get_active_bucket_ids(&self, depth: usize) -> Option<Vec<NodeID>> {
         if let Some(bucket) = self.buckets.get(depth) {
-            if bucket.active.len() > 0 {
+            if !bucket.active.is_empty() {
                 return Some(bucket.active.iter().map(|kn| kn.id).collect());
             }
         }
@@ -278,10 +278,8 @@ impl KBucket {
     }
 
     fn add_node(&mut self, node: KNode) {
-        if self.is_root || self.cache.len() < 2 * self.config.k {
-            if !self.cache.contains(&node) {
-                self.cache.push(node);
-            }
+        if (self.is_root || self.cache.len() < 2 * self.config.k) && !self.cache.contains(&node) {
+            self.cache.push(node);
         }
     }
 
@@ -300,7 +298,7 @@ impl KBucket {
     fn add_node_active(&mut self, node: KNode) {
         if self.is_root || self.active.len() < self.config.k {
             self.active.push(node);
-            self.active.sort_by(|a, b| a.depth.cmp(&b.depth));
+            self.active.sort_by_key(|a| a.depth);
         } else if self.cache.len() < self.config.k {
             self.cache.push(node);
         }
@@ -337,7 +335,7 @@ impl KBucket {
     fn get_active_ids(&self, depth: usize) -> Vec<NodeID> {
         self.active
             .iter()
-            .filter_map(|kn| (kn.depth == depth).then(|| kn.id))
+            .filter_map(|kn| (kn.depth == depth).then_some(kn.id))
             .collect()
     }
 
@@ -433,7 +431,7 @@ impl KBucket {
             kn.active();
             if self.is_root || self.active.len() < self.config.k {
                 self.active.push(kn);
-                self.active.sort_by(|a, b| a.depth.cmp(&b.depth));
+                self.active.sort_by_key(|a| a.depth);
                 return true;
             } else {
                 self.cache.push(kn);
@@ -525,12 +523,12 @@ impl KNode {
                 }
             }
         }
-        return id.as_ref().len() * 8 - 1;
+        id.as_ref().len() * 8 - 1
     }
 
     fn tick(&mut self, tick_ids: &mut TickIDs, config: &Config) {
         self.ticks_last += 1;
-        if self.ticks_last % config.ping_interval == 0 {
+        if self.ticks_last.is_multiple_of(config.ping_interval) {
             tick_ids.ping.push(self.id);
         }
         if self.ticks_last >= config.ping_timeout {
@@ -711,10 +709,10 @@ mod tests {
         kademlia_add_nodes(&mut kademlia, 4, config.k);
 
         kademlia_test(&kademlia, 3, config.k + 1);
-        let id = kademlia.root_bucket.active.get(0).unwrap().id;
+        let id = kademlia.root_bucket.active.first().unwrap().id;
         kademlia.remove_node(&id);
         kademlia_test(&kademlia, 3, config.k);
-        let id = kademlia.root_bucket.active.get(0).unwrap().id;
+        let id = kademlia.root_bucket.active.first().unwrap().id;
         kademlia.remove_node(&id);
         kademlia_test(&kademlia, 2, config.k + 1);
     }
@@ -725,7 +723,7 @@ mod tests {
         start_logging_filter_level(vec![], LOG_LVL);
 
         let root = U256::from_str("00").expect("NodeID init");
-        let config = root_config(root.clone());
+        let config = root_config(root);
         let mut kademlia = Kademlia::new(config);
 
         let dst_0 = rnd_node_depth(&root, 0);
@@ -825,7 +823,7 @@ mod tests {
         tick_len(&mut kademlia, 0, 0);
         let ticks = tick_len(&mut kademlia, 14, 0);
         for ping in &ticks.ping[0..3] {
-            kademlia.node_active(&ping);
+            kademlia.node_active(ping);
         }
         tick_len(&mut kademlia, 0, 0);
         tick_len(&mut kademlia, 14, 11);
@@ -898,8 +896,8 @@ mod tests {
             let mut hop_kademlia = kademlias.choose(rng).unwrap();
             for hop in 0..max_hops {
                 // log::trace!("{hop_kademlia}");
-                let next_hops =
-                    hop_kademlia.route_closest(node, (hop > 0).then(|| &hop_kademlia.config.root));
+                let next_hops = hop_kademlia
+                    .route_closest(node, (hop > 0).then_some(&hop_kademlia.config.root));
                 if let Some(next_hop) = next_hops.choose(rng) {
                     hop_kademlia = kademlias
                         .iter()
@@ -944,7 +942,7 @@ mod tests {
         let bucket = kademlia
             .buckets
             .get(depth)
-            .expect(&format!("Bucket with depth {depth} doesn't exist"));
+            .unwrap_or_else(|| panic!("Bucket with depth {depth} doesn't exist"));
         assert_eq!(
             active,
             bucket.active.len(),

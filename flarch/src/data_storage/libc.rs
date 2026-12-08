@@ -9,6 +9,7 @@ use crate::data_storage::{DataStorage, StorageError};
 
 pub struct DataStorageLocal {}
 impl DataStorageLocal {
+    #[allow(clippy::new_ret_no_self)]
     pub fn new(_: &str) -> Box<dyn DataStorage + Send> {
         panic!("Only implemented for target_family=wasm");
     }

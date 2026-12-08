@@ -1,9 +1,9 @@
-///! Persistent template - broker part.
-/// This implements a broker with one input and one output message,
-/// and is connected to a [Timer] broker as well as a [Network] broker.
-/// On every [TimerMessage::Minute], it resets the counter.
-/// The new counter value is sent to all other nodes connected
-/// through the [Network] broker.
+//! Persistent template - broker part.
+//! This implements a broker with one input and one output message,
+//! and is connected to a [Timer] broker as well as a [Network] broker.
+//! On every [TimerMessage::Minute], it resets the counter.
+//! The new counter value is sent to all other nodes connected
+//! through the [Network] broker.
 use anyhow::Result;
 use flarch::{
     add_translator_direct, add_translator_link, broker::Broker, data_storage::DataStorage,
@@ -112,9 +112,10 @@ mod tests {
     use super::*;
 
     fn state_counter(counter: usize) -> InternState {
-        let mut m = InternState::default();
-        m.counter = counter;
-        m
+        InternState {
+            counter,
+            ..Default::default()
+        }
     }
 
     fn state_counter_mo(counter: usize) -> PersistentOut {
@@ -194,11 +195,11 @@ mod tests {
         .await?;
         let mut tap_pers = pers.get_tap_out().await?.0;
 
-        assert_eq!(true, tap_net_out.try_recv().is_err());
+        assert!(tap_net_out.try_recv().is_err());
         pers.emit_msg_in(PersistentIn::Count)?;
         pers.emit_msg_in(PersistentIn::Count)?;
         assert_eq!(state_counter_mo(2), tap_pers.recv().await.unwrap());
-        assert_eq!(true, tap_pers.try_recv().is_err());
+        assert!(tap_pers.try_recv().is_err());
 
         timer.emit_msg_out(TimerMessage::Minute)?;
         assert_eq!(
@@ -231,7 +232,7 @@ mod tests {
             msg2.unwrap_yaml(MODULE_NAME)
         );
 
-        net.emit_msg_out(NetworkOut::MessageFromNode(id1.clone(), msg1))?;
+        net.emit_msg_out(NetworkOut::MessageFromNode(id1, msg1))?;
         let PersistentOut::State(state) = tap_pers.recv().await.unwrap();
         assert_eq!(Some(&2usize), state.other.get(&id1));
 

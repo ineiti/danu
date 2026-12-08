@@ -25,6 +25,7 @@ pub struct WebSocketServer {
 }
 
 impl WebSocketServer {
+    #[allow(clippy::new_ret_no_self)]
     pub async fn new(port: u16) -> anyhow::Result<BrokerWSServer> {
         let server = TcpListener::bind(format!("0.0.0.0:{}", port)).await?;
         let connections = Arc::new(Mutex::new(Vec::new()));
@@ -181,9 +182,9 @@ impl WSConnection {
 
     fn close(&mut self) {
         if let Some(tx) = self.tx.take() {
-            tx.send(true)
-                .err()
-                .map(|_| log::error!("Closing Websocket failed"));
+            if tx.send(true).is_err() {
+                log::error!("Closing Websocket failed");
+            }
         }
     }
 }

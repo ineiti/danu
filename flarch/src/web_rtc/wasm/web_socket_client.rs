@@ -69,10 +69,9 @@ impl WebSocketClient {
             let onmessage_callback = Closure::wrap(Box::new(move |e: MessageEvent| {
                 if let Ok(txt) = e.data().dyn_into::<js_sys::JsString>() {
                     let txt_str = txt.as_string().unwrap();
-                    broker_clone
-                        .emit_msg_out(WSClientOut::Message(txt_str))
-                        .err()
-                        .map(|e| log::error!("On_message_callback error: {e:?}"));
+                    if let Err(e) = broker_clone.emit_msg_out(WSClientOut::Message(txt_str)) {
+                        log::error!("On_message_callback error: {e:?}");
+                    }
                 } else {
                     log::warn!("message event, received Unknown: {:?}", e);
                 }
@@ -84,20 +83,18 @@ impl WebSocketClient {
 
             let mut broker_clone = self.broker.clone();
             let onerror_callback = Closure::wrap(Box::new(move |_: ErrorEvent| {
-                broker_clone
-                    .emit_msg_out(WSClientOut::Error("WS-error".into()))
-                    .err()
-                    .map(|e| log::error!("On_error_callback error: {e:?}"));
+                if let Err(e) = broker_clone.emit_msg_out(WSClientOut::Error("WS-error".into())) {
+                    log::error!("On_error_callback error: {e:?}");
+                }
             }) as Box<dyn FnMut(ErrorEvent)>);
             ws.set_onerror(Some(onerror_callback.as_ref().unchecked_ref()));
             onerror_callback.forget();
 
             let mut broker_clone = self.broker.clone();
             let onopen_callback = Closure::wrap(Box::new(move |_| {
-                broker_clone
-                    .emit_msg_out(WSClientOut::Connected)
-                    .err()
-                    .map(|e| log::error!("On_open_callback error: {e:?}"));
+                if let Err(e) = broker_clone.emit_msg_out(WSClientOut::Connected) {
+                    log::error!("On_open_callback error: {e:?}");
+                }
             }) as Box<dyn FnMut(JsValue)>);
             ws.set_onopen(Some(onopen_callback.as_ref().unchecked_ref()));
             onopen_callback.forget();
@@ -119,9 +116,9 @@ impl SubsystemHandler<WSClientIn, WSClientOut> for WebSocketClient {
                             }
                             return vec![];
                         }
-                        ws.send_with_str(&msg)
-                            .err()
-                            .map(|e| log::error!("Error sending message: {:?}", e));
+                        if let Err(e) = ws.send_with_str(&msg) {
+                            log::error!("Error sending message: {:?}", e);
+                        }
                     }
                 }
                 WSClientIn::Disconnect => {

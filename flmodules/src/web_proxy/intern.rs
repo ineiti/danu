@@ -53,13 +53,14 @@ pub(super) struct Intern {
 
 impl Intern {
     /// Returns a new chat module.
+    #[allow(clippy::new_ret_no_self)]
     pub async fn new(
         ds: Box<dyn DataStorage + Send>,
         cfg: WebProxyConfig,
         our_id: NodeID,
     ) -> anyhow::Result<(BrokerIntern, watch::Receiver<WebProxyStorage>)> {
         let str = ds.get(MODULE_NAME).unwrap_or("".into());
-        let storage = WebProxyStorageSave::from_str(&str).unwrap_or_default();
+        let storage = WebProxyStorageSave::decode(&str).unwrap_or_default();
         let (tx, rx) = watch::channel(storage.clone());
         let mut intern = Broker::new();
         intern

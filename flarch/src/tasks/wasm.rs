@@ -89,7 +89,7 @@ impl Stream for Interval {
             let waker = cx.waker().clone();
             schedule_once(
                 move || {
-                    waker.clone().wake();
+                    waker.wake_by_ref();
                 },
                 Duration::from_millis(next as u64),
             );
@@ -109,17 +109,15 @@ pub async fn wait(dur: Duration) {
     let mut tx_opt = Some(tx);
     schedule_once(
         move || {
-            tx_opt.take().map(|tx| {
-                tx.send(())
-                    .err()
-                    .map(|e| log::trace!("Couldn't send in wait_ms: {e:?}"))
-            });
+            if let Some(Err(e)) = tx_opt.take().map(|tx| tx.send(())) {
+                log::trace!("Couldn't send in wait_ms: {e:?}");
+            }
         },
         dur,
     );
-    rx.await
-        .err()
-        .map(|e| log::trace!("While waiting on signal: {e:?}"));
+    if let Err(e) = rx.await {
+        log::trace!("While waiting on signal: {e:?}");
+    }
 }
 
 #[cfg(test)]

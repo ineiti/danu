@@ -30,12 +30,14 @@ use super::{
 
 /// The messages here represent all possible interactions with this module.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub(super) enum InternIn {
     Routing(DHTRouterOut),
     Storage(DHTStorageIn),
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub(super) enum InternOut {
     Routing(DHTRouterIn),
     Storage(DHTStorageOut),
@@ -44,6 +46,7 @@ pub(super) enum InternOut {
 /// These messages are sent to the closest node given in the DHTRouting message.
 /// Per default, the 'key' value of the DHTRouting will be filled with the FloID.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum MessageClosest {
     // Stores the given Flo in the closest node, which keeps it even if it
     // scores low and sends it to its closest neighbours, and in all nodes on
@@ -64,6 +67,7 @@ pub enum MessageClosest {
 /// These messages are sent directly to the requester of the MessageNodeClosest.
 /// As in this case there is no 'key', the IDs need to be transmitted completely.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum MessageDest {
     // Returns the result of the requested Flo, including any available Cuckoo-IDs.
     FloValue(FloCuckoo),
@@ -74,6 +78,7 @@ pub enum MessageDest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum MessageNeighbour {
     RequestRealmIDs,
     AvailableRealmIDs(Vec<RealmID>),
@@ -212,7 +217,7 @@ impl Messages {
                 self.nodes = nodes;
                 if first_node {
                     return vec![MessageNeighbour::RequestRealmIDs
-                        .to_broadcast()
+                        .into_broadcast()
                         .expect("Sending Sync")];
                 }
                 None
@@ -276,13 +281,13 @@ impl Messages {
                 self.in_flight
                     .retain(|_, (_, tick)| ticks - *tick < Self::IN_FLIGHT_TICKS);
                 let mut out = vec![MessageNeighbour::RequestRealmIDs
-                    .to_broadcast()
+                    .into_broadcast()
                     .expect("Creating Request broadcast")];
                 for (rid, realm) in &self.realms {
                     let filter = realm.sync_filter();
                     out.extend(self.nodes.iter().filter_map(|node| {
                         MessageNeighbour::RequestFloHash(rid.clone(), filter.clone())
-                            .to_neighbour(*node)
+                            .into_neighbour(*node)
                     }));
                 }
                 out
@@ -301,7 +306,7 @@ impl Messages {
             }
             DHTStorageIn::PropagateFlos => {
                 MessageNeighbour::AvailableRealmIDs(self.realms.keys().cloned().collect())
-                    .to_broadcast()
+                    .into_broadcast()
                     .map_or(vec![], |msg| vec![msg])
             }
             DHTStorageIn::GetStats => {
@@ -343,9 +348,9 @@ impl Messages {
                     });
             }
             MessageClosest::StoreCuckooID(gid) => {
-                self.realms
-                    .get_mut(&gid.realm_id())
-                    .map(|realm| realm.store_cuckoo_id(&fid, gid.flo_id().clone()));
+                if let Some(realm) = self.realms.get_mut(gid.realm_id()) {
+                    realm.store_cuckoo_id(&fid, gid.flo_id().clone())
+                }
             }
         }
         vec![]
@@ -458,9 +463,9 @@ impl Messages {
                 // A valid Flo might not fit in the storage.
                 let valid = self.verifies(&flo);
                 self.store_flo(flo.clone());
-                self.realms
-                    .get_mut(&flo.realm_id())
-                    .map(|realm| realm.store_cuckoo_ids(&flo.flo_id(), cuckoos.clone()));
+                if let Some(realm) = self.realms.get_mut(&flo.realm_id()) {
+                    realm.store_cuckoo_ids(&flo.flo_id(), cuckoos.clone())
+                }
                 // Never pass on a Flo which doesn't verify. A Flo creating its
                 // realm only verifies once stored.
                 let stored = self
@@ -502,7 +507,7 @@ impl Messages {
             MessageNeighbour::AvailableRealmIDs(realm_ids) => {
                 let accepted_realms = realm_ids
                     .into_iter()
-                    .filter(|rid| self.config.accepts_realm(&rid))
+                    .filter(|rid| self.config.accepts_realm(rid))
                     .collect::<Vec<_>>();
                 // Known realms are synced through RequestFloHash.
                 accepted_realms
@@ -602,18 +607,18 @@ impl Messages {
                     self.in_flight.remove(&(flo.realm_id(), flo.flo_id()));
                     intern.extend(self.store_flo(flo.clone()));
                     self.remember_rejected(&flo);
-                    self.realms.get_mut(&flo.realm_id()).map(|realm| {
+                    if let Some(realm) = self.realms.get_mut(&flo.realm_id()) {
                         cuckoos
                             .into_iter()
                             .for_each(|cuckoo| realm.store_cuckoo_id(&flo.flo_id(), cuckoo))
-                    });
+                    }
                 }
                 self.request_missing_auths()
             }
         }
         .into_iter()
         .filter_map(|msg| self.claim(origin, msg))
-        .filter_map(|msg| msg.to_neighbour(origin))
+        .filter_map(|msg| msg.into_neighbour(origin))
         .collect::<Vec<_>>();
         msgs.extend(intern);
         msgs
@@ -797,7 +802,7 @@ impl Messages {
                 self.replica_nodes(&flo.flo_id())
                     .into_iter()
                     .filter_map(|node| {
-                        MessageNeighbour::StoreReplica(flo.clone()).to_neighbour(node)
+                        MessageNeighbour::StoreReplica(flo.clone()).into_neighbour(node)
                     }),
             );
         }
@@ -807,7 +812,7 @@ impl Messages {
             )))
         }
 
-        if ret.len() > 0 {
+        if !ret.is_empty() {
             self.save();
             ret.push(self.get_stats());
         }
@@ -881,7 +886,7 @@ impl Messages {
             let newer = self
                 .pending_realms
                 .get(&rid)
-                .map_or(true, |p| realm.flo().version() > p.flo().version());
+                .is_none_or(|p| realm.flo().version() > p.flo().version());
             if newer {
                 if self.pending_realms.len() >= Self::MAX_PENDING_REALMS {
                     let first = self.pending_realms.keys().next().cloned();
@@ -1018,7 +1023,7 @@ impl From<DHTStorageOut> for InternOut {
 }
 
 impl MessageNeighbour {
-    fn to_neighbour(self, dst: NodeID) -> Option<InternOut> {
+    fn into_neighbour(self, dst: NodeID) -> Option<InternOut> {
         (match &self {
             MessageNeighbour::AvailableRealmIDs(realm_ids) => realm_ids.len(),
             MessageNeighbour::AvailableFlos(_, flo_metas) => flo_metas.len(),
@@ -1036,7 +1041,7 @@ impl MessageNeighbour {
             .flatten()
     }
 
-    fn to_broadcast(self) -> Option<InternOut> {
+    fn into_broadcast(self) -> Option<InternOut> {
         (match &self {
             MessageNeighbour::AvailableRealmIDs(realm_ids) => realm_ids.len(),
             MessageNeighbour::AvailableFlos(_, flo_metas) => flo_metas.len(),
@@ -1171,7 +1176,7 @@ mod tests {
             from: NodeID,
             msg: MessageNeighbour,
         ) -> Vec<MessageNeighbour> {
-            let out = msg.to_neighbour(to.config.our_id).unwrap();
+            let out = msg.into_neighbour(to.config.our_id).unwrap();
             neighbour_msgs(&deliver(to, from, &[out]))
                 .into_iter()
                 .map(|(_, m)| m)
@@ -1318,7 +1323,7 @@ mod tests {
             let fr = realm()?;
             let (mut b, b_id) = node(&fr, &flos(&fr, 2));
             let req = MessageNeighbour::RequestFloMetas(fr.realm_id())
-                .to_neighbour(b_id)
+                .into_neighbour(b_id)
                 .unwrap();
             let msgs = neighbour_msgs(&deliver(&mut b, NodeID::rnd(), &[req]));
             assert!(
@@ -1335,7 +1340,7 @@ mod tests {
                 fr.realm_id(),
                 SyncFilter::MinScore(EvictionRule::Depth, 255),
             )
-            .to_neighbour(b_id)
+            .into_neighbour(b_id)
             .unwrap();
             let msgs = neighbour_msgs(&deliver(&mut b, NodeID::rnd(), &[req]));
             assert!(
@@ -1355,7 +1360,7 @@ mod tests {
                 SyncFilter::MinScore(EvictionRule::Depth, 7),
                 U256::rnd(),
             )
-            .to_neighbour(a_id)
+            .into_neighbour(a_id)
             .unwrap();
             assert!(neighbour_msgs(&deliver(&mut a, NodeID::rnd(), &[msg])).is_empty());
             Ok(())
@@ -1419,7 +1424,7 @@ mod tests {
                 reader,
                 NodeID::rnd(),
                 next,
-                (**id).into(),
+                **id,
                 wrap(&MessageClosest::ReadFlo(rid.clone(), sent)),
             ))
         }
@@ -1434,7 +1439,7 @@ mod tests {
             InternOut::Routing(DHTRouterIn::ForwardHop(
                 reader,
                 next,
-                (**id).into(),
+                **id,
                 wrap(&MessageClosest::ReadFlo(rid.clone(), sent)),
             ))
         }
@@ -1456,7 +1461,7 @@ mod tests {
             let fr = realm()?;
             let (_, v1) = versions(&fr)?;
             let missing = hash_sync::flos(&fr, 1).remove(0);
-            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let (mut a, _) = node(&fr, std::slice::from_ref(&v1));
             let rid = fr.realm_id();
             for id in [v1.flo_id(), missing.flo_id()] {
                 for _ in 0..2 {
@@ -1471,7 +1476,7 @@ mod tests {
         fn closest_reads_counted() -> anyhow::Result<()> {
             let fr = realm()?;
             let (_, v1) = versions(&fr)?;
-            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let (mut a, _) = node(&fr, std::slice::from_ref(&v1));
             a.msg_dht_router(DHTRouterOut::MessageClosest(
                 NodeID::rnd(),
                 NodeID::rnd(),
@@ -1486,7 +1491,7 @@ mod tests {
         fn local_read_of_stored_not_counted() -> anyhow::Result<()> {
             let fr = realm()?;
             let (_, v1) = versions(&fr)?;
-            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let (mut a, _) = node(&fr, std::slice::from_ref(&v1));
             a.msg_dht_storage(DHTStorageIn::ReadFlo(v1.global_id()));
             assert_eq!(0, a.realms[&fr.realm_id()].reads(&v1.flo_id()));
             Ok(())
@@ -1527,7 +1532,7 @@ mod tests {
         fn sync_saves_counts() -> anyhow::Result<()> {
             let fr = realm()?;
             let (_, v1) = versions(&fr)?;
-            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let (mut a, _) = node(&fr, std::slice::from_ref(&v1));
             let rid = fr.realm_id();
             hop(
                 &mut a,
@@ -1548,7 +1553,7 @@ mod tests {
         fn idle_syncs_keep_counts() -> anyhow::Result<()> {
             let fr = realm()?;
             let (_, v1) = versions(&fr)?;
-            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let (mut a, _) = node(&fr, std::slice::from_ref(&v1));
             let rid = fr.realm_id();
             for _ in 0..3 {
                 hop(
@@ -1585,7 +1590,7 @@ mod tests {
             loop {
                 *seed += 1;
                 let flo: Flo = FloTesting::new(fr.realm_id(), &format!("depth{seed}")).into();
-                if KNode::get_depth(id, &*flo.flo_id()) == depth {
+                if KNode::get_depth(id, &flo.flo_id()) == depth {
                     return flo;
                 }
             }
@@ -1648,7 +1653,7 @@ mod tests {
         fn stored_flo_not_fetched() -> anyhow::Result<()> {
             let fr = realm()?;
             let f = hash_sync::flos(&fr, 1).remove(0);
-            let (mut a, _) = node(&fr, &[f.clone()]);
+            let (mut a, _) = node(&fr, std::slice::from_ref(&f));
             for _ in 0..8 {
                 let out = hop(
                     &mut a,
@@ -1939,7 +1944,7 @@ mod tests {
         fn route_node_answers_and_forwards() -> anyhow::Result<()> {
             let fr = realm()?;
             let (v0, v1) = versions(&fr)?;
-            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let (mut a, _) = node(&fr, std::slice::from_ref(&v1));
             let (reader, next) = (NodeID::rnd(), NodeID::rnd());
             let (rid, id) = (fr.realm_id(), v1.flo_id());
             let out = hop(&mut a, reader, next, &rid, &id, None);
@@ -1958,7 +1963,7 @@ mod tests {
         fn route_node_same_version_only_forwards() -> anyhow::Result<()> {
             let fr = realm()?;
             let (_, v1) = versions(&fr)?;
-            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let (mut a, _) = node(&fr, std::slice::from_ref(&v1));
             let (reader, next) = (NodeID::rnd(), NodeID::rnd());
             let (rid, id) = (fr.realm_id(), v1.flo_id());
             let out = hop(&mut a, reader, next, &rid, &id, Some(v1.version()));
@@ -1973,7 +1978,7 @@ mod tests {
         fn route_node_older_version_keeps_carried() -> anyhow::Result<()> {
             let fr = realm()?;
             let (v0, v1) = versions(&fr)?;
-            let (mut a, _) = node(&fr, &[v0.clone()]);
+            let (mut a, _) = node(&fr, std::slice::from_ref(&v0));
             let (reader, next) = (NodeID::rnd(), NodeID::rnd());
             let (rid, id) = (fr.realm_id(), v1.flo_id());
             let out = hop(&mut a, reader, next, &rid, &id, Some(v1.version()));
@@ -2009,7 +2014,7 @@ mod tests {
         fn closest_node_answers_only_newer() -> anyhow::Result<()> {
             let fr = realm()?;
             let (_, v1) = versions(&fr)?;
-            let (mut a, _) = node(&fr, &[v1.clone()]);
+            let (mut a, _) = node(&fr, std::slice::from_ref(&v1));
             let reader = NodeID::rnd();
             let closest = |a: &mut Messages, sent| {
                 a.msg_dht_router(DHTRouterOut::MessageClosest(
@@ -2158,7 +2163,7 @@ mod tests {
         let out = dht.msg_dht_storage(DHTStorageIn::ReadFlo(realm.global_id()));
         assert_eq!(1, out.len());
         assert_eq!(
-            *out.get(0).unwrap(),
+            *out.first().unwrap(),
             InternOut::Storage(DHTStorageOut::FloValue((realm.flo().clone(), vec![])))
         );
         Ok(())
@@ -2222,10 +2227,10 @@ mod tests {
         log::info!("{ans:?}");
 
         let ans = msg.msg_dht_storage(DHTStorageIn::ReadCuckooIDs(fb_root.global_id()));
-        if let Some(InternOut::Storage(DHTStorageOut::CuckooIDs(_, cs))) = ans.get(0) {
-            assert_eq!(Some(&fb_cu.flo_id()), cs.get(0));
+        if let Some(InternOut::Storage(DHTStorageOut::CuckooIDs(_, cs))) = ans.first() {
+            assert_eq!(Some(&fb_cu.flo_id()), cs.first());
         } else {
-            assert!(false, "Answer should be CuckooIDs");
+            panic!("Answer should be CuckooIDs");
         }
 
         Ok(())

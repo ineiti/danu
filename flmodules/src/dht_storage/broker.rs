@@ -36,6 +36,7 @@ use super::{
 pub(super) const MODULE_NAME: &str = "DHTStorage";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum DHTStorageIn {
     StoreFlo(Flo),
     ReadFlo(GlobalID),
@@ -50,6 +51,7 @@ pub enum DHTStorageIn {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum DHTStorageOut {
     FloValue(FloCuckoo),
     FloValues(Vec<FloCuckoo>),
@@ -160,24 +162,23 @@ impl DHTStorage {
     }
 
     pub fn store_flo(&mut self, flo: Flo) -> anyhow::Result<()> {
-        Ok(self.broker.emit_msg_in(DHTStorageIn::StoreFlo(flo))?)
+        self.broker.emit_msg_in(DHTStorageIn::StoreFlo(flo))
     }
 
     pub fn propagate(&mut self) -> anyhow::Result<()> {
-        Ok(self.broker.emit_msg_in(DHTStorageIn::PropagateFlos)?)
+        self.broker.emit_msg_in(DHTStorageIn::PropagateFlos)
     }
 
     pub async fn get_realm_ids(&mut self) -> anyhow::Result<Vec<RealmID>> {
-        Ok(self
-            .send_wait(DHTStorageIn::GetRealms, &|msg| match msg {
-                DHTStorageOut::RealmIDs(realms) => Some(realms),
-                _ => None,
-            })
-            .await?)
+        self.send_wait(DHTStorageIn::GetRealms, &|msg| match msg {
+            DHTStorageOut::RealmIDs(realms) => Some(realms),
+            _ => None,
+        })
+        .await
     }
 
     pub async fn get_flo<T: FloContent>(&mut self, id: &GlobalID) -> anyhow::Result<FloWrapper<T>> {
-        Ok(self.get_flo_timeout(id, self.timeout).await?)
+        self.get_flo_timeout(id, self.timeout).await
     }
 
     pub async fn get_flo_timeout<T: FloContent>(
@@ -191,45 +192,42 @@ impl DHTStorage {
         //     id.realm_id(),
         //     id.flo_id()
         // );
-        Ok(self
-            .send_wait_timeout(
-                DHTStorageIn::ReadFlo(id.clone()),
-                &|msg| match msg {
-                    DHTStorageOut::FloValue((flo, _)) => (flo.global_id() == *id).then_some(flo),
-                    _ => None,
-                },
-                timeout,
-            )
-            .await?
-            .try_into()?)
+        self.send_wait_timeout(
+            DHTStorageIn::ReadFlo(id.clone()),
+            &|msg| match msg {
+                DHTStorageOut::FloValue((flo, _)) => (flo.global_id() == *id).then_some(flo),
+                _ => None,
+            },
+            timeout,
+        )
+        .await?
+        .try_into()
     }
 
     pub async fn get_flos(&mut self) -> anyhow::Result<Vec<Flo>> {
-        Ok(self
-            .send_wait_timeout(
-                DHTStorageIn::GetFlos,
-                &|msg| match msg {
-                    DHTStorageOut::FloValues(flos) => {
-                        Some(flos.iter().map(|f| f.0.clone()).collect::<Vec<_>>())
-                    }
-                    _ => None,
-                },
-                1000,
-            )
-            .await?)
+        self.send_wait_timeout(
+            DHTStorageIn::GetFlos,
+            &|msg| match msg {
+                DHTStorageOut::FloValues(flos) => {
+                    Some(flos.iter().map(|f| f.0.clone()).collect::<Vec<_>>())
+                }
+                _ => None,
+            },
+            1000,
+        )
+        .await
     }
 
     pub async fn get_cuckoos(&mut self, id: &GlobalID) -> anyhow::Result<Vec<FloID>> {
-        Ok(self
-            .send_wait(DHTStorageIn::ReadCuckooIDs(id.clone()), &|msg| match msg {
-                DHTStorageOut::CuckooIDs(rid, ids) => (&rid == id).then_some(ids),
-                _ => None,
-            })
-            .await?)
+        self.send_wait(DHTStorageIn::ReadCuckooIDs(id.clone()), &|msg| match msg {
+            DHTStorageOut::CuckooIDs(rid, ids) => (&rid == id).then_some(ids),
+            _ => None,
+        })
+        .await
     }
 
     pub fn sync(&mut self) -> anyhow::Result<()> {
-        Ok(self.broker.emit_msg_in(DHTStorageIn::SyncFromNeighbors)?)
+        self.broker.emit_msg_in(DHTStorageIn::SyncFromNeighbors)
     }
 
     pub async fn convert(&mut self, cl: &ConditionLink, rid: &RealmID) -> Condition {
@@ -333,7 +331,7 @@ impl DHTStorage {
     }
 
     pub async fn get_realm_view(&mut self, rid: RealmID) -> anyhow::Result<RealmView> {
-        Ok(RealmView::new_from_id(self.clone(), rid).await?)
+        RealmView::new_from_id(self.clone(), rid).await
     }
 
     async fn send_wait<T>(
@@ -341,7 +339,7 @@ impl DHTStorage {
         msg_in: DHTStorageIn,
         check: &(dyn Fn(DHTStorageOut) -> Option<T> + Sync),
     ) -> anyhow::Result<T> {
-        Ok(self.send_wait_timeout(msg_in, check, self.timeout).await?)
+        self.send_wait_timeout(msg_in, check, self.timeout).await
     }
 
     pub async fn send_wait_timeout<T>(

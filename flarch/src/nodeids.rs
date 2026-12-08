@@ -62,7 +62,7 @@ fn to_varint(i: usize) -> Vec<u8> {
 
 impl U256 {
     pub fn rnd() -> U256 {
-        U256 { 0: random() }
+        U256(random())
     }
 
     pub fn hash_data(data: &[u8]) -> Self {
@@ -116,7 +116,7 @@ impl U256 {
     }
 
     pub fn zero() -> U256 {
-        U256 { 0: [0; 32] }
+        U256([0; 32])
     }
 }
 
@@ -137,7 +137,7 @@ impl FromStr for U256 {
             .step_by(2)
             .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|e| e.into()))
             .collect::<anyhow::Result<Vec<u8>>>()?;
-        let mut u = U256 { 0: [0u8; 32] };
+        let mut u = U256([0u8; 32]);
         v.iter().enumerate().for_each(|(i, b)| u.0[i] = *b);
         Ok(u)
     }
@@ -145,7 +145,7 @@ impl FromStr for U256 {
 
 impl From<[u8; 32]> for U256 {
     fn from(b: [u8; 32]) -> Self {
-        U256 { 0: b }
+        U256(b)
     }
 }
 
@@ -168,7 +168,7 @@ pub struct NodeIDs(pub Vec<NodeID>);
 impl NodeIDs {
     /// Returns a NodeIDs with 'nbr' random NodeID inside.
     pub fn new(nbr: u32) -> Self {
-        let mut ret = NodeIDs { 0: vec![] };
+        let mut ret = NodeIDs(vec![]);
         for _ in 0..nbr {
             ret.0.push(NodeID::rnd())
         }
@@ -182,9 +182,7 @@ impl NodeIDs {
 
     /// Returns a new NodeIDs with a copy of the NodeIDs from..from+len
     pub fn slice(&self, from: usize, len: usize) -> Self {
-        NodeIDs {
-            0: self.0[from..(from + len)].to_vec(),
-        }
+        NodeIDs(self.0[from..(from + len)].to_vec())
     }
 
     /// Goes through all nodes in the structure and removes the ones that
@@ -254,13 +252,13 @@ impl NodeIDs {
 
 impl From<Vec<U256>> for NodeIDs {
     fn from(nodes: Vec<U256>) -> Self {
-        Self { 0: nodes }
+        Self(nodes)
     }
 }
 
 impl From<&Vec<U256>> for NodeIDs {
     fn from(nodes: &Vec<U256>) -> Self {
-        Self { 0: nodes.to_vec() }
+        Self(nodes.to_vec())
     }
 }
 
@@ -268,8 +266,7 @@ impl fmt::Display for NodeIDs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_fmt(format_args!(
             "[{}]",
-            &self
-                .0
+            self.0
                 .iter()
                 .map(|id| id.to_string())
                 .collect::<Vec<String>>()

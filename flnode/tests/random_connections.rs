@@ -14,8 +14,7 @@ async fn connect_nodes_n(nbr_nodes: usize) -> anyhow::Result<()> {
     let mut nodes_to_visit = vec![*net.nodes.keys().next().unwrap()];
     let mut nodes_visited = vec![];
 
-    while !nodes_to_visit.is_empty() {
-        let id = nodes_to_visit.pop().unwrap();
+    while let Some(id) = nodes_to_visit.pop() {
         if nodes_visited.contains(&id) {
             continue;
         }

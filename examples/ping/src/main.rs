@@ -34,7 +34,8 @@ enum Action {
 
 #[derive(Serialize, Deserialize)]
 enum Message {
-    PING,
+    #[serde(rename = "PING")]
+    Ping,
 }
 
 #[tokio::main]
@@ -76,7 +77,7 @@ async fn ping() -> anyhow::Result<()> {
                             if node.get_id() != nc.info.get_id() {
                                 // Sends a text message to the 'node' if it's not ourselves
                                 net.send(NetworkIn::MessageToNode(node.get_id(),
-                                    NetworkWrapper::wrap_yaml("PING_EXAMPLE", &Message::PING)?
+                                    NetworkWrapper::wrap_yaml("PING_EXAMPLE", &Message::Ping)?
                                 ))?;
                             }
                         },
@@ -130,7 +131,7 @@ async fn client(server_id: &str) -> anyhow::Result<()> {
     // in the best case, the signalling server will not be used anymore afterwards.
     net.send(NetworkIn::MessageToNode(
         server_id,
-        NetworkWrapper::wrap_yaml("PING_MODULE", &Message::PING)?,
+        NetworkWrapper::wrap_yaml("PING_MODULE", &Message::Ping)?,
     ))?;
 
     // Wait for the connection to be set up and the message to be sent.

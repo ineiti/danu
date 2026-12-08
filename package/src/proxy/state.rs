@@ -114,7 +114,7 @@ impl State {
                 DHTStorageOut::FloValue(fv) => {
                     self.flos
                         .entry(fv.0.realm_id())
-                        .or_insert_with(HashMap::new)
+                        .or_default()
                         .insert(fv.0.flo_id(), fv.clone());
                     StateUpdate::ReceivedFlo(fv.0.flo_id())
                 }
@@ -124,7 +124,7 @@ impl State {
                         ret.push(StateUpdate::ReceivedFlo(fv.0.flo_id()));
                         self.flos
                             .entry(fv.0.realm_id())
-                            .or_insert_with(HashMap::new)
+                            .or_default()
                             .insert(fv.0.flo_id(), fv);
                     }
                     return ret;

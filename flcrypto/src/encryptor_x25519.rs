@@ -29,6 +29,7 @@ impl PartialEq for DecryptorX25519 {
 }
 
 impl DecryptorX25519 {
+    #[allow(clippy::new_ret_no_self)]
     pub fn new() -> Decryptor {
         let secret = StaticSecret::random_from_rng(OsRng);
         let public = PublicKey::from(&secret);

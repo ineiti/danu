@@ -377,6 +377,7 @@ pub struct Writer {
 
 /// Shows that `W` was set by the current admin condition.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum WriterProof {
     /// The write commitment is `C_n`.
     Committed,

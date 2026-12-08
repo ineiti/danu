@@ -146,10 +146,11 @@ impl WebRTCConnectionSetupLibc {
                     let mut broker_cl = broker_cl.clone();
                     if let Some(ice) = ice_op {
                         let ice_str = ice.to_json().unwrap().candidate;
-                        broker_cl
+                        if let Err(e) = broker_cl
                             .emit_msg_out(WebRTCOutput::Setup(PeerMessage::IceCandidate(ice_str)))
-                            .err()
-                            .map(|e| log::warn!("Ice candidate queued but not processed: {:?}", e));
+                        {
+                            log::warn!("Ice candidate queued but not processed: {:?}", e);
+                        }
                     }
                 })
             }));
@@ -166,15 +167,15 @@ impl WebRTCConnectionSetupLibc {
 
                 let mut broker_cl = broker_cl.clone();
                 Box::pin(async move {
-                    match s {
+                    if let Err(e) = match s {
                         RTCPeerConnectionState::Disconnected | RTCPeerConnectionState::Closed => {
                             broker_cl.emit_msg_out(WebRTCOutput::Disconnected)
                         }
                         RTCPeerConnectionState::Failed => Ok(()),
                         _ => broker_cl.emit_msg_in(WebRTCInput::UpdateState),
+                    } {
+                        log::warn!("UpdateState queued but not processed: {:?}", e);
                     }
-                    .err()
-                    .map(|e| log::warn!("UpdateState queued but not processed: {:?}", e));
                 })
             },
         ));
@@ -185,8 +186,8 @@ impl WebRTCConnectionSetupLibc {
     fn get_desc(sdp_type: RTCSdpType, sdp: String) -> RTCSessionDescription {
         let sdp_conv = sdp.replace("\r\n", "\\r\\n");
         let rtcsession = &format!("{{ \"type\": \"{sdp_type}\", \"sdp\": \"{sdp_conv}\"}}");
-        let rtcsess = serde_json::from_str(rtcsession).unwrap();
-        rtcsess
+
+        serde_json::from_str(rtcsession).unwrap()
     }
 
     /// Returns the offer string that needs to be sent to the `Follower` node.
@@ -388,14 +389,12 @@ impl WebRTCConnectionSetupLibc {
             log::trace!("DataChannel is opened");
             is_open.store(true, Ordering::Relaxed);
             Box::pin(async move {
-                broker_cl
-                    .emit_msg_out(WebRTCOutput::Connected)
-                    .err()
-                    .map(|e| log::warn!("Connected queued but not processed: {:?}", e));
-                broker_cl
-                    .emit_msg_in(WebRTCInput::Flush)
-                    .err()
-                    .map(|e| log::warn!("Flush queued but not processed: {:?}", e));
+                if let Err(e) = broker_cl.emit_msg_out(WebRTCOutput::Connected) {
+                    log::warn!("Connected queued but not processed: {:?}", e);
+                }
+                if let Err(e) = broker_cl.emit_msg_in(WebRTCInput::Flush) {
+                    log::warn!("Flush queued but not processed: {:?}", e);
+                }
             })
         }));
         data_channel.on_message(Box::new(move |msg: DataChannelMessage| {
@@ -415,10 +414,9 @@ impl WebRTCConnectionSetupLibc {
             Box::pin(async move {
                 msgs.push(WebRTCOutput::Text(msg_str));
                 for msg in msgs {
-                    broker
-                        .emit_msg_out(msg)
-                        .err()
-                        .map(|e| log::warn!("Text queued but not processed: {:?}", e));
+                    if let Err(e) = broker.emit_msg_out(msg) {
+                        log::warn!("Text queued but not processed: {:?}", e);
+                    }
                 }
             })
         }));

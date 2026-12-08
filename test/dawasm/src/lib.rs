@@ -1,4 +1,4 @@
-mod structs;
+pub mod structs;
 
 use crate::structs::{
     AuthID, AuthVerbs, Data, DataType, EdgeKind, Link, SchemaField, SchemaInstance, SchemaValue,
@@ -51,6 +51,8 @@ pub struct Demo {
 
 #[wasm_impl]
 impl Demo {
+    // The TS harness calls `Demo.demo()`.
+    #[allow(clippy::self_named_constructors)]
     pub fn demo() -> Self {
         Demo {
             id: 123,
@@ -226,6 +228,6 @@ impl TestState {
             state.nodes.insert(node.id.clone(), node);
         }
         state.actors = [(a0, ActorState::Unlocked), (a1, ActorState::Unlocked)].into();
-        return state;
+        state
     }
 }

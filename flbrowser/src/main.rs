@@ -64,6 +64,12 @@ pub struct JSInterface {
     tx: Option<broadcast::Sender<Button>>,
 }
 
+impl Default for JSInterface {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[wasm_bindgen]
 impl JSInterface {
     #[wasm_bindgen(constructor)]
@@ -83,21 +89,27 @@ impl JSInterface {
     }
 
     pub fn button_click(&mut self, btn: JsString) {
-        Button::try_from(btn.as_string().expect("JsString to String conversion"))
-            .ok()
-            .map(|btn| self.send_button(btn));
+        if let Ok(btn) = Button::try_from(btn.as_string().expect("JsString to String conversion")) {
+            self.send_button(btn);
+        }
     }
 
     pub fn button_page_edit(&mut self, id: JsString) {
-        Self::js_to_id(id).map(|fid| self.send_button(Button::EditPage(fid)));
+        if let Some(fid) = Self::js_to_id(id) {
+            self.send_button(Button::EditPage(fid));
+        }
     }
 
     pub fn button_page_view(&mut self, id: JsString) {
-        Self::js_to_id(id).map(|fid| self.send_button(Button::ViewPage(fid)));
+        if let Some(fid) = Self::js_to_id(id) {
+            self.send_button(Button::ViewPage(fid));
+        }
     }
 
     pub fn button_page_debug(&mut self, id: JsString) {
-        Self::js_to_id(id).map(|fid| self.send_button(Button::DebugPage(fid)));
+        if let Some(fid) = Self::js_to_id(id) {
+            self.send_button(Button::DebugPage(fid));
+        }
     }
 
     fn js_to_id(id: JsString) -> Option<FloID> {
@@ -123,6 +135,7 @@ pub struct WebState {
 }
 
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
 enum StateEnum {
     Init,
     ConnectingSignalling,
@@ -166,7 +179,7 @@ impl WebState {
         match self.state {
             StateEnum::Init => self.set_state(StateEnum::ConnectingSignalling).await,
             StateEnum::ConnectingSignalling => {
-                if self.webn.stats.online.len() > 0 {
+                if !self.webn.stats.online.is_empty() {
                     self.set_state(StateEnum::ConnectingNodes).await;
                 }
             }
@@ -262,18 +275,15 @@ impl WebState {
     }
 
     async fn clicked(&mut self, btn: Button) {
-        match btn {
-            Button::_DownloadData => {
-                let data = self
-                    .webn
-                    .gossip
-                    .storage
-                    .borrow()
-                    .get()
-                    .expect("Dumping events");
-                downloadFile("gossip_event.yaml".into(), data.into());
-            }
-            _ => {}
+        if let Button::_DownloadData = btn {
+            let data = self
+                .webn
+                .gossip
+                .storage
+                .borrow()
+                .get()
+                .expect("Dumping events");
+            downloadFile("gossip_event.yaml".into(), data.into());
         }
     }
 }
@@ -313,7 +323,7 @@ impl WebNode {
 
     pub async fn get_values(&mut self) -> Values {
         self.counter += 1;
-        if self.counter < 10 || self.counter % 30 == 0 {
+        if self.counter < 10 || self.counter.is_multiple_of(30) {
             if let Err(e) = self.dht_storage.sync() {
                 log::warn!("While synching to other nodes: {e:?}");
             }
@@ -349,11 +359,9 @@ impl WebNode {
     }
 
     async fn update_pages(&mut self) {
-        for (_, rvo) in &mut self.realm_views {
-            if let Some(rv) = rvo {
-                if let Err(e) = rv.update_pages().await {
-                    log::warn!("While updating pages: {e:?}");
-                }
+        for rv in self.realm_views.values_mut().flatten() {
+            if let Err(e) = rv.update_pages().await {
+                log::warn!("While updating pages: {e:?}");
             }
         }
     }
@@ -363,16 +371,14 @@ impl WebNode {
         let mut node_config = Node::get_config(my_storage.clone())?;
         let config = ConnectionConfig::new(
             NETWORK_CONFIG.signal_server.into(),
-            NETWORK_CONFIG
-                .stun_server
-                .and_then(|url| Some(HostLogin::from_url(url))),
+            NETWORK_CONFIG.stun_server.map(HostLogin::from_url),
             NETWORK_CONFIG
                 .turn_server
                 .and_then(|url| HostLogin::from_login_url(url).ok()),
         );
         node_config.info.modules = Modules::stable() - Modules::WEBPROXY_REQUESTS;
-        Ok(Node::start_network(my_storage, node_config, config)
+        Node::start_network(my_storage, node_config, config)
             .await
-            .map_err(|e| anyhow!("Couldn't create node: {:?}", e))?)
+            .map_err(|e| anyhow!("Couldn't create node: {:?}", e))
     }
 }

@@ -59,7 +59,7 @@ async fn event_loop(
 }
 
 /// Requests a new list and sends a ping to all other nodes.
-fn update_list(id: NodeID, net: &mut BrokerNetwork, nodes: &Vec<NodeInfo>) -> anyhow::Result<()> {
+fn update_list(id: NodeID, net: &mut BrokerNetwork, nodes: &[NodeInfo]) -> anyhow::Result<()> {
     net.emit_msg_in(NetworkIn::WSUpdateListRequest)?;
     for node in nodes.iter() {
         if node.get_id() != id {

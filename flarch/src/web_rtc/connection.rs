@@ -50,7 +50,7 @@ impl ConnectionConfig {
         vec![&self.stun_server, &self.turn_server]
             .into_iter()
             .filter_map(|s| s.clone())
-            .map(|s| Self::get_ice_server(s))
+            .map(Self::get_ice_server)
             .collect::<Vec<_>>()
     }
 

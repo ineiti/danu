@@ -82,8 +82,8 @@ impl Display for ConditionLink {
                     .collect::<Vec<_>>()
                     .join(",")
             ),
-            ConditionLink::Fail => format!("Fail"),
-            ConditionLink::Pass => format!("Pass"),
+            ConditionLink::Fail => "Fail".to_string(),
+            ConditionLink::Pass => "Pass".to_string(),
             ConditionLink::Auth(id) => format!("Auth({id})"),
         })
     }
@@ -301,7 +301,7 @@ impl ConditionLink {
         match self {
             ConditionLink::Verifier(ver) => gv(ver.clone())
                 .await
-                .map(|v| Condition::Verifier(v))
+                .map(Condition::Verifier)
                 .unwrap_or(Condition::NotAvailable),
             ConditionLink::Badge(version) => {
                 if !guard.enter(&version.get_id()) {

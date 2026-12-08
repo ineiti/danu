@@ -11,11 +11,11 @@
 //! the signalling server:
 //!
 //! - Server sends [`WSSignalMessageToNode::Challenge`] with the current version of the
-//! server and a 256-bit random challenge
+//!   server and a 256-bit random challenge
 //! - Node sends [`WSSignalMessageFromNode::Announce`] containing the [`MessageAnnounce`]
-//! with the node-information and a signature of the challenge
+//!   with the node-information and a signature of the challenge
 //! - Server sends [`WSSignalMessageToNode::ListIDsReply`] if the signature has been
-//! verified successfully, else it waits for another announce-message
+//!   verified successfully, else it waits for another announce-message
 //!
 //! # WebRTC signalling setup
 //!
@@ -28,10 +28,10 @@
 //!
 //! - Initializer sends a [`crate::web_rtc::messages::PeerMessage::Init`] to the follower
 //! - The follower answers with a [`crate::web_rtc::messages::PeerMessage::Offer`] containing
-//! information necessary for the setup of the connection
+//!   information necessary for the setup of the connection
 //! - The initializer uses the offer to start its connection and replies with a
-//! [`crate::web_rtc::messages::PeerMessage::Answer`], also containing information for the setting
-//! up of the connection
+//!   [`crate::web_rtc::messages::PeerMessage::Answer`], also containing information for the setting
+//!   up of the connection
 //!
 //! Once the first message has been sent, both nodes will start to exchange
 //! [`crate::web_rtc::messages::PeerMessage::IceCandidate`] messages which contain information
@@ -137,6 +137,7 @@ impl SignalServer {
         Ok(broker)
     }
 
+    #[allow(clippy::new_ret_no_self)]
     pub async fn new(config: SignalConfig) -> anyhow::Result<BrokerSignal> {
         let mut broker = Broker::new();
         broker
@@ -166,7 +167,7 @@ impl SignalServer {
         match msg {
             WSServerOut::Message(index, msg_s) => {
                 self.ttl
-                    .entry(index.clone())
+                    .entry(index)
                     .and_modify(|ttl| *ttl = self.config.ttl_minutes);
                 if let Ok(msg_ws) = serde_json::from_str::<WSSignalMessageFromNode>(&msg_s) {
                     return self.msg_ws_process(index, msg_ws);
@@ -220,7 +221,7 @@ impl SignalServer {
 
     fn ws_announce(&mut self, index: usize, msg: MessageAnnounce) -> Vec<SignalOut> {
         let challenge = match self.challenges.get_by_right(&index) {
-            Some(id) => id.clone(),
+            Some(id) => *id,
             None => {
                 log::warn!("Got an announcement message without challenge.");
                 return vec![];
@@ -249,11 +250,7 @@ impl SignalServer {
                 system_realm: self.config.system_realm.clone(),
             }),
         ));
-        let list = self
-            .info
-            .iter()
-            .map(|(_, info)| info.clone())
-            .collect::<Vec<_>>();
+        let list = self.info.values().cloned().collect::<Vec<_>>();
         for id in self.connection_ids.iter() {
             if id.1 != &index {
                 msgs.append(
@@ -347,8 +344,8 @@ impl TranslateInto<WSServerIn> for SignalOut {
 /// - Challenge is sent by the signalling server to the node
 /// - ListIDsReply contains the NodeInfos of the currently connected nodes
 /// - PeerRequest is sent by a node to ask to connect to another node. The
-/// server will send a 'PeerReply' to the corresponding node, which will continue
-/// the protocol by sending its own PeerRequest.
+///   server will send a 'PeerReply' to the corresponding node, which will continue
+///   the protocol by sending its own PeerRequest.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
 pub enum WSSignalMessageToNode {

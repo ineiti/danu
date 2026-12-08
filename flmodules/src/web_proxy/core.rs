@@ -9,15 +9,9 @@ use flarch::nodeids::{NodeID, NodeIDs, U256};
 
 use super::response::{ResponseHeader, ResponseMessage};
 
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
 pub struct WebProxyConfig {
     node: Option<NodeID>,
-}
-
-impl Default for WebProxyConfig {
-    fn default() -> Self {
-        Self { node: None }
-    }
 }
 
 #[derive(Debug)]
@@ -57,7 +51,7 @@ impl WebProxyCore {
     }
 
     pub fn get_node(&mut self) -> Option<NodeID> {
-        if self.nodes.0.len() == 0 {
+        if self.nodes.0.is_empty() {
             return None;
         }
         self.node_index %= self.nodes.0.len();
@@ -104,18 +98,18 @@ pub enum WebProxyStorageSave {
 }
 
 impl WebProxyStorageSave {
-    pub fn from_str(data: &str) -> anyhow::Result<WebProxyStorage> {
-        return Ok(serde_yaml::from_str::<WebProxyStorageSave>(data)?.to_latest());
+    pub fn decode(data: &str) -> anyhow::Result<WebProxyStorage> {
+        Ok(serde_yaml::from_str::<WebProxyStorageSave>(data)?.into_latest())
     }
 
-    fn to_latest(self) -> WebProxyStorage {
+    fn into_latest(self) -> WebProxyStorage {
         match self {
             WebProxyStorageSave::V1(es) => es,
         }
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
 pub struct Counters {
     pub rx_requests: u32,
     pub tx_requests: u32,
@@ -123,18 +117,7 @@ pub struct Counters {
     pub tx_packets: u32,
 }
 
-impl Default for Counters {
-    fn default() -> Self {
-        Self {
-            rx_requests: 0,
-            tx_requests: 0,
-            rx_packets: 0,
-            tx_packets: 0,
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
 pub struct WebProxyStorage {
     pub counters: Counters,
 }
@@ -144,13 +127,5 @@ impl WebProxyStorage {
         Ok(serde_yaml::to_string::<WebProxyStorageSave>(
             &WebProxyStorageSave::V1(self.clone()),
         )?)
-    }
-}
-
-impl Default for WebProxyStorage {
-    fn default() -> Self {
-        Self {
-            counters: Counters::default(),
-        }
     }
 }

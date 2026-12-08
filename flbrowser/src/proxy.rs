@@ -13,6 +13,7 @@ pub struct Proxy {
 }
 
 impl Proxy {
+    #[allow(clippy::new_ret_no_self)]
     pub fn new(
         proxy: WebProxy,
         stats: watch::Receiver<NetStats>,
@@ -35,46 +36,41 @@ impl Proxy {
     }
 
     async fn clicked(&mut self, btn: Button) {
-        match btn {
-            Button::ProxyRequest => {
-                let proxy_url = self.web.get_input("proxy_url");
-                if proxy_url.value() != "" {
-                    let proxy_button = self.web.get_button("proxy_request");
-                    proxy_button.set_disabled(true);
-                    let mut url = proxy_url.value();
-                    if !Regex::new("^https?://").unwrap().is_match(&url) {
-                        url = format!("https://{url}");
-                    }
-                    let proxy_div = self.web.get_div("proxy_div");
-                    let mut webproxy = self.proxy.clone();
-                    let nodes = self.stats.borrow().node_infos_connected();
-                    spawn_local_nosend(async move {
-                        let fetching = format!("Fetching url from proxy: {}", url);
-                        proxy_div.set_inner_html(&fetching);
-                        match webproxy.get(&url).await {
-                            Ok(mut response) => {
-                                let mut proxy_str = format!("{}", response.proxy());
-                                if let Some(info) =
-                                    nodes.iter().find(|&node| node.get_id() == response.proxy())
-                                {
-                                    proxy_str = format!("{} ({})", info.name, info.get_id());
-                                }
-                                let text = format!(
-                                    "Proxy: {proxy_str}<br>{}",
-                                    response.text().await.unwrap()
-                                );
-                                proxy_div.set_inner_html(&text);
-                            }
-                            Err(e) => {
-                                let text = format!("Got error while fetching page from proxy: {e}");
-                                proxy_div.set_inner_html(&text);
-                            }
-                        }
-                        proxy_button.set_disabled(false);
-                    });
+        if let Button::ProxyRequest = btn {
+            let proxy_url = self.web.get_input("proxy_url");
+            if proxy_url.value() != "" {
+                let proxy_button = self.web.get_button("proxy_request");
+                proxy_button.set_disabled(true);
+                let mut url = proxy_url.value();
+                if !Regex::new("^https?://").unwrap().is_match(&url) {
+                    url = format!("https://{url}");
                 }
+                let proxy_div = self.web.get_div("proxy_div");
+                let mut webproxy = self.proxy.clone();
+                let nodes = self.stats.borrow().node_infos_connected();
+                spawn_local_nosend(async move {
+                    let fetching = format!("Fetching url from proxy: {}", url);
+                    proxy_div.set_inner_html(&fetching);
+                    match webproxy.get(&url).await {
+                        Ok(mut response) => {
+                            let mut proxy_str = format!("{}", response.proxy());
+                            if let Some(info) =
+                                nodes.iter().find(|&node| node.get_id() == response.proxy())
+                            {
+                                proxy_str = format!("{} ({})", info.name, info.get_id());
+                            }
+                            let text =
+                                format!("Proxy: {proxy_str}<br>{}", response.text().await.unwrap());
+                            proxy_div.set_inner_html(&text);
+                        }
+                        Err(e) => {
+                            let text = format!("Got error while fetching page from proxy: {e}");
+                            proxy_div.set_inner_html(&text);
+                        }
+                    }
+                    proxy_button.set_disabled(false);
+                });
             }
-            _ => {}
         }
     }
 }

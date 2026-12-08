@@ -14,6 +14,7 @@ use web_sys::BroadcastChannel;
 use crate::proxy::{proxy::NodeIn, state::StateUpdate};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum BroadcastToTabs {
     Alive(Option<bool>),
     Stopped,
@@ -22,6 +23,7 @@ pub enum BroadcastToTabs {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum BroadcastFromTabs {
     Alive(TabID, Option<bool>),
     Stopped(TabID),
@@ -52,7 +54,7 @@ impl Broadcast {
         let channel = BroadcastChannel::new(channel_name).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         let mut broker = Broker::new();
         let mut br_cl = broker.clone();
-        let _id_cl = id.clone();
+        let _id_cl = id;
         let onmessage = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
             move |event: web_sys::MessageEvent| {
                 if let Some(data_str) = event.data().as_string() {
@@ -69,7 +71,7 @@ impl Broadcast {
         onmessage.forget();
 
         let channel_cl = channel.clone();
-        let msg = Self::convert_message(id.clone(), BroadcastToTabs::Stopped);
+        let msg = Self::convert_message(id, BroadcastToTabs::Stopped);
         let msg: JsValue = serde_json::to_string(&msg)?.into();
         let beforeunload_closure = Closure::<dyn Fn()>::new(move || {
             channel_cl.post_message(&msg).unwrap();
@@ -151,6 +153,12 @@ impl std::fmt::Display for TabID {
     }
 }
 
+impl Default for TabID {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TabID {
     pub fn new() -> Self {
         let timestamp_secs = (js_sys::Date::now() / 1000.0) as u64;
@@ -220,6 +228,7 @@ pub mod tests {
     }
 
     impl BroadcastTest {
+        #[allow(clippy::new_ret_no_self)]
         pub async fn new(&mut self) -> anyhow::Result<Tab> {
             let tab = Tab::new().await?;
             self.register(tab).await
@@ -238,7 +247,7 @@ pub mod tests {
                         Box::new(move |m| Some(Broadcast::convert_message(tab.id, m))),
                     )
                     .await?;
-                let id = b.0.clone();
+                let id = *b.0;
                 b.1.add_translator_i_to(
                     tab.broker.clone(),
                     Box::new(move |m| Some(Broadcast::convert_message(id, m))),

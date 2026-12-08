@@ -238,7 +238,7 @@ mod tests {
             vec![stays.encryptor(), removed.encryptor(), pw.clone()],
         )?;
 
-        let new = keys.open(&[stays.clone()])?.rotate();
+        let new = keys.open(std::slice::from_ref(&stays))?.rotate();
         // Seals to the password without knowing it.
         let recipients = keys
             .recipients

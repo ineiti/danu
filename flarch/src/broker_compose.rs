@@ -12,6 +12,7 @@ pub struct BrokerLatest<M: Message + 'static> {
 
 impl<M: Message + 'static> BrokerLatest<M> {
     #[allow(unreachable_patterns)]
+    #[allow(clippy::new_ret_no_self)]
     pub async fn new<I: Message + 'static>(
         broker: &mut Broker<I, M>,
     ) -> anyhow::Result<Broker<(), M>> {
@@ -51,6 +52,7 @@ impl<M: Message + 'static> SubsystemHandler<HandlerLatest<M>, M> for BrokerLates
 pub struct BrokerFilterMap {}
 
 impl BrokerFilterMap {
+    #[allow(clippy::new_ret_no_self)]
     pub async fn new<I: Message + 'static, O: Message + 'static, M: Message + 'static>(
         broker: &mut Broker<I, O>,
         filter: Translate<O, M>,

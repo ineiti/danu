@@ -105,7 +105,7 @@ impl Page {
         for (rid, rv) in &self.realms {
             log::info!("\nRealm: {}", rid);
             let vid = self.f.node.crypto_storage.get_signer().verifier().get_id();
-            for (_, page) in rv.pages.storage.iter() {
+            for page in rv.pages.storage.values() {
                 println!(
                     "{page}\n    editable: {}",
                     self.ds
@@ -191,7 +191,7 @@ impl Page {
                     |p| {
                         p.0.get_blob_mut()
                             .values_mut()
-                            .insert("path".into(), new_path.into());
+                            .insert("path".into(), new_path);
                     },
                     &[&signer],
                 )?;

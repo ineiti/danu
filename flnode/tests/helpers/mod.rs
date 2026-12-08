@@ -113,7 +113,7 @@ impl NetworkSimul {
                 ]
             }
             NetworkIn::MessageToNode(from_id, msg_str) => {
-                vec![(from_id, NetworkOut::MessageFromNode(id.clone(), msg_str))]
+                vec![(from_id, NetworkOut::MessageFromNode(*id, msg_str))]
             }
             _ => vec![],
         }

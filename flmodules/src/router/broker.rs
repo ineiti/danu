@@ -145,9 +145,7 @@ impl RouterNetwork {
             .concat();
         }
 
-        out.into_iter()
-            .map(|msg| InternOut::Router(msg))
-            .collect::<Vec<_>>()
+        out.into_iter().map(InternOut::Router).collect::<Vec<_>>()
     }
 }
 
@@ -212,8 +210,7 @@ mod tests {
             .messages(vec![InternIn::Network(NetworkOut::NodeListFromWS(vec![
                 nodes[0].clone(),
                 nodes[1].clone(),
-            ]))
-            .into()])
+            ]))])
             .await;
         check_msgs(msgs, &nodes, &[], 3);
 
@@ -221,16 +218,14 @@ mod tests {
         let msgs = od
             .messages(vec![InternIn::Network(NetworkOut::Connected(
                 nodes[0].get_id(),
-            ))
-            .into()])
+            ))])
             .await;
         check_msgs(msgs, &nodes, &[nodes[0].clone()], 4);
 
         let msgs = od
             .messages(vec![InternIn::Network(NetworkOut::Connected(
                 nodes[1].get_id(),
-            ))
-            .into()])
+            ))])
             .await;
         check_msgs(msgs, &nodes, &nodes, 4);
 
@@ -238,40 +233,39 @@ mod tests {
         let msgs = od
             .messages(vec![InternIn::Network(NetworkOut::Connected(
                 nodes[1].get_id(),
-            ))
-            .into()])
+            ))])
             .await;
         assert_eq!(0, msgs.len());
 
         // Disconnect an unknown node - twice, in case it keeps it and would fail to remove it when
         // it isn't here anymore.
         let msgs = od
-            .messages(vec![InternIn::Network(
-                NetworkOut::Disconnected(node_unknown).into(),
-            )])
+            .messages(vec![InternIn::Network(NetworkOut::Disconnected(
+                node_unknown,
+            ))])
             .await;
         assert_eq!(0, msgs.len());
 
         let msgs = od
-            .messages(vec![InternIn::Network(
-                NetworkOut::Disconnected(node_unknown).into(),
-            )])
+            .messages(vec![InternIn::Network(NetworkOut::Disconnected(
+                node_unknown,
+            ))])
             .await;
         assert_eq!(0, msgs.len());
 
         // Disconnect a node
         let msgs = od
-            .messages(vec![InternIn::Network(
-                NetworkOut::Disconnected(nodes[0].get_id()).into(),
-            )])
+            .messages(vec![InternIn::Network(NetworkOut::Disconnected(
+                nodes[0].get_id(),
+            ))])
             .await;
         check_msgs(msgs, &nodes, &[nodes[1].clone()], 4);
 
         // Disconnect an unconnected node
         let msgs = od
-            .messages(vec![InternIn::Network(
-                NetworkOut::Disconnected(nodes[0].get_id()).into(),
-            )])
+            .messages(vec![InternIn::Network(NetworkOut::Disconnected(
+                nodes[0].get_id(),
+            ))])
             .await;
         assert_eq!(0, msgs.len());
 
@@ -292,7 +286,7 @@ mod tests {
         net.emit_msg_out(NetworkOut::NodeListFromWS(nis))?;
         net.settle(vec![]).await?;
         log::warn!("{}", tap_out.len());
-        assert!(tap_out.len() > 0);
+        assert!(!tap_out.is_empty());
         assert!(matches!(
             tap_out.try_recv().unwrap(),
             RouterOut::NodeInfoAvailable(_)

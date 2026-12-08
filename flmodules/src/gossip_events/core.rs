@@ -102,16 +102,16 @@ enum EventsStorageSave {
 impl EventsStorageSave {
     fn from_str(data: &str) -> anyhow::Result<EventsStorage> {
         if let Ok(es) = serde_yaml::from_str::<EventsStorageSave>(data) {
-            return Ok(es.to_latest());
+            return Ok(es.into_latest());
         }
-        Ok(serde_yaml::from_str::<EventsStorageV1>(data).map(|es| es.to_latest())?)
+        Ok(serde_yaml::from_str::<EventsStorageV1>(data).map(|es| es.into_latest())?)
     }
 
-    fn to_latest(self) -> EventsStorage {
+    fn into_latest(self) -> EventsStorage {
         match self {
-            EventsStorageSave::V1(es) => es.to_latest(),
-            EventsStorageSave::V2(es) => es.to_latest(),
-            EventsStorageSave::V3(es) => es.to_latest(),
+            EventsStorageSave::V1(es) => es.into_latest(),
+            EventsStorageSave::V2(es) => es.into_latest(),
+            EventsStorageSave::V3(es) => es.into_latest(),
             EventsStorageSave::V4(es) => es,
         }
     }
@@ -132,7 +132,7 @@ pub struct Events {
 impl Events {
     // Makes sure that the 'unique' configuration is respected.
     pub fn insert(&mut self, msg: Event) -> bool {
-        if self.events.get(&msg.get_id()).is_some() {
+        if self.events.contains_key(&msg.get_id()) {
             return false;
         }
         if self.config.unique {
@@ -251,15 +251,15 @@ struct EventsStorageV1 {
 }
 
 impl EventsStorageV1 {
-    fn to_latest(self) -> EventsStorage {
+    fn into_latest(self) -> EventsStorage {
         EventsStorageV2 {
             storage: self
                 .storage
                 .into_iter()
-                .map(|(k, v)| (k, v.to_latest()))
+                .map(|(k, v)| (k, v.into_latest()))
                 .collect(),
         }
-        .to_latest()
+        .into_latest()
     }
 }
 
@@ -273,7 +273,7 @@ struct EventsV1 {
 }
 
 impl EventsV1 {
-    fn to_latest(self) -> EventsV2 {
+    fn into_latest(self) -> EventsV2 {
         EventsV2 {
             config: self.config,
             events: self
@@ -309,12 +309,12 @@ pub struct EventsStorageV2 {
 }
 
 impl EventsStorageV2 {
-    fn to_latest(self) -> EventsStorage {
+    fn into_latest(self) -> EventsStorage {
         EventsStorage {
             storage: self
                 .storage
                 .into_iter()
-                .map(|(k, v)| (k, v.to_latest()))
+                .map(|(k, v)| (k, v.into_latest()))
                 .collect(),
         }
     }
@@ -327,7 +327,7 @@ pub struct EventsStorageV3 {
 
 impl EventsStorageV3 {
     // This is to catch errors in migration from V2 to V3.
-    fn to_latest(&self) -> EventsStorage {
+    fn into_latest(self) -> EventsStorage {
         EventsStorage {
             storage: self
                 .storage
@@ -339,8 +339,8 @@ impl EventsStorageV3 {
                             config: ev.config.clone(),
                             events: ev
                                 .events
-                                .iter()
-                                .map(|(_, ev)| (ev.get_id(), ev.clone()))
+                                .values()
+                                .map(|ev| (ev.get_id(), ev.clone()))
                                 .collect(),
                         },
                     )
@@ -357,13 +357,13 @@ pub struct EventsV2 {
 }
 
 impl EventsV2 {
-    fn to_latest(self) -> Events {
+    fn into_latest(self) -> Events {
         Events {
             config: self.config,
             events: self
                 .events
-                .into_iter()
-                .map(|(_, v)| {
+                .into_values()
+                .map(|v| {
                     let e = Event {
                         category: v.category,
                         src: v.src,
@@ -421,7 +421,7 @@ mod tests {
         assert_eq!(1, evs.events.len());
         assert!(evs.insert(e2.clone()));
         assert_eq!(1, evs.events.len());
-        assert!(evs.events.get(&e2.get_id()).is_some());
+        assert!(evs.events.contains_key(&e2.get_id()));
     }
 
     #[test]
@@ -454,8 +454,8 @@ mod tests {
         assert_eq!(1, evs.events.len());
         assert!(evs.insert(e2.clone()));
         assert_eq!(2, evs.events.len());
-        assert!(evs.events.get(&e1.get_id()).is_some());
-        assert!(evs.events.get(&e2.get_id()).is_some());
+        assert!(evs.events.contains_key(&e1.get_id()));
+        assert!(evs.events.contains_key(&e2.get_id()));
     }
 
     #[test]
@@ -521,7 +521,7 @@ mod tests {
 
     impl U256V1 {
         pub fn from_u256(u: U256) -> Self {
-            Self { 0: u.to_bytes() }
+            Self(u.to_bytes())
         }
     }
 }

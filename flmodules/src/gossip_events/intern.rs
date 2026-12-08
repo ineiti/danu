@@ -95,11 +95,13 @@ impl Intern {
                 .is_err()
                 .then(|| self.tx = None)
         });
-        self.events
+        if let Err(e) = self
+            .events
             .get()
             .map(|events_str| self.storage.set(MODULE_NAME, &events_str))
-            .err()
-            .map(|e| log::warn!("Couldn't store gossip: {e:?}"));
+        {
+            log::warn!("Couldn't store gossip: {e:?}");
+        }
     }
 
     fn msg_tick(&mut self) -> Vec<InternOut> {

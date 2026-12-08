@@ -19,8 +19,14 @@ impl RealmID {
 #[wasm_bindgen]
 impl RealmID {
     #[wasm_bindgen(js_name = toString)]
-    pub fn to_string(&self) -> String {
-        format!("{}", self.0)
+    pub fn to_js_string(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl std::fmt::Display for RealmID {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
     }
 }
 
@@ -30,9 +36,9 @@ impl From<realm::RealmID> for RealmID {
     }
 }
 
-impl Into<realm::RealmID> for RealmID {
-    fn into(self) -> realm::RealmID {
-        self.0
+impl From<RealmID> for realm::RealmID {
+    fn from(val: RealmID) -> Self {
+        val.0
     }
 }
 
@@ -53,8 +59,14 @@ impl FloID {
 #[wasm_bindgen]
 impl FloID {
     #[wasm_bindgen(js_name = toString)]
-    pub fn to_string(&self) -> String {
-        format!("{}", self.0)
+    pub fn to_js_string(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl std::fmt::Display for FloID {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
     }
 }
 
@@ -64,8 +76,8 @@ impl From<flo::FloID> for FloID {
     }
 }
 
-impl Into<flo::FloID> for FloID {
-    fn into(self) -> flo::FloID {
-        self.0
+impl From<FloID> for flo::FloID {
+    fn from(val: FloID) -> Self {
+        val.0
     }
 }

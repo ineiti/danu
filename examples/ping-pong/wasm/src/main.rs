@@ -99,14 +99,11 @@ impl Component for App {
                             }
                         },
                         Some(msg) = tap_out.recv() => {
-                            match msg {
-                                PingPongOut::ToNetwork(to, ppmsg) => {
-                                    link.send_message(AppMessage::NewMessage(format!(
-                                        "Sending {ppmsg:?} to {}",
-                                        list.get_name(&to)
-                                    )));
-                                }
-                                _ => {}
+                            if let PingPongOut::ToNetwork(to, ppmsg) = msg {
+                                link.send_message(AppMessage::NewMessage(format!(
+                                    "Sending {ppmsg:?} to {}",
+                                    list.get_name(&to)
+                                )));
                             }
                         },
                     }

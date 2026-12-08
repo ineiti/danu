@@ -127,7 +127,7 @@ mod tests {
         for start in ["00", "40", "41", "42", "43"] {
             let (node_conf, brok) = simul.new_node_id(Some(U256::from_str(start)?)).await?;
             config.root = node_conf.info.get_id();
-            let mut dht = DHTRouter::start(config.clone(), timer.clone(), brok.clone()).await?;
+            let mut dht = DHTRouter::start(config, timer.clone(), brok.clone()).await?;
             router_nets.push(brok);
             taps.push(dht.broker.get_tap_out().await?.0);
             dht_nets.push(dht.broker.clone());

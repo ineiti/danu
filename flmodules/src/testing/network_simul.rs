@@ -110,6 +110,7 @@ struct NSHub {
 }
 
 impl NSHub {
+    #[allow(clippy::new_ret_no_self)]
     async fn new() -> anyhow::Result<Broker<NSHubIn, NSHubOut>> {
         let mut b = Broker::new();
         b.add_handler(Box::new(Self {
@@ -124,7 +125,7 @@ impl NSHub {
         match msg {
             NetworkIn::MessageToNode(id_dst, msg_node) => {
                 let mut out = vec![NSHubOut::ToClient(
-                    id_dst.clone(),
+                    id_dst,
                     NetworkOut::MessageFromNode(from, msg_node),
                 )];
                 if self
@@ -133,12 +134,12 @@ impl NSHub {
                     .map(|conns| conns.contains(&id_dst))
                     == Some(false)
                 {
-                    self.connected
-                        .get_mut(&from)
-                        .map(|conns| conns.push(id_dst.clone()));
-                    self.connected
-                        .get_mut(&id_dst)
-                        .map(|conns| conns.push(from.clone()));
+                    if let Some(conns) = self.connected.get_mut(&from) {
+                        conns.push(id_dst)
+                    }
+                    if let Some(conns) = self.connected.get_mut(&id_dst) {
+                        conns.push(from)
+                    }
                     out.push(NSHubOut::ToClient(id_dst, NetworkOut::Connected(from)));
                     out.push(NSHubOut::ToClient(from, NetworkOut::Connected(id_dst)));
                 }
@@ -174,6 +175,6 @@ impl SubsystemHandler<NSHubIn, NSHubOut> for NSHub {
             }
         }
 
-        out.into_iter().map(|msg| msg).collect()
+        out.into_iter().collect()
     }
 }

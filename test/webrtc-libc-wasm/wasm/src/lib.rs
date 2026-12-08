@@ -49,18 +49,17 @@ async fn run_app() -> anyhow::Result<()> {
                         .cloned()
                         .collect();
                     log::info!("Got list: {:?}", other);
-                    if other.len() > 0 {
+                    if !other.is_empty() {
                         net.emit_msg_in_dest(
                             Destination::NoTap,
                             NetworkIn::MessageToNode(
-                                other.get(0).unwrap().get_id(),
+                                other.first().unwrap().get_id(),
                                 NetworkWrapper::wrap_yaml(
                                     MODULE_NAME,
                                     &"Hello from Rust wasm".to_string(),
                                 )
                                 .expect("Creating NetworkWrapper"),
-                            )
-                            .into(),
+                            ),
                         )?;
                     }
                 }

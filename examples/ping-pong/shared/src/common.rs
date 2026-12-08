@@ -52,7 +52,7 @@ impl NodeList {
             "{:?}",
             self.0
                 .iter()
-                .map(|n| format!("{}", n.name))
+                .map(|n| n.name.to_string())
                 .collect::<Vec<String>>()
         )
     }

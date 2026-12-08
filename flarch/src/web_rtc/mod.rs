@@ -72,6 +72,7 @@ pub struct WebRTCConn {
 impl WebRTCConn {
     /// Creates a new [`Broker<WebRTCConnMessage>`] that will accept incoming connections and set up
     /// new outgoing connections.
+    #[allow(clippy::new_ret_no_self)]
     pub async fn new(web_rtc: WebRTCSpawner) -> anyhow::Result<BrokerWebRTCConn> {
         let mut br = Broker::new();
         br.add_handler(Box::new(Self {
@@ -87,10 +88,10 @@ impl WebRTCConn {
     async fn ensure_connection(&mut self, id: NodeID) -> anyhow::Result<()> {
         if !self.connections.contains_key(&id) {
             let mut nc = NodeConnection::new(&self.web_rtc).await?;
-            self.connections.insert(id.clone(), nc.clone());
+            self.connections.insert(id, nc.clone());
             nc.add_translator_o_to(
                 self.broker.clone(),
-                Box::new(move |msg| Some(WebRTCConnOut::Message(id.clone(), msg))),
+                Box::new(move |msg| Some(WebRTCConnOut::Message(id, msg))),
             )
             .await?;
         }
@@ -99,9 +100,9 @@ impl WebRTCConn {
 
     fn try_send(&mut self, dst: NodeID, msg: NCInput) {
         if let Some(conn) = self.connections.get_mut(&dst) {
-            conn.emit_msg_in(msg.clone())
-                .err()
-                .map(|e| log::error!("When sending message {msg:?} to webrtc: {e:?}"));
+            if let Err(e) = conn.emit_msg_in(msg.clone()) {
+                log::error!("When sending message {msg:?} to webrtc: {e:?}");
+            }
         } else {
             log::warn!("Dropping message {:?} to unconnected node {}", msg, dst);
         }
@@ -114,20 +115,18 @@ impl SubsystemHandler<WebRTCConnIn, WebRTCConnOut> for WebRTCConn {
         for msg in msgs {
             match msg {
                 WebRTCConnIn::Message(dst, msg_in) => {
-                    self.ensure_connection(dst.clone())
-                        .await
-                        .err()
-                        .map(|e| log::error!("When registering webrtc-connection {e:?}"));
+                    if let Err(e) = self.ensure_connection(dst).await {
+                        log::error!("When registering webrtc-connection {e:?}");
+                    }
                     self.try_send(dst, msg_in);
                 }
                 WebRTCConnIn::Disconnect(dst) => {
                     self.try_send(dst, NCInput::Disconnect);
                 }
                 WebRTCConnIn::Connect(dst) => {
-                    self.ensure_connection(dst.clone())
-                        .await
-                        .err()
-                        .map(|e| log::error!("When registering webrtc-connection {e:?}"));
+                    if let Err(e) = self.ensure_connection(dst).await {
+                        log::error!("When registering webrtc-connection {e:?}");
+                    }
                     self.try_send(
                         dst,
                         NCInput::Setup(Direction::Outgoing, messages::PeerMessage::Init),

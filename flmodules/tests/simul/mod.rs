@@ -199,13 +199,10 @@ impl Simul {
                 }
             }
             let log_msg = format!(
-                "{}: step {step} matches {matches}/{}",
-                format!(
-                    "version {}/{}/{}",
-                    fw.flo().flo_type(),
-                    fw.flo_id(),
-                    fw.version()
-                ),
+                "version {}/{}/{}: step {step} matches {matches}/{}",
+                fw.flo().flo_type(),
+                fw.flo_id(),
+                fw.version(),
                 self.nodes.len()
             );
             if step == 0 {
@@ -241,8 +238,9 @@ impl Simul {
                 }
             }
             log::debug!(
-                "{}: step {step} matches {matches}/{}",
-                format!("version {}/{}", fw.flo().flo_type(), fw.version()),
+                "version {}/{}: step {step} matches {matches}/{}",
+                fw.flo().flo_type(),
+                fw.version(),
                 self.nodes.len()
             );
             if matches == self.nodes.len() {

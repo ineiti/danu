@@ -47,7 +47,7 @@ impl Gossip {
         rc: BrokerRandom,
     ) -> anyhow::Result<Self> {
         let src = info.get_id();
-        let (messages, storage) = Intern::new(src.clone(), storage);
+        let (messages, storage) = Intern::new(src, storage);
         let mut intern = Broker::new_with_handler(Box::new(messages)).await?.0;
 
         #[cfg(feature = "testing")]
@@ -162,13 +162,10 @@ mod tests {
         };
         let msg = ModuleMessage::Events(vec![event.clone()]);
         broker_rnd
-            .settle_msg_out(
-                RandomOut::NetworkWrapperFromNetwork(
-                    id2,
-                    NetworkWrapper::wrap_yaml(MODULE_NAME, &msg).unwrap(),
-                )
-                .into(),
-            )
+            .settle_msg_out(RandomOut::NetworkWrapperFromNetwork(
+                id2,
+                NetworkWrapper::wrap_yaml(MODULE_NAME, &msg).unwrap(),
+            ))
             .await?;
         assert_eq!(1, gossip.storage.borrow().events(event.category).len());
 

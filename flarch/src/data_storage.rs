@@ -53,6 +53,12 @@ pub struct DataStorageTemp {
     kvs: Arc<Mutex<HashMap<String, String>>>,
 }
 
+impl Default for DataStorageTemp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DataStorageTemp {
     pub fn new() -> Self {
         Self {

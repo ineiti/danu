@@ -171,10 +171,9 @@ impl<I: Message, O: Message> Clone for Broker<I, O> {
 impl<I: Message + 'static, O: Message + 'static> Drop for Broker<I, O> {
     fn drop(&mut self) {
         // log::warn!("{}/{}: Sending Dropped", self.id, self.type_str());
-        self.intern_tx
-            .send(InternMessage::Dropped)
-            .err()
-            .map(|e| log::warn!("{}: Couldn't send 'Dropped': {e:?}", self.type_str()));
+        if let Err(e) = self.intern_tx.send(InternMessage::Dropped) {
+            log::warn!("{}: Couldn't send 'Dropped': {e:?}", self.type_str());
+        }
     }
 }
 
@@ -464,7 +463,7 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
 
     /// Returns a new broker that emits the latest message received by this broker.
     pub async fn latest(&mut self) -> anyhow::Result<Broker<(), O>> {
-        Ok(BrokerLatest::new(self).await?)
+        BrokerLatest::new(self).await
     }
 
     /// Applies a filter and map to the broker's output, returning a new broker of type `M`.
@@ -472,7 +471,7 @@ impl<I: 'static + Message, O: 'static + Message> Broker<I, O> {
         &mut self,
         filter: Translate<O, M>,
     ) -> anyhow::Result<Broker<(), M>> {
-        Ok(BrokerFilterMap::new(self, filter).await?)
+        BrokerFilterMap::new(self, filter).await
     }
 
     fn type_str(&self) -> String {
@@ -519,6 +518,7 @@ struct Intern<I: Message + 'static, O: Message + 'static> {
 }
 
 impl<I: Message + 'static, O: Message + 'static> Intern<I, O> {
+    #[allow(clippy::type_complexity)]
     fn new(
         id: BrokerID,
     ) -> (
@@ -612,17 +612,15 @@ impl<I: Message + 'static, O: Message + 'static> Intern<I, O> {
                 if !list.contains(&self.id) {
                     let mut list = list.clone();
                     list.push(self.id);
-                    for (_, ss) in self.subsystems.iter_mut() {
-                        ss.settle(list.clone())
-                            .await
-                            .err()
-                            .map(|e| log::error!("{}: While settling: {e:?}", type_str));
+                    for ss in self.subsystems.values_mut() {
+                        if let Err(e) = ss.settle(list.clone()).await {
+                            log::error!("{}: While settling: {e:?}", type_str);
+                        }
                     }
                 }
-                reply
-                    .send(true)
-                    .err()
-                    .map(|e| log::error!("{}: Couldn't send: {e:?}", type_str));
+                if let Err(e) = reply.send(true) {
+                    log::error!("{}: Couldn't send: {e:?}", type_str);
+                }
                 return true;
             }
             InternMessage::Dropped => {
@@ -714,13 +712,10 @@ impl<I: Message + 'static, O: Message + 'static> Intern<I, O> {
                 .iter_mut()
                 .filter(|(_, ss)| ss.is_translator())
             {
-                match ss {
-                    Subsystem::Translator(ref mut translator) => {
-                        translator
-                            .translate_output(trail.clone(), msg.clone())
-                            .await;
-                    }
-                    _ => (),
+                if let Subsystem::Translator(ref mut translator) = ss {
+                    translator
+                        .translate_output(trail.clone(), msg.clone())
+                        .await;
                 }
             }
         }
@@ -747,11 +742,8 @@ impl<I: Message + 'static, O: Message + 'static> Intern<I, O> {
                 .iter_mut()
                 .filter(|(_, ss)| ss.is_translator())
             {
-                match ss {
-                    Subsystem::Translator(ref mut translator) => {
-                        translator.translate_input(trail.clone(), msg.clone()).await;
-                    }
-                    _ => (),
+                if let Subsystem::Translator(ref mut translator) = ss {
+                    translator.translate_input(trail.clone(), msg.clone()).await;
                 }
             }
         }
@@ -878,7 +870,7 @@ pub enum Subsystem<I, O> {
 
 impl<I: Message, O: Message> Subsystem<I, O> {
     async fn send_tap_out(&mut self, msgs: Vec<O>) -> anyhow::Result<()> {
-        Ok(match self {
+        let _: () = match self {
             Self::TapSyncOut(s) => {
                 for msg in msgs {
                     s.send(msg.clone())
@@ -898,11 +890,12 @@ impl<I: Message, O: Message> Subsystem<I, O> {
                 }
             }
             _ => (),
-        })
+        };
+        Ok(())
     }
 
     async fn send_tap_in(&mut self, msgs: Vec<I>) -> anyhow::Result<()> {
-        Ok(match self {
+        let _: () = match self {
             Self::TapSyncIn(s) => {
                 for msg in msgs {
                     s.send(msg.clone())
@@ -922,7 +915,8 @@ impl<I: Message, O: Message> Subsystem<I, O> {
                 }
             }
             _ => (),
-        })
+        };
+        Ok(())
     }
 
     async fn send_handler(

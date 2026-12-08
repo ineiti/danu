@@ -172,16 +172,16 @@ async fn start_signal() -> anyhow::Result<Signal> {
         for msg in msgs.0 {
             // log::trace!("Signal out: {msg:?}");
             if let SignalOut::WSServer(WSServerIn::Message(ch, msg_str)) = &msg {
-                if let Ok(msg_ws) = serde_json::from_str::<WSSignalMessageFromNode>(&msg_str) {
-                    if let WSSignalMessageFromNode::PeerSetup(msg_peer) = msg_ws {
-                        log::trace!(
-                            "{}: {} {} -> {}",
-                            ch,
-                            msg_peer.message,
-                            msg_peer.id_init,
-                            msg_peer.id_follow
-                        );
-                    }
+                if let Ok(WSSignalMessageFromNode::PeerSetup(msg_peer)) =
+                    serde_json::from_str::<WSSignalMessageFromNode>(msg_str)
+                {
+                    log::trace!(
+                        "{}: {} {} -> {}",
+                        ch,
+                        msg_peer.message,
+                        msg_peer.id_init,
+                        msg_peer.id_follow
+                    );
                 }
             }
             match msg {

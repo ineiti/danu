@@ -64,7 +64,7 @@ impl Intern {
             MultiIn::Count => {
                 self.counter += 1;
                 log::debug!("Count is: {}", self.counter);
-                if self.counter % 2 == 0 {
+                if self.counter.is_multiple_of(2) {
                     return self.update_states();
                 }
             }

@@ -21,7 +21,7 @@ pub fn start_logging_filter(filters: Vec<&str>) {
 
 pub fn start_logging_filter_level(filters: Vec<&str>, level: log::LevelFilter) {
     let mut logger = env_logger::Builder::new();
-    if filters.len() == 0 {
+    if filters.is_empty() {
         logger.filter_level(level);
     } else {
         for filter in filters {

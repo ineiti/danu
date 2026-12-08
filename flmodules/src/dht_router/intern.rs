@@ -136,7 +136,7 @@ impl Intern {
                 .core
                 .active_nodes()
                 .iter()
-                .map(|dst| ModuleMessage::Neighbour(msg.clone()).wrapper_network(dst.clone()))
+                .map(|dst| ModuleMessage::Neighbour(msg.clone()).wrapper_network(*dst))
                 .collect(),
             DHTRouterIn::MessageClosest(key, msg) => self.new_closest(key, msg),
             DHTRouterIn::MessageDirect(key, msg) => self.new_direct(key, msg),
@@ -240,7 +240,7 @@ impl Intern {
     }
 
     fn new_closest(&self, key: U256, msg: NetworkWrapper) -> Vec<InternOut> {
-        if let Some(&next_hop) = self.closest_or_connected(key.clone(), None).first() {
+        if let Some(&next_hop) = self.closest_or_connected(key, None).first() {
             vec![
                 ModuleMessage::Closest(self.core.config.root, key, msg.clone())
                     .wrapper_network(next_hop),
@@ -255,7 +255,7 @@ impl Intern {
     }
 
     fn new_direct(&self, dst: NodeID, msg: NetworkWrapper) -> Vec<InternOut> {
-        if let Some(&next_hop) = self.closest_or_connected(dst.clone(), None).first() {
+        if let Some(&next_hop) = self.closest_or_connected(dst, None).first() {
             vec![
                 ModuleMessage::Direct(self.core.config.root, dst, msg.clone())
                     .wrapper_network(next_hop),
@@ -270,9 +270,7 @@ impl Intern {
     }
 
     fn next_hop(&self, key: &U256, last_hop: Option<&NodeID>) -> Option<NodeID> {
-        self.closest_or_connected(key.clone(), last_hop)
-            .first()
-            .cloned()
+        self.closest_or_connected(*key, last_hop).first().cloned()
     }
 
     fn message_arrived(
@@ -332,7 +330,7 @@ impl Intern {
             return vec![DHTRouterOut::MessageDest(orig, last, msg).into()];
         }
         let next_hops = self.closest_or_connected(dst, Some(&last));
-        if next_hops.len() == 0 {
+        if next_hops.is_empty() {
             // log::debug!("{}: cannot hop to {}", self.core.config.root, dst);
             vec![]
         } else {
@@ -367,7 +365,7 @@ impl Intern {
 #[platform_async_trait()]
 impl SubsystemHandler<InternIn, InternOut> for Intern {
     async fn messages(&mut self, msgs: Vec<InternIn>) -> Vec<InternOut> {
-        let _id = self.core.config.root.clone();
+        let _id = self.core.config.root;
         let out = msgs
             .into_iter()
             .inspect(|msg| log::trace!("{_id}: DHTRouterIn: {msg:?}"))
@@ -404,7 +402,7 @@ impl From<DHTRouterOut> for InternOut {
 
 impl TranslateFrom<TimerMessage> for InternIn {
     fn translate(msg: TimerMessage) -> Option<Self> {
-        (msg == TimerMessage::TenSeconds).then(|| InternIn::Tick)
+        (msg == TimerMessage::TenSeconds).then_some(InternIn::Tick)
     }
 }
 

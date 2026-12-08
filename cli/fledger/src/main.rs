@@ -117,9 +117,9 @@ async fn main() -> anyhow::Result<()> {
 
     let storage = DataStorageFile::new(args.config.clone(), "fledger".into());
     let mut node_config = Node::get_config(storage.clone_box())?;
-    args.name
-        .as_ref()
-        .map(|name| node_config.info.name = name.clone());
+    if let Some(name) = &args.name {
+        node_config.info.name = name.clone();
+    }
 
     log::info!(
         "Starting app with version {}/{}",
@@ -131,7 +131,7 @@ async fn main() -> anyhow::Result<()> {
         ConnectionConfig::from_signal(&args.signal_url)
     } else {
         ConnectionConfig::new(
-            args.signal_url.clone().into(),
+            args.signal_url.clone(),
             Some(HostLogin::from_url(&args.stun_url)),
             Some(HostLogin::from_login_url(&args.turn_url)?),
         )
@@ -214,7 +214,7 @@ impl Fledger {
             } {
                 return Ok(());
             }
-            if count as u32 % self.args.dht_storage_freq == 0 {
+            if (count as u32).is_multiple_of(self.args.dht_storage_freq) {
                 self.ds.sync()?;
             }
             let stats_new = self.dr.stats.borrow().clone();
@@ -281,7 +281,7 @@ impl Fledger {
                         .keys()
                         .cloned()
                         .collect::<Vec<_>>();
-                    if rids.len() == 0 {
+                    if rids.is_empty() {
                         log::info!("No realms found.");
                         ds.get_realm_ids().await?;
                         return Ok(());

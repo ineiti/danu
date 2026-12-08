@@ -149,17 +149,12 @@ impl FloConfig {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
 pub enum Cuckoo {
     Duration(u32),
     Parent(FloID),
+    #[default]
     None,
-}
-
-impl Default for Cuckoo {
-    fn default() -> Self {
-        Cuckoo::None
-    }
 }
 
 /// The DHTStorageCore structure holds a configuration and the storage
@@ -282,9 +277,7 @@ impl RealmStorage {
     }
 
     pub fn get_cuckoo_ids(&self, key: &FloID) -> Option<Vec<FloID>> {
-        self.flos
-            .get(key)
-            .map(|fs| fs.cuckoos.iter().cloned().collect())
+        self.flos.get(key).map(|fs| fs.cuckoos.to_vec())
     }
 
     pub fn get_flo_metas(&self) -> Vec<FloMeta> {
@@ -359,19 +352,19 @@ impl RealmStorage {
     }
 
     /// TODO: decide which IDs need to be stored.
-    pub fn sync_available(&self, available: &Vec<FloMeta>) -> Option<Vec<FloID>> {
+    pub fn sync_available(&self, available: &[FloMeta]) -> Option<Vec<FloID>> {
         let a: Vec<_> = available
             .iter()
             // This is actually correct, but perhaps not readable enough...
-            .filter_map(|remote| {
-                (self.flos.get(&remote.id).map(|local| {
+            .filter(|&remote| {
+                self.flos.get(&remote.id).map(|local| {
                     local.flo.version() >= remote.version
                         && local.cuckoos.len() as u32 >= remote.cuckoos
-                }) != Some(true))
-                .then(|| remote.id.clone())
+                }) != Some(true)
             })
+            .map(|remote| remote.id.clone())
             .collect();
-        (a.len() > 0).then(|| a)
+        (!a.is_empty()).then_some(a)
     }
 
     /// Returns true if a Flo with the same ID and at least this version is
@@ -439,9 +432,9 @@ impl RealmStorage {
         }
 
         let flo_id = flo.flo_id();
-        flo.flo_config()
-            .cuckoo_parent()
-            .map(|pid| self.store_cuckoo_id(pid, flo_id.clone()));
+        if let Some(pid) = flo.flo_config().cuckoo_parent() {
+            self.store_cuckoo_id(pid, flo_id.clone())
+        }
 
         let version = flo.version();
         if self.flos.contains_key(&flo.flo_id()) {
@@ -555,10 +548,7 @@ impl RealmStorage {
         //     flo.version(),
         //     flo.flo_type()
         // );
-        self.distances
-            .entry(depth)
-            .or_insert_with(Vec::new)
-            .push(id.clone());
+        self.distances.entry(depth).or_default().push(id.clone());
         let df: FloStorage = flo.into();
         self.size += df.size() as u64;
         self.flos.insert(id, df);
@@ -625,7 +615,7 @@ impl<'a> StorageResolver<'a> {
                 .iter()
                 .filter(|flo| flo.flo_type() == AuthData::FLO_TYPE && flo.verify_auth().is_ok())
                 .filter(|flo| {
-                    stored.get(&flo.flo_id()).map_or(true, |fs| {
+                    stored.get(&flo.flo_id()).is_none_or(|fs| {
                         flo.admin_genesis == fs.flo.admin_genesis
                             && flo.admin_updates.starts_with(&fs.flo.admin_updates)
                     })
@@ -745,7 +735,7 @@ impl FloStorage {
 
 impl DHTConfig {
     pub fn accepts_realm(&self, id: &RealmID) -> bool {
-        self.realms.len() == 0 || self.realms.contains(id)
+        self.realms.is_empty() || self.realms.contains(id)
     }
 }
 
@@ -801,7 +791,7 @@ mod tests {
             },
         )?;
         let rid = fr.realm_id();
-        let mut storage = RealmStorage::new(DHTConfig::default(root.into()), fr.clone())?;
+        let mut storage = RealmStorage::new(DHTConfig::default(root), fr.clone())?;
 
         let data = &("".to_string());
         let fp = Flo::from_content(
@@ -818,8 +808,8 @@ mod tests {
             ConditionLink::Fail,
             data,
         );
-        storage.put(fp.clone().into());
-        storage.put(fp_cuckoo.into());
+        storage.put(fp.clone());
+        storage.put(fp_cuckoo);
         assert!(storage.get_cuckoo_ids(&fp.flo_id()).is_some());
 
         Ok(())
@@ -834,7 +824,7 @@ mod tests {
                 ConditionLink::Fail,
                 &U256::zero(),
             );
-            let nd = KNode::get_depth(root, &*flo.flo_id());
+            let nd = KNode::get_depth(root, &flo.flo_id());
             if nd == depth {
                 return flo;
             }
@@ -844,7 +834,7 @@ mod tests {
     fn get_realm_depth(root: &NodeID, depth: usize) -> FloRealm {
         loop {
             let fr = FloRealm::new(
-                "root".into(),
+                "root",
                 Condition::Fail.to_link(),
                 RealmConfig {
                     max_space: 1000,
@@ -852,7 +842,7 @@ mod tests {
                 },
             )
             .unwrap();
-            let nd = KNode::get_depth(root, &*fr.flo_id());
+            let nd = KNode::get_depth(root, &fr.flo_id());
             if nd == depth {
                 return fr;
             }
@@ -917,7 +907,7 @@ mod tests {
         let metas = storage.get_flo_metas_filtered(&root, &filter);
         let depths = metas
             .iter()
-            .map(|m| KNode::get_depth(&root, &*m.id))
+            .map(|m| KNode::get_depth(&root, &m.id))
             .sorted()
             .collect::<Vec<_>>();
         assert_eq!(vec![0, 2, 3], depths);
@@ -968,7 +958,7 @@ mod tests {
                 ConditionLink::Pass,
                 &U256::rnd(),
             );
-            if KNode::get_depth(root, &*flo.flo_id()) == depth {
+            if KNode::get_depth(root, &flo.flo_id()) == depth {
                 return flo;
             }
         }
@@ -1245,7 +1235,7 @@ mod tests {
         let fid = fw.flo_id();
         assert_eq!(
             Some(vec![fid.clone()]),
-            storage.sync_available(&vec![FloMeta {
+            storage.sync_available(&[FloMeta {
                 id: fid.clone(),
                 version: FloRevision::new(0, 0, 1),
                 cuckoos: 0,
@@ -1257,7 +1247,7 @@ mod tests {
         assert!(storage.upsert_flo(fw2.into()));
         assert_eq!(
             None,
-            storage.sync_available(&vec![FloMeta {
+            storage.sync_available(&[FloMeta {
                 id: fid.clone(),
                 version: FloRevision::new(0, 0, 1),
                 cuckoos: 0,

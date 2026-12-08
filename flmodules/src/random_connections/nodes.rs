@@ -13,13 +13,11 @@ pub struct Nodes(pub Vec<NodeTime>);
 
 impl Nodes {
     pub fn new() -> Nodes {
-        Self { 0: vec![] }
+        Self(vec![])
     }
 
     pub fn get_nodes(&self) -> NodeIDs {
-        NodeIDs {
-            0: self.0.iter().map(|n| n.id).collect(),
-        }
+        NodeIDs(self.0.iter().map(|n| n.id).collect())
     }
 
     pub fn remove_missing(&mut self, nodes: &NodeIDs) -> NodeIDs {
@@ -49,22 +47,18 @@ impl Nodes {
     // these nodes.
     // It returns the removed nodes.
     pub fn remove_oldest_n(&mut self, mut n: usize) -> NodeIDs {
-        self.0.sort_by(|a, b| b.ticks.cmp(&a.ticks));
+        self.0.sort_by_key(|a| std::cmp::Reverse(a.ticks));
         n = min(n, self.0.len());
-        NodeIDs {
-            0: self.0.splice(..n, vec![]).map(|n| n.id).collect(),
-        }
+        NodeIDs(self.0.splice(..n, vec![]).map(|n| n.id).collect())
     }
 
     // Removes the newest n nodes. If less than n nodes are stored, only remove
     // these nodes.
     // It returns the removed nodes.
     pub fn remove_newest_n(&mut self, mut n: usize) -> NodeIDs {
-        self.0.sort_by(|a, b| a.ticks.cmp(&b.ticks));
+        self.0.sort_by_key(|a| a.ticks);
         n = min(n, self.0.len());
-        NodeIDs {
-            0: self.0.splice(..n, vec![]).map(|n| n.id).collect(),
-        }
+        NodeIDs(self.0.splice(..n, vec![]).map(|n| n.id).collect())
     }
 
     // Only keeps the newest n nodes. If there are more than n nodes, the
@@ -96,23 +90,23 @@ impl Nodes {
             .take_while(|n| n.ticks >= ticks)
             .map(|n| n.id)
             .collect();
-        NodeIDs { 0: nodes }
+        NodeIDs(nodes)
     }
 
     pub fn sorted(&self, rising: bool) -> Nodes {
         let mut sorted = self.0.clone();
-        sorted.sort_by(|a, b| a.ticks.cmp(&b.ticks));
+        sorted.sort_by_key(|a| a.ticks);
         if !rising {
             sorted.reverse();
         }
-        Nodes { 0: sorted }
+        Nodes(sorted)
     }
 
     // Counts number of nodes that are as old or older than ticks.
     pub fn count_expired(&self, ticks: u32) -> usize {
         self.0
             .iter()
-            .fold(0, |a, n| (n.ticks >= ticks).then(|| a + 1).unwrap_or(a))
+            .fold(0, |a, n| if n.ticks >= ticks { a + 1 } else { a })
     }
 
     // Removes nodes that are as old or older than age and returns the removed nodes.
@@ -140,10 +134,8 @@ mod tests {
     fn expired() {
         let mut n = Nodes::new();
         n.add_new(NodeIDs::new(3).0);
-        let mut ticks = 1;
-        for node in n.0.iter_mut() {
+        for (ticks, node) in (1..).zip(n.0.iter_mut()) {
             node.ticks = ticks;
-            ticks += 1;
         }
 
         assert_eq!(0, n.count_expired(4));

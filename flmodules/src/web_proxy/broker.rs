@@ -96,7 +96,7 @@ impl WebProxy {
         self.web_proxy
             .emit_msg_in(WebProxyIn::RequestGet(our_rnd, url.to_string(), tx))?;
         let (mut tap, id) = self.web_proxy.get_tap_out().await?;
-        Ok(timeout(Duration::from_secs(5), async move {
+        timeout(Duration::from_secs(5), async move {
             while let Some(msg) = tap.recv().await {
                 let WebProxyOut::ResponseGet(proxy, rnd, header) = msg;
                 if rnd == our_rnd {
@@ -106,10 +106,10 @@ impl WebProxy {
             }
             // TODO: is this really called sometime?
             self.web_proxy.remove_subsystem(id).await?;
-            return Err(anyhow::anyhow!(WebProxyError::ResponseTimeout));
+            Err(anyhow::anyhow!(WebProxyError::ResponseTimeout))
         })
         .await
-        .map_err(|_| WebProxyError::ResponseTimeout)??)
+        .map_err(|_| WebProxyError::ResponseTimeout)?
     }
 
     pub fn get_counters(&mut self) -> Counters {

@@ -32,6 +32,7 @@ impl PingPong {
     /// Create a new broker for PPMessages that can be used to receive and send pings.
     /// Relevant messages from the network broker are forwarded to this broker and
     /// processed to interpret ping's and pong's.
+    #[allow(clippy::new_ret_no_self)]
     pub async fn new(
         id: U256,
         net: BrokerNetwork,
@@ -156,7 +157,7 @@ mod tests {
         // Send a Ping message from src to dst
         pp.emit_msg_out_dest(
             Destination::NoTap,
-            PingPongOut::ToNetwork(dst_id.clone(), PPMessageNode::Ping),
+            PingPongOut::ToNetwork(dst_id, PPMessageNode::Ping),
         )?;
         assert_eq!(
             node_msg(&dst_id, &PPMessageNode::Ping),
@@ -170,12 +171,12 @@ mod tests {
         net.emit_msg_out_dest(
             Destination::NoTap,
             NetworkOut::MessageFromNode(
-                dst_id.clone(),
+                dst_id,
                 NetworkWrapper::wrap_yaml(MODULE_NAME, &&PPMessageNode::Ping).expect("Serializing"),
             ),
         )?;
         assert_eq!(
-            PingPongIn::FromNetwork(dst_id.clone(), PPMessageNode::Ping),
+            PingPongIn::FromNetwork(dst_id, PPMessageNode::Ping),
             pp_tap.recv().unwrap()
         );
         assert_eq!(
@@ -189,7 +190,7 @@ mod tests {
 
     fn node_msg(dst: &U256, msg: &PPMessageNode) -> NetworkIn {
         NetworkIn::MessageToNode(
-            dst.clone(),
+            *dst,
             NetworkWrapper::wrap_yaml(MODULE_NAME, msg).expect("Serializing"),
         )
     }

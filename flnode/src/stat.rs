@@ -37,7 +37,7 @@ impl NetworkStats {
             }))
             .await?;
         broker_net
-            .add_translator_o_ti(broker, Box::new(|msg| Some(msg)))
+            .add_translator_o_ti(broker, Box::new(Some))
             .await?;
         Ok(rx)
     }

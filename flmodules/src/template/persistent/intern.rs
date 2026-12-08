@@ -90,7 +90,7 @@ impl Intern {
             PersistentIn::Count => {
                 self.state.counter += 1;
                 self.store_state();
-                if self.state.counter % 2 == 0 {
+                if self.state.counter.is_multiple_of(2) {
                     return self.update_states();
                 }
             }
