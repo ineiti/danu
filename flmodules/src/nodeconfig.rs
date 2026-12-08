@@ -31,7 +31,7 @@ pub enum ConfigError {
 
 /// NodeInfo is the public information of the node.
 #[serde_as]
-#[derive(VersionedSerde, Clone, Hash)]
+#[derive(VersionedSerde, Clone)]
 #[versions = "[NodeInfoV1,NodeInfoV2]"]
 pub struct NodeInfo {
     /// Name of the node, up to 256 bytes
@@ -124,6 +124,13 @@ impl PartialEq for NodeInfo {
 
 impl Eq for NodeInfo {}
 
+// Hashes only the ID, like PartialEq compares only the ID.
+impl std::hash::Hash for NodeInfo {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.get_id().hash(state);
+    }
+}
+
 impl From<NodeInfoV2> for NodeInfo {
     fn from(old: NodeInfoV2) -> Self {
         Self {
@@ -153,9 +160,9 @@ struct NodeInfoV2 {
     _id: Option<NodeID>,
 }
 
-impl Into<Modules> for ModulesV2 {
-    fn into(self) -> Modules {
-        Modules::from_bits(self.bits()).unwrap_or(Modules::stable())
+impl From<ModulesV2> for Modules {
+    fn from(val: ModulesV2) -> Self {
+        Modules::from_bits(val.bits()).unwrap_or(Modules::stable())
     }
 }
 
@@ -226,9 +233,7 @@ impl NodeConfig {
     /// Returns the configuration or an error. Correctly handles
     /// old toml-configurations.
     pub fn decode(data: &str) -> Self {
-        serde_yaml::from_str(data)
-            .ok()
-            .unwrap_or_else(|| Self::new())
+        serde_yaml::from_str(data).ok().unwrap_or_else(Self::new)
     }
 
     /// Returns the signature on the given hash with the private
@@ -236,7 +241,7 @@ impl NodeConfig {
     /// bytes.
     pub fn sign(&self, hash: [u8; 32]) -> Vec<u8> {
         let keypair = KeyPair::from_slice(&self.keypair).unwrap();
-        keypair.sk.sign(&hash, Some(Noise::default())).to_vec()
+        keypair.sk.sign(hash, Some(Noise::default())).to_vec()
     }
 }
 
@@ -273,6 +278,21 @@ mod tests {
     use flarch::start_logging_filter_level;
 
     use super::*;
+
+    #[test]
+    fn equal_infos_hash_equally() {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let hash = |ni: &NodeInfo| {
+            let mut h = DefaultHasher::new();
+            ni.hash(&mut h);
+            h.finish()
+        };
+        let a = NodeConfig::new().info;
+        let mut b = a.clone();
+        b.name = format!("{}-renamed", a.name);
+        assert_eq!(a, b);
+        assert_eq!(hash(&a), hash(&b));
+    }
 
     #[test]
     fn save_load() -> Result<(), ConfigError> {
