@@ -96,7 +96,9 @@ the storage instead of the router:
 for Flos it doesn't have:
 
 - +1 for each `ReadFlo` this node handles (`MessageHop` or
-  `MessageClosest`), and for each local `DHTStorageIn::ReadFlo`.
+  `MessageClosest`), and for each local `DHTStorageIn::ReadFlo` of a Flo not stored here:
+  reads answered locally would raise the score of Flos the node keeps
+  anyway.
 - Counts don't decay with time, so the most read Flos stay known through
   long periods without reads. They only shrink relative to other Flos
   being read:

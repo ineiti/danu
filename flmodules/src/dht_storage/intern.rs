@@ -208,13 +208,15 @@ impl Messages {
         // log::warn!("Storing {msg:?}");
         match msg {
             DHTStorageIn::StoreFlo(flo) => self.store_flo_from(flo, true),
-            DHTStorageIn::ReadFlo(id) => vec![{
-                self.count_read(id.realm_id(), id.flo_id());
-                match self.read_flo(&id) {
-                    Some(df) => DHTStorageOut::FloValue(df.clone()).into(),
-                    None => MessageClosest::ReadFlo(id.realm_id().clone(), None)
+            // Only a miss counts: reads answered locally would raise the
+            // score of Flos this node keeps anyway.
+            DHTStorageIn::ReadFlo(id) => vec![match self.read_flo(&id) {
+                Some(df) => DHTStorageOut::FloValue(df.clone()).into(),
+                None => {
+                    self.count_read(id.realm_id(), id.flo_id());
+                    MessageClosest::ReadFlo(id.realm_id().clone(), None)
                         .to_hop(id.flo_id().clone().into())
-                        .expect("Creating ReadFlo message"),
+                        .expect("Creating ReadFlo message")
                 }
             }],
             DHTStorageIn::ReadCuckooIDs(id) => {
@@ -1389,10 +1391,20 @@ mod tests {
         }
 
         #[test]
-        fn local_read_counted() -> anyhow::Result<()> {
+        fn local_read_of_stored_not_counted() -> anyhow::Result<()> {
             let fr = realm()?;
             let (_, v1) = versions(&fr)?;
             let (mut a, _) = node(&fr, &[v1.clone()]);
+            a.msg_dht_storage(DHTStorageIn::ReadFlo(v1.global_id()));
+            assert_eq!(0, a.realms[&fr.realm_id()].reads(&v1.flo_id()));
+            Ok(())
+        }
+
+        #[test]
+        fn local_read_of_missing_counted() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (_, v1) = versions(&fr)?;
+            let (mut a, _) = node(&fr, &[]);
             a.msg_dht_storage(DHTStorageIn::ReadFlo(v1.global_id()));
             assert_eq!(1, a.realms[&fr.realm_id()].reads(&v1.flo_id()));
             Ok(())

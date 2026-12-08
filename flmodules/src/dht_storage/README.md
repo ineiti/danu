@@ -74,7 +74,8 @@ further along the route. The reader passes on a `FloValue` only if it verifies
 and is newer than the version it stores.
 
 Every node storing the realm counts the reads it sees, on the route, at the
-closest node, and from local requests, also for Flos it doesn't store:
+closest node, and from local requests it can't answer itself, also for Flos it
+doesn't store:
 - counts don't decay with time; when a count reaches 1024, all counts of the
   realm are halved;
 - at most 10 000 counts are kept per realm: a new Flo replaces the one with the
