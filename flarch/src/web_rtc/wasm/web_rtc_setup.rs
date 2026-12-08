@@ -1,7 +1,6 @@
 use async_trait::async_trait;
-use futures::lock::Mutex;
 use js_sys::Reflect;
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
@@ -23,7 +22,7 @@ use crate::web_rtc::{
 
 pub struct WebRTCConnectionSetup {
     pub rp_conn: RtcPeerConnection,
-    rtc_data: Arc<Mutex<Option<RtcDataChannel>>>,
+    rtc_data: Rc<RefCell<Option<RtcDataChannel>>>,
     broker: Broker<WebRTCInput, WebRTCOutput>,
     // While the connection is not up, queue up messages in here.
     queue: Vec<String>,
@@ -38,7 +37,7 @@ impl WebRTCConnectionSetup {
     ) -> anyhow::Result<WebRTCConnectionSetup> {
         Ok(WebRTCConnectionSetup {
             rp_conn: Self::create_rp_conn(config.clone())?,
-            rtc_data: Arc::new(Mutex::new(None)),
+            rtc_data: Rc::new(RefCell::new(None)),
             broker,
             queue: vec![],
             direction: None,
@@ -68,7 +67,7 @@ impl WebRTCConnectionSetup {
             log::warn!("Got callback after reset");
         }) as Box<dyn FnMut(MessageEvent)>);
 
-        if let Some(rtc_data_opt) = self.rtc_data.try_lock() {
+        if let Ok(rtc_data_opt) = self.rtc_data.try_borrow() {
             if let Some(rtc_data) = rtc_data_opt.as_ref() {
                 rtc_data.set_onmessage(Some(empty_callback.as_ref().unchecked_ref()));
                 rtc_data.set_onopen(Some(empty_callback.as_ref().unchecked_ref()));
@@ -89,7 +88,7 @@ impl WebRTCConnectionSetup {
 
     fn close(&mut self) {
         self.rp_conn.close();
-        if let Some(mut rd) = self.rtc_data.try_lock() {
+        if let Ok(mut rd) = self.rtc_data.try_borrow_mut() {
             if let Some(r) = rd.as_ref() {
                 r.close()
             }
@@ -258,7 +257,7 @@ impl WebRTCConnectionSetup {
         let state = self.get_state().await?;
         if let Some(state) = state.data_connection {
             if state == DataChannelState::Open {
-                let rtc_data = self.rtc_data.try_lock().unwrap();
+                let rtc_data = self.rtc_data.borrow();
                 if let Some(ref mut data_channel) = rtc_data.as_ref() {
                     for msg_queue in self.queue.drain(..) {
                         data_channel
@@ -274,17 +273,17 @@ impl WebRTCConnectionSetup {
 
     fn dc_set_onopen(
         broker: Broker<WebRTCInput, WebRTCOutput>,
-        rtc_data: Arc<Mutex<Option<RtcDataChannel>>>,
+        rtc_data: Rc<RefCell<Option<RtcDataChannel>>>,
         dc: RtcDataChannel,
     ) {
         let dc_clone = dc.clone();
         let ondatachannel_open = Closure::wrap(Box::new(move |_ev: Event| {
             log::trace!("DataChannel is opened");
             let mut broker_clone = broker.clone();
-            let rtc_data = Arc::clone(&rtc_data);
+            let rtc_data = Rc::clone(&rtc_data);
             let dc_clone2 = dc_clone.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                rtc_data.lock().await.replace(dc_clone2.clone());
+                rtc_data.borrow_mut().replace(dc_clone2.clone());
                 if let Err(e) = broker_clone.emit_msg_out(WebRTCOutput::Connected) {
                     log::error!("While sending connection: {:?}", e);
                 }
@@ -379,7 +378,7 @@ impl WebRTCConnectionSetup {
         };
 
         let mut data_connection = None;
-        if let Some(rtc_data) = self.rtc_data.try_lock() {
+        if let Ok(rtc_data) = self.rtc_data.try_borrow() {
             if let Some(rtc_data_ref) = rtc_data.as_ref() {
                 data_connection = Some(match rtc_data_ref.ready_state() {
                     RtcDataChannelState::Connecting => DataChannelState::Connecting,

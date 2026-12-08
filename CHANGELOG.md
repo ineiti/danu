@@ -51,6 +51,10 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - using @danu/danu for a clean frontend
 
 ### Fixed
+- flarch
+  - wasm IndexedDB storage: sets and removes go through one write queue, so no lock is
+    held across an await, and writes queued during a drain are not delayed
+  - wasm WebRTC: the data channel is an `Rc<RefCell>` instead of an `Arc<Mutex>`
 - package
   - the wasm build: use the `FloID` and `RealmID` classes of flmodules instead of
     defining them a second time

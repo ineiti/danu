@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use std::{
+    cell::{Cell, RefCell},
     collections::HashMap,
+    rc::Rc,
     sync::{Arc, Mutex},
 };
 use wasm_bindgen::prelude::*;
@@ -75,12 +77,23 @@ const STORE_NAME: &str = "kv_store";
 /// Since IndexedDB operations are asynchronous but the DataStorage trait is synchronous,
 /// this implementation caches all data in memory. The async `new` constructor loads
 /// existing data from IndexedDB, and all mutations are persisted asynchronously.
+///
+/// Sets and removes go to the `pending` queue. Only one task drains it at a time
+/// (`draining`), and it drains until the queue is empty, so the writes for one key
+/// reach IndexedDB in order. wasm has a single thread, so `Rc` is enough.
 #[derive(Debug)]
 pub struct DataStorageIndexedDB {
     db_name: String,
     cache: Arc<Mutex<HashMap<String, String>>>,
-    db: Arc<Mutex<Option<IdbDatabase>>>,
-    future_write: Arc<Mutex<HashMap<String, String>>>,
+    db: IdbDatabase,
+    writes: Rc<Writes>,
+}
+
+/// The writes waiting for IndexedDB: `Some(value)` to set a key, `None` to remove it.
+#[derive(Debug, Default)]
+struct Writes {
+    pending: RefCell<HashMap<String, Option<String>>>,
+    draining: Cell<bool>,
 }
 
 unsafe impl Send for DataStorageIndexedDB {}
@@ -97,14 +110,14 @@ impl DataStorageIndexedDB {
         Ok(Box::new(DataStorageIndexedDB {
             db_name: db_name.to_string(),
             cache: Arc::new(Mutex::new(cache)),
-            db: Arc::new(Mutex::new(Some(db))),
-            future_write: Arc::new(Mutex::new(HashMap::new())),
+            db,
+            writes: Rc::new(Writes::default()),
         }))
     }
 
     pub async fn update_cache(&mut self) -> Result<(), StorageError> {
-        *self.cache.lock().unwrap() =
-            Self::load_all_data(self.db.lock().unwrap().as_ref().unwrap()).await?;
+        let data = Self::load_all_data(&self.db).await?;
+        *self.cache.lock().unwrap() = data;
         Ok(())
     }
 
@@ -250,81 +263,52 @@ impl DataStorageIndexedDB {
             .map_err(|e| StorageError::Underlying(format!("Failed to get result: {:?}", e)))
     }
 
-    /// Persists a key-value pair to IndexedDB asynchronously.
-    fn persist_set(&self, key: String, value: String) {
-        let db_arc = Arc::clone(&self.db);
-        let future_write = Arc::clone(&self.future_write);
+    /// Queues a write and persists it to IndexedDB asynchronously.
+    fn persist(&self, key: String, value: Option<String>) {
+        let db = self.db.clone();
+        let writes = Rc::clone(&self.writes);
 
         wasm_bindgen_futures::spawn_local(async move {
-            if let Err(e) = Self::do_persist_set(&db_arc, &future_write, &key, &value).await {
+            if let Err(e) = Self::do_persist(&db, &writes, key, value).await {
                 log::error!("Failed to persist to IndexedDB: {:?}", e);
             }
         });
     }
 
+    /// Sets the value in IndexedDB. If another task is already writing, the value is
+    /// queued and written by that task.
     pub async fn async_set(&self, key: String, value: String) -> Result<(), StorageError> {
-        Self::do_persist_set(&self.db, &self.future_write, &key, &value).await
+        Self::do_persist(&self.db, &self.writes, key, Some(value)).await
     }
 
-    async fn do_persist_set(
-        db_arc: &Arc<Mutex<Option<IdbDatabase>>>,
-        future_write: &Arc<Mutex<HashMap<String, String>>>,
-        key: &str,
-        value: &str,
+    async fn do_persist(
+        db: &IdbDatabase,
+        writes: &Writes,
+        key: String,
+        value: Option<String>,
     ) -> Result<(), StorageError> {
-        future_write
-            .lock()
-            .unwrap()
-            .insert(key.into(), value.into());
-        let db = match db_arc.try_lock() {
-            Ok(db) => db,
-            Err(_) => return Ok(()),
-        };
-        let kvs = future_write.lock().unwrap().drain().collect::<Vec<_>>();
-        for kv in kvs {
-            let db = db
-                .as_ref()
-                .ok_or_else(|| StorageError::Underlying("Database not initialized".to_string()))?;
-
-            let transaction = db
-                .transaction_with_str_and_mode(STORE_NAME, IdbTransactionMode::Readwrite)
-                .map_err(|e| {
-                    StorageError::Underlying(format!("Failed to create transaction: {:?}", e))
-                })?;
-
-            let store = transaction.object_store(STORE_NAME).map_err(|e| {
-                StorageError::Underlying(format!("Failed to get object store: {:?}", e))
-            })?;
-
-            let request = store
-                .put_with_key(&JsValue::from_str(&kv.1), &JsValue::from_str(&kv.0))
-                .map_err(|e| StorageError::Underlying(format!("Failed to put value: {:?}", e)))?;
-
-            Self::await_request(&request).await?;
+        writes.pending.borrow_mut().insert(key, value);
+        if writes.draining.replace(true) {
+            return Ok(());
         }
-        Ok(())
+        let result = Self::drain(db, writes).await;
+        writes.draining.set(false);
+        result
     }
 
-    /// Removes a key from IndexedDB asynchronously.
-    fn persist_remove(&self, key: String) {
-        let db_arc = Arc::clone(&self.db);
-
-        wasm_bindgen_futures::spawn_local(async move {
-            if let Err(e) = Self::do_persist_remove(&db_arc, &key).await {
-                log::error!("Failed to remove from IndexedDB: {:?}", e);
+    async fn drain(db: &IdbDatabase, writes: &Writes) -> Result<(), StorageError> {
+        loop {
+            let kvs = writes.pending.borrow_mut().drain().collect::<Vec<_>>();
+            if kvs.is_empty() {
+                return Ok(());
             }
-        });
+            for (key, value) in kvs {
+                Self::write(db, &key, value.as_deref()).await?;
+            }
+        }
     }
 
-    async fn do_persist_remove(
-        db_arc: &Arc<Mutex<Option<IdbDatabase>>>,
-        key: &str,
-    ) -> Result<(), StorageError> {
-        let db = db_arc.lock().unwrap();
-        let db = db
-            .as_ref()
-            .ok_or_else(|| StorageError::Underlying("Database not initialized".to_string()))?;
-
+    async fn write(db: &IdbDatabase, key: &str, value: Option<&str>) -> Result<(), StorageError> {
         let transaction = db
             .transaction_with_str_and_mode(STORE_NAME, IdbTransactionMode::Readwrite)
             .map_err(|e| {
@@ -335,9 +319,14 @@ impl DataStorageIndexedDB {
             StorageError::Underlying(format!("Failed to get object store: {:?}", e))
         })?;
 
-        let request = store
-            .delete(&JsValue::from_str(key))
-            .map_err(|e| StorageError::Underlying(format!("Failed to delete key: {:?}", e)))?;
+        let request = match value {
+            Some(value) => store
+                .put_with_key(&JsValue::from_str(value), &JsValue::from_str(key))
+                .map_err(|e| StorageError::Underlying(format!("Failed to put value: {:?}", e)))?,
+            None => store
+                .delete(&JsValue::from_str(key))
+                .map_err(|e| StorageError::Underlying(format!("Failed to delete key: {:?}", e)))?,
+        };
 
         Self::await_request(&request).await?;
         Ok(())
@@ -364,7 +353,7 @@ impl DataStorage for DataStorageIndexedDB {
         }
 
         // Persist to IndexedDB asynchronously
-        self.persist_set(key.to_string(), value.to_string());
+        self.persist(key.to_string(), Some(value.to_string()));
         Ok(())
     }
 
@@ -378,7 +367,7 @@ impl DataStorage for DataStorageIndexedDB {
         }
 
         // Remove from IndexedDB asynchronously
-        self.persist_remove(key.to_string());
+        self.persist(key.to_string(), None);
         Ok(())
     }
 
@@ -386,8 +375,8 @@ impl DataStorage for DataStorageIndexedDB {
         Box::new(DataStorageIndexedDB {
             db_name: self.db_name.clone(),
             cache: Arc::clone(&self.cache),
-            db: Arc::clone(&self.db),
-            future_write: Arc::clone(&self.future_write),
+            db: self.db.clone(),
+            writes: Rc::clone(&self.writes),
         })
     }
 }
