@@ -408,8 +408,8 @@ impl RealmStorage {
     }
 
     /// Stores `flo` if it verifies, using the FloAuths in `candidates` which
-    /// are not stored yet. Returns true if the Flo is new or replaces the
-    /// stored one.
+    /// are not stored yet. Returns true if this version of the Flo is stored
+    /// afterwards: it was new, or replaced an older version, and fit.
     pub fn upsert_flo_with(&mut self, flo: Flo, candidates: &[Flo]) -> bool {
         // TODO: think how to better calculate this - flo.size() * 3 is the approximate size as a json.
         if flo.size() as u64 * 3 > self.realm_config.max_space {
@@ -431,7 +431,7 @@ impl RealmStorage {
             .cuckoo_parent()
             .map(|pid| self.store_cuckoo_id(pid, flo_id.clone()));
 
-        let is_new_flo = true;
+        let version = flo.version();
         if self.flos.contains_key(&flo.flo_id()) {
             self.put(flo);
         } else {
@@ -461,7 +461,9 @@ impl RealmStorage {
                 self.realm_config.max_space
             );
         }
-        is_new_flo
+        self.flos
+            .get(&flo_id)
+            .is_some_and(|fs| fs.flo.version() == version)
     }
 
     /// The score of `fs` for this node.
@@ -1003,6 +1005,25 @@ mod tests {
     }
 
     #[test]
+    fn rejected_flo_is_reported() -> anyhow::Result<()> {
+        let root = U256::from_str("00")?;
+        let realm = get_realm_depth(&root, 0);
+        let rid = realm.realm_id();
+        let mut storage = RealmStorage::new(DHTConfig::default(root), realm)?;
+        storage.realm_config.max_space = 1_000_000;
+        for _ in 0..4 {
+            assert!(storage.upsert_flo(get_pass_flo_depth(&root, &rid, 3)));
+        }
+        storage.realm_config.max_space = storage.size;
+
+        let far = get_pass_flo_depth(&root, &rid, 0);
+        assert!(far.size() as u64 * 3 <= storage.realm_config.max_space);
+        assert!(!storage.upsert_flo(far.clone()));
+        assert!(!storage.flos.contains_key(&far.flo_id()));
+        Ok(())
+    }
+
+    #[test]
     fn counts_halve_at_max() -> anyhow::Result<()> {
         let (mut storage, _) = storage_depths()?;
         let (a, b) = (FloID::rnd(), FloID::rnd());
@@ -1368,9 +1389,7 @@ mod tests {
         /// signs as the Auth, and changes the password.
         #[test]
         fn password_signs_as_auth() -> anyhow::Result<()> {
-            use crate::flo::crypto::{
-                keys::{AccountKeys, AccountSecrets, FloKeys},
-            };
+            use crate::flo::crypto::keys::{AccountKeys, AccountSecrets, FloKeys};
             use flcrypto::{
                 encryptor::{DecryptorTrait, Encryptor},
                 encryptor_argon::{Argon2KdfParams, DecryptorArgon},

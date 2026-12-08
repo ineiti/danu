@@ -207,7 +207,7 @@ impl Messages {
     fn msg_dht_storage(&mut self, msg: DHTStorageIn) -> Vec<InternOut> {
         // log::warn!("Storing {msg:?}");
         match msg {
-            DHTStorageIn::StoreFlo(flo) => self.store_flo(flo),
+            DHTStorageIn::StoreFlo(flo) => self.store_flo_from(flo, true),
             DHTStorageIn::ReadFlo(id) => vec![{
                 self.count_read(id.realm_id(), id.flo_id());
                 match self.read_flo(&id) {
@@ -649,7 +649,13 @@ impl Messages {
     }
 
     fn store_flo(&mut self, flo: Flo) -> Vec<InternOut> {
-        let mut res = self.upsert_flo(flo.clone());
+        self.store_flo_from(flo, false)
+    }
+
+    /// Stores `flo`. A `local` Flo, created on this node, is sent to the
+    /// closest node even if this node doesn't keep it.
+    fn store_flo_from(&mut self, flo: Flo, local: bool) -> Vec<InternOut> {
+        let mut res = self.upsert_flo(flo.clone(), local);
         if let Some(parent) = flo.flo_config().cuckoo_parent() {
             res.extend(vec![MessageClosest::StoreCuckooID(flo.global_id())
                 .to_intern_out(*parent.clone())
@@ -661,7 +667,7 @@ impl Messages {
     // Try really hard to store the flo.
     // Either its realm is already known, or it is a new realm.
     // When 'true' is returned, then the flo has been stored.
-    fn upsert_flo(&mut self, flo: Flo) -> Vec<InternOut> {
+    fn upsert_flo(&mut self, flo: Flo, local: bool) -> Vec<InternOut> {
         // log::info!("{}: store_flo", self.config.our_id);
         // log::trace!(
         //     "{} store_flo {}({}/{}) {}",
@@ -684,9 +690,11 @@ impl Messages {
         // );
         let new_flo: bool;
         let mut forward = false;
+        let mut route = false;
         let mut new_realm = false;
         if let Some(realm) = self.realms.get_mut(&flo.realm_id()) {
             let pending = self.pending_auths.entry(flo.realm_id()).or_default();
+            route = local && realm.accepts(&flo, pending);
             new_flo = realm.upsert_flo_with(flo.clone(), pending);
             // A Flo signed through an Auth this node doesn't have yet might
             // verify at the node closest to it.
@@ -720,7 +728,7 @@ impl Messages {
             new_realm = self.upsert_unknown_realm(flo.clone());
         }
         let mut ret = vec![];
-        if new_flo || forward {
+        if new_flo || forward || route {
             ret.push(
                 MessageClosest::StoreFlo(flo.clone())
                     .to_intern_out(flo.flo_id().into())
@@ -1548,6 +1556,51 @@ mod tests {
                 );
                 assert!(fetches(&out).is_empty());
             }
+            Ok(())
+        }
+
+        fn routed_stores(out: &[InternOut]) -> Vec<FloID> {
+            out.iter()
+                .filter_map(|o| match o {
+                    InternOut::Routing(DHTRouterIn::MessageClosest(_, w)) => {
+                        match w.unwrap_yaml(MODULE_NAME) {
+                            Some(MessageClosest::StoreFlo(flo)) => Some(flo.flo_id()),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// A node creating a Flo it can't keep still sends it to the
+        /// closest node.
+        #[test]
+        fn local_store_routes_unkept_flo() -> anyhow::Result<()> {
+            let mut seed = 0;
+            let (mut a, fr) = full_node(3, &mut seed)?;
+            let our_id = a.config.our_id;
+            let f = flo_at(&fr, &our_id, 0, &mut seed);
+            let out = a.msg_dht_storage(DHTStorageIn::StoreFlo(f.clone()));
+            assert!(a.read_flo(&f.global_id()).is_none());
+            assert_eq!(vec![f.flo_id()], routed_stores(&out));
+            Ok(())
+        }
+
+        /// A Flo arriving from the network which this node doesn't keep
+        /// isn't routed again.
+        #[test]
+        fn unkept_network_flo_not_rerouted() -> anyhow::Result<()> {
+            let mut seed = 0;
+            let (mut a, fr) = full_node(3, &mut seed)?;
+            let our_id = a.config.our_id;
+            let f = flo_at(&fr, &our_id, 0, &mut seed);
+            let out = a.msg_neighbour(
+                NodeID::rnd(),
+                MessageNeighbour::Flos(vec![(f.clone(), vec![])]),
+            );
+            assert!(a.read_flo(&f.global_id()).is_none());
+            assert!(routed_stores(&out).is_empty());
             Ok(())
         }
 
