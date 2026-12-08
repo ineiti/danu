@@ -3,9 +3,6 @@ CLI_PATHS := $(patsubst %,cli/%,$(CLIs))
 CARGOS := $(CLI_PATHS) flarch flbrowser flcrypto flmacro \
 			flmodules flnode test/{signal-fledger,fledger-nodejs,webrtc-libc-wasm/{libc,wasm}} \
 			examples/ping-pong/{shared,libc,wasm}
-CARGOS_NOWASM := $(CLI_PATHS) flarch flbrowser flcrypto flmacro \
-			flmodules flnode test/{signal-fledger,webrtc-libc-wasm/libc} \
-			examples/ping-pong/{shared,libc}
 CARGO_LOCKS := . test test/{fledger-nodejs,webrtc-libc-wasm/wasm} flbrowser examples examples/ping-pong/wasm
 
 MAKE_TESTS := examples/ping-pong test/webrtc-libc-wasm
@@ -67,11 +64,11 @@ cargo_build:
 		(cd $$c && cargo build --tests ) || exit 1; \
 	done
 
+# Lists unused dependencies of all crates. cargo-machete searches the sources
+# for each dependency, so crates used only by macro-generated code go into
+# [package.metadata.cargo-machete] ignored = [...] of their Cargo.toml.
 cargo_unused:
-	for cargo in ${CARGOS_NOWASM}; do \
-		echo Checking for unused crates in $$cargo; \
-		(cd $$(dirname $$cargo) && cargo +nightly udeps -q --all-targets ); \
-	done
+	cargo machete
 
 publish_dry: PUBLISH = --dry-run
 publish_dry: publish

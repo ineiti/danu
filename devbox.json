@@ -20,9 +20,9 @@
     "trunk":            "latest",
     "wasm-pack":        "latest",
     "nodejs":           "18",
-    "cargo-udeps":      "latest",
     "cargo-workspaces": "latest",
-    "typescript":       "latest"
+    "typescript":       "latest",
+    "cargo-machete":    "latest"
   },
   "shell": {
     "init_hook": [
