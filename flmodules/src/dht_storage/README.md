@@ -22,8 +22,8 @@ For more details, refer to [Flo](../flo/README.md).
 - `Realm` is a configuration for one DHT-storage. Each realm is independant of the others.
 - `Flo` is a Fledger Object and can store any data. Several pre-defined Flos exist, but most
   usage will be done with the `Blob`.
-- `Badge`, `ACE` and `Rules` refer to control structures for the signatures and the verification,
-  allowing flexible configuration of the access to the `Flo`s.
+- The admin and write conditions of a `Flo`, often pointing to a `FloAuth`, control who
+  may update it. Every stored Flo is verified against them.
 
 # Storing
 

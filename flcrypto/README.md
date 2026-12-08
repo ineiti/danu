@@ -4,47 +4,52 @@ This crypto wrapper defines the following main structures:
 
 - `Signer` - a generic structure to sign messages
 - `Verifier` - a generic structure to verify signed messages
-- `Condition` - an AND/OR/NofT combination of verifiers, badges, and conditions
-- `Badge` - a trait with an ID, a Condition, and a version.
+- `Condition` / `ConditionLink` - an N-of-T combination of verifiers and Auths
+- `ConditionSignature` - the signatures fulfilling a `Condition`
+- `Encryptor` / `Decryptor` - encrypt data to one or more recipients
 
 An example use-case is the following:
 
-- When a node starts, it creates a `Signer`, and a `Badge` with a `Condition`
- pointing to the `Verifier` of that `Signer`. This allows the node to do key rotation by updating
- its `Badge`
-- A user wants to create a website with many objects, so they create:
-  - one or more nodes with the corresponding `Badge`s. 
-    A CLI tool to update the page also acts as a node.
-  - a `WebPageT: Badge` with an OR of all nodes and CLIs `Badge`s
-  - a `WebPageAR: ACE` with rules like `update_object`, `add_object`, `rm_object`,
-   pointing to the `WebPageT`
-- Now the user can create objects and point them to the `WebPageAR`, allowing them to:
-  - control all objects from any node
-  - update the `WebPageT` if nodes join or go away
-  - update the `WebPageAR` if part of the rules should apply to other `Badge`s. An example
-    could be a rule to update the `TTL` of an object, which could be allowed by more nodes
-    than the rule to modify an object
+- A user holds a `Signer`, and an Auth (a `FloAuth` in `flmodules`) whose write
+  condition points to the `Verifier` of that `Signer`. Key rotation is an update of the Auth.
+- A group is an Auth whose write condition is an `NofT` of the members' Auths.
+- A Flo uses these Auths in its admin and write conditions: changing the members of
+  an Auth changes who can update all the Flos pointing to it.
 
 ## Signer and Verifier
 
 Currently there is an implementation for:
 
 - `Ed25519` for good old EDDSA signatures
-- `MlDSA` for different sizes of FIPS 204 compatible signatures
+
+An `MlDSA` implementation for FIPS 204 compatible signatures exists in `signer_mldsa.rs`,
+but is currently disabled.
 
 ## Condition
 
-## Badge
+A `ConditionLink` holds only the IDs and is what a Flo stores:
+
+- `Verifier(KeyPairID)` - a single public key
+- `NofT(n, links)` - at least `n` of the links must sign: `n == 1` is an OR, `n == t` an AND
+- `Auth(FloAuthID)` - whoever acts as the Auth: its write condition at the version
+  named in the signature
+- `Pass` / `Fail` - always / never fulfilled
+- `Badge(..)` - legacy: only found in the V1 parts of Flos converted from FloV1
+
+A `Condition` is the same tree with the verifiers and Auth conditions resolved, so a
+`ConditionSignature` can be verified against it. The signature records the version of
+each Auth used to sign.
 
 ## Encryptor and Decryptor
 
 Asymmetric encryption support, analogous to `Signer` / `Verifier`:
 
-- `Encryptor` / `Decryptor` using ElGamal Ed25519-encrypted AES256 symmetric keys
-- `EncryptorLink` / `EncryptorCondition` — similar to `ConditionLink` for signing,
-  allowing OR-based (NofT with N=1) combinations of encryptors
+- `EncryptorX25519` / `DecryptorX25519` - X25519 ECDH with AES256-GCM
+- `EncryptorArgon` / `DecryptorArgon` - a key derived from a password via Argon2id
+  (`Argon2KdfParams`)
+- `EncryptorSlots` - one encrypted copy of a symmetric key per `EncryptorID`; any one slot
+  recovers the key, so the recipients form a flat OR
 
-All `FloEncrypted` data is encrypted with a single symmetric key.
-That symmetric key is stored (encrypted per-recipient) in a `FloEncryptionBox`.
-Adding a new recipient requires an existing `Decryptor` to unwrap the symmetric key
-and re-encrypt it for the new `Encryptor`.
+`FloEncrypted` in `flmodules` encrypts its data with a single symmetric key, stored in
+its `EncryptorSlots`. Adding a new recipient requires an existing `Decryptor` to unwrap
+the symmetric key and re-encrypt it for the new `Encryptor`.

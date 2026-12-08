@@ -33,6 +33,12 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
     authorized decryptor, unencrypted `clear` field, and nonce-prepended `ciphertext`
   - `AccountKeys` / `FloKeys` — the keys Flo of a `FloAuth`: the `AccountSecrets` of an Auth,
     sealed to its recipients
+  - FloV2 with an admin condition and a write condition; FloV1 Flos are converted on reading
+  - `FloAuth` and signatures without embedded conditions; conditions with several signers
+- dht_storage
+  - neighbours sync through hashes of the kept Flos
+  - read counts, and replicas of Flos read often
+  - the closest node and two replicas store a Flo even when their realm is full
 
 ### Removed
 - flmodules::flo
@@ -47,6 +53,12 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
 ### Fixed
 - cli/fledger
   - better following of updates and display of realms
+- flcrypto
+  - Badge cycles and the `NotAvailable` panic
+  - signatures bind the Auth and Badge versions (see `docs/BUGS.md`)
+- dht_storage
+  - only verified Flos received from the network are returned
+  - missing Flos are fetched from one neighbour only
 
 ### Changed
 - dht_storage

@@ -64,10 +64,8 @@ To restore a backup, you can upload it in the `Profile` tab.
 Fledger does the following when you set up your own webpage:
 
 1. Creates a `Signer` and stores it locally
-1. Creates and stores an `Identity` as a `FloIdentity`
-1. Creates an `ACE` with the rules `domain.*`, `blob.*` and stores it as a `FloACE`
-1. Creates a `Domain` updatable by the `ACE`
-1. Creates a `FloBlob` with content-type `text/html` and links it with the `Domain`
+1. Creates a `FloBlobPage` whose write condition is the `Verifier` of that `Signer`
+1. Attaches the page as a `Cuckoo` to the root page of the realm, so other nodes find it
 
 ### Questions
 

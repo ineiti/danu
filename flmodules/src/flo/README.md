@@ -1,9 +1,13 @@
 # Fledger Object (Flo)
 
 A Fledger Object (Flo) is the basic data structure in Fledger.
-It consists of data and a history of signatures on previous versions.
-A Flo can be updated over time, for both of the `data` field or the `Rules`
-field in the `history`.
+It holds data, governed by two conditions (see the module documentation in [flo.rs](./flo.rs)):
+
+- the **admin condition** `A`: who may replace `A` itself or `W`
+- the **write condition** `W`: who may change the data
+
+Each version is a `FloRevision` `(n, vw, vd)`: the admin version, the writer version and
+the data version. Flos created as FloV1 are converted on reading ([flo_v1.rs](./flo_v1.rs)).
 
 All data is stored in a `Flo`, even though the [dht_storage](../dht_storage/core.rs)
 module puts it in a `FloMeta` structure, adding timestamps and `Cuckoo`s.
@@ -12,16 +16,18 @@ you can use a `FloWrapper<T>`.
 It holds a copy of the original data, as well as the corresponding `Flo`.
 
 The `FloWrapper`s defined are:
-- [crypto](./crypto.rs)
+- [auth](./auth.rs)
+  - `FloAuth` holds an Auth: its write condition `open` are the members who sign as
+    the Auth, its admin condition `update` who may change it
+- [crypto/keys](./crypto/keys.rs)
+  - `FloKeys` holds the `AccountSecrets` of an Auth which reads or has a password,
+    sealed to its recipients
+- [crypto/encryption](./crypto/encryption.rs)
+  - `FloEncrypted` is encrypted data with one `EncryptorSlots` slot per authorized
+    decryptor, and an unencrypted `clear` field
+- [crypto/badge](./crypto/badge.rs)
   - `FloVerifier` wraps the public key of a keypair
-  - `FloBadge` is a [crypto::Condition], an AND/OR combination of `Verifier`s
-    to validate something
-  - `FloACE` implements an access control system based on rules
-- [encryption](./encryption.rs)
-  - `FloEncryptionBox` holds the encrypted symmetric keys (one per authorized `Encryptor`)
-  - `FloEncrypted` is an encrypted `Flo` that points to a `FloEncryptionBox`
-  - `FlAccount` has a clear-text `alias` and additional fields encrypted with an
-    Argon2id password-derived symmetric key; used to store a user's `FloEncryptor`s
+  - `FloBadge` is a legacy `ConditionLink` with a fixed ID, kept for FloV1
 - [realm](./realm.rs)
   - `FloRealm` for a realm which holds a DHT configuration
 - [blob](./blob.rs)
@@ -29,19 +35,11 @@ The `FloWrapper`s defined are:
   - `FloBlobPage` holds a html page, including its resources
   - `FloBlobTag` points to other tags and Flos
 
-## History
-
-Stores the data necessary to prove that the current version has correctly evolved
-from the genesis version.
-
-### Rules
-
-Define how the Flo can be updated, or, using an ACE, what actions can be performed on
-the flo.
-
 ## Updating
 
-A structure allowing to define a next version of a Flo and to collect signatures.
+- `UpdateDataSign` collects the signatures of `W` for new data.
+- `UpdateWriterSign` collects the signatures of `A` for a new `W`.
+- `UpdateAdminSign` collects the signatures of `A` for a new `A`.
 
 ## Cuckoo
 
@@ -55,4 +53,4 @@ The following `FloWrapper`s are on the TODO list:
 - `FloLedger` holds the definition of a ledger, to serve as a central
   blackboard
   - GlobalState and History
-- `FloMana` represents tokens for the Badge
+- `FloMana` represents tokens for an Auth
