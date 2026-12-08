@@ -87,6 +87,24 @@
         }
       }
     },
+    "chromedriver@latest": {
+      "last_modified": "2026-12-03T14:10:04Z",
+      "resolved": "github:NixOS/nixpkgs/9166c1c574e359658c018c4a8a852ded7e553a18#chromedriver",
+      "source": "devbox-search",
+      "version": "158.0.8127.108",
+      "systems": {
+        "aarch64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/rqh49j7v291l7v5f1mvx9carkmcyba9r-chromedriver-158.0.8127.108",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/rqh49j7v291l7v5f1mvx9carkmcyba9r-chromedriver-158.0.8127.108"
+        }
+      }
+    },
     "darwin.apple_sdk.frameworks.CoreServices": {
       "resolved": "github:NixOS/nixpkgs/75a52265bda7fd25e06e3a67dee3f0354e73243c#darwin.apple_sdk.frameworks.CoreServices",
       "source": "nixpkg",

@@ -22,7 +22,8 @@
     "nodejs":           "18",
     "cargo-workspaces": "latest",
     "typescript":       "latest",
-    "cargo-machete":    "latest"
+    "cargo-machete":    "latest",
+    "chromedriver":     "latest"
   },
   "shell": {
     "init_hook": [
