@@ -55,7 +55,7 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - better following of updates and display of realms
 - flcrypto
   - Badge cycles and the `NotAvailable` panic
-  - signatures bind the Auth and Badge versions (see `docs/BUGS.md`)
+  - signatures bind the Auth and Badge versions
 - dht_storage
   - only verified Flos received from the network are returned
   - missing Flos are fetched from one neighbour only
