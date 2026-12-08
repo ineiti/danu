@@ -6,7 +6,7 @@ CARGOS := $(CLI_PATHS) flarch flbrowser flcrypto flmacro \
 CARGOS_NOWASM := $(CLI_PATHS) flarch flbrowser flcrypto flmacro \
 			flmodules flnode test/{signal-fledger,webrtc-libc-wasm/libc} \
 			examples/ping-pong/{shared,libc}
-CARGO_LOCKS := . test/{fledger-nodejs,webrtc-libc-wasm/wasm} flbrowser examples/ping-pong/wasm
+CARGO_LOCKS := . test test/{fledger-nodejs,webrtc-libc-wasm/wasm} flbrowser examples examples/ping-pong/wasm
 
 MAKE_TESTS := examples/ping-pong test/webrtc-libc-wasm
 CRATES := flcrypto flmacro flarch flmodules flnode
@@ -30,6 +30,17 @@ cargo_test:
 	  echo Checking $$c; \
 	  ( cd $$c && cargo test ) || exit 1; \
 	done
+
+# The wasm packages: the danu npm package with its TypeScript and browser tests,
+# and the dawasm smoke test. The browser tests need Chrome.
+wasm_test: package_test dawasm_test
+
+package_test:
+	cd package && npm ci && make build && npm test
+	cd package && wasm-pack test --headless --chrome
+
+dawasm_test:
+	cd test/dawasm && make run
 
 make_test:
 	echo "Tests which need to be inspected manually. But still run them in github workflows."

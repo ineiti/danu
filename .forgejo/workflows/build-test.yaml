@@ -71,6 +71,37 @@ jobs:
       - name: Test publishing
         run: devbox run -- make publish_dry
 
+  wasm_test:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up cargo cache
+        uses: actions/cache@v4
+        continue-on-error: false
+        with:
+          path: |
+            target-common
+            .devbox
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: cargo-wasm_test-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('**/Cargo.toml') }}
+          restore-keys: |
+            cargo-wasm_test
+            cargo-build
+
+      - name: Install devbox
+        run: curl -fsSL https://get.jetify.com/devbox | bash
+
+      - name: Run wasm_test
+        run: devbox run -- make wasm_test
+
   make_test:
     runs-on: ubuntu-latest
     needs: build

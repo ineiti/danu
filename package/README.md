@@ -47,9 +47,13 @@ the leader and the others proxy to it (`state.$is_leader`, `state.$tab_list`).
 ## Testing
 
 ```bash
+npm ci
 make build
-npm test
+npm test                             # TypeScript tests
+wasm-pack test --headless --chrome   # Rust tests in the browser, needs Chrome
 ```
+
+`make wasm_test` in `danu/` runs all of these, plus the `test/dawasm` smoke test.
 
 ## Building
 
