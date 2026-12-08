@@ -1,84 +1,73 @@
 # DHT Storage for webpages
 
 Using the DHT storage module from fledger, you can store data in a decentralized way.
-A first use-case is to store and retrieve webpages from fledger.
-Here is how it works:
+A first use-case is to store and retrieve webpages from fledger:
 
 1. You create a static version of your website (with [Hugo](https://gohugo.io/), [Jekyll](https://jekyllrb.com/) or others)
 2. You upload it to the fledger network
-3. Your webpage is served from your node while its online, or from other people's node when you're offline
+3. Your webpage is served from your node while it's online, or from other people's nodes when you're offline
+
+How the Flos are stored, synchronized and replicated is described in the
+[dht_storage module](./flmodules/src/dht_storage/README.md).
 
 In a future version, fledger will also track how long you're online and how many other pages
 you're serving.
 This will allow a tit-for-tat sharing: the longer and the more other pages you store and serve,
-the longer other nodes wil store and serve your pages.
+the longer other nodes will store and serve your pages.
 
-# Exploring existing domains
+## Pages and realms
 
-To upload your web page to fledger, you can simply go to the [Fledger Web](https://web.fledg.re) to connect
-as a node.
-Choose the _Manage Pages_ tab.
-Fledger will automatically choose the standard root-domain for you.
-You will see all subdomains of the root-domain available and can click
-on any of them for sub-sub domains or the homepage.
+All pages live in a realm (`FloRealm`), which defines the size limits of the storage.
+A realm has a root page, and every page is a `FloBlobPage` with a path and an
+`index.html`. A page can point to a parent page, which gives the hierarchy of paths.
 
-## Adding your own homepage
+## In the browser
 
-To add your own homepage, you need to create a domain for it.
-Then you can upload files and directories which will be stored
-under this domain.
-Per default, `index.html` or `index.md` is used as the homepage, but
-you can also change this.
+Go to [Fledger Web](https://web.fledg.re) to connect as a node.
+The home page of the realm is shown, with its parent and children pages.
+In the _Store webpage_ module you can:
 
-### Creating your domain
+- create a page: enter its path and content, then _Create Page_. If the path starts with
+  the path of an existing page your key can modify, the new page is attached to it;
+- edit one of your pages: change its path or content, then _Update Page_.
 
-Each domain can decide whether it wants to accept random sub-domains or
-whether it restricts them to the owner.
-The root-domain accepts any sub-domain, and is selected by default.
-Follow the steps to create your sob-domain and upload your page:
+## On the command line
 
-1. Click `Add subdomain`
-2. Enter the desired name - fledger will tell you if the name is available or not
-3. Confirm with `Add`
+The [fledger CLI](./cli/fledger/README.md) has the same functions:
 
-Please be aware that fledger will create a private key for protecting access to
-your domain.
-If you lose this key, you won't be able to modify the domain anymore.
-
-### Uploading your files
-
-
+```bash
+fledger realm list
+fledger realm create <name> [max_space] [max_flo_size]
+fledger page list
+fledger page create <realm> <path> <content>
+fledger page modify <realm> <path> content <content>
+fledger page modify <realm> <path> path <new_path>
+fledger page print <realm> <path> [file]
+```
 
 ## Private key storage
 
-The private keys created to protect your domain will be stored directly in your
-browser.
-So if you delete the `localStorage`, you will lose all your private keys and access
-to your domain!
-You can create a backup in the `Profile` tab, and store the json file somewhere safe on
-your harddisk.
-To restore a backup, you can upload it in the `Profile` tab.
+A page is protected by a write condition on the `Verifier` of the node's `Signer`.
+The browser keeps this signer in its `localStorage`, and the CLI in its configuration
+directory (`./flnode` by default).
+If you lose it, you can't modify your pages anymore.
 
 ## Technical details
 
-Fledger does the following when you set up your own webpage:
+Fledger does the following when you create a webpage:
 
-1. Creates a `Signer` and stores it locally
+1. Uses the node's `Signer`, created on the first start
 1. Creates a `FloBlobPage` whose write condition is the `Verifier` of that `Signer`
 1. Attaches the page as a `Cuckoo` to the root page of the realm, so other nodes find it
 
-### Questions
+### Open questions
 
-- should the `Domain` point to a home-page?
 - is there a need for a hierarchical storage of the FloBlobs?
-- how to discover the Domain given the name? 
-  - ID of the domain could depend on the hash of the name
+- how to discover a page given its name?
+  - the ID could depend on the hash of the name
   - a separate DNS system to resolve names to IDs
 - how to discover the pages stored?
-  - Create a list of all domains if they point to a home-page
+  - create a list of all domains if they point to a home-page
   - the home-pages link to the other pages
-  - use sub-domains for different topics in the domains of the users
 - should there be a main-domain with given subdomains (social, blog, tests) that can
-be populated by new users?
-- how to bootstrap the system?
-  - create one page for fledger, and hardcode this ID in the fledger-binary
+  be populated by new users?

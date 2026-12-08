@@ -33,7 +33,6 @@ This file is in place of github issues, as currently I'm mostly developing on my
 ## Features
 
 ### [DHT_STORAGE.md](./DHT_STORAGE.md)
-- Update DHT_STORAGE.md
 - Add a timeout to FloCuckoos when they are purged from the system
 - Add a timeout for Flos to purge them from the system
 - link browser and cli using a badge

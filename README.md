@@ -38,12 +38,13 @@ What it will never do:
 
 ## State of Fledger
 
-As of February 2025, fledger has:
+As of December 2026, fledger has:
 - a generic WebRTC network library
 - gossip-based distribution of messages
-- data storage using distributed hash tables
-- a simple cryptographic layer for various types of signatures, including
-  "N out of T" signatures
+- data storage using distributed hash tables, with replicas of often-read data
+- a cryptographic layer with "N out of T" conditions, Auths (`FloAuth`) whose members
+  can change, and data encrypted to one or more Auths (`FloEncrypted`)
+- the `@fledger/danu` npm package to use fledger from TypeScript in the browser
 
 The code is written in a way that it can run in a wasm environment on
 browser or node, as well as in a libc environment.
