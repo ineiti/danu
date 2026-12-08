@@ -21,10 +21,12 @@ flarch = {path="../../flarch", features = ["node"], version = "0.10"}
 flmodules = {path="../../flmodules", version = "0.10"}
 flnode = {path = "../../flnode", version = "0.10"}
 
-thiserror = "2"
-env_logger = "0.11"
 log = "0.4"
 wasm-bindgen = { version = "0.2", features = ["serde-serialize"] }
 wasm-bindgen-futures = "0.4"
 console_error_panic_hook = "0.1"
 femme = "2"
+
+# Used by the code that #[wasm_bindgen] generates for async functions.
+[package.metadata.cargo-machete]
+ignored = ["wasm-bindgen-futures"]

@@ -29,7 +29,6 @@ log = "0.4"
 names = { version = "0.14", default-features = false }
 regex = "1"
 tokio = "1"
-urlencoding = "2"
 wasm-bindgen = { version = "0.2", features = ["serde-serialize"] }
 wasm-bindgen-futures = "0.4"
 wasm-logger = "0.2"
@@ -55,3 +54,6 @@ features = [
 [dev-dependencies]
 wasm-bindgen-test = "0.3"
 
+# Used by the code that #[wasm_bindgen] generates for async functions.
+[package.metadata.cargo-machete]
+ignored = ["wasm-bindgen-futures"]

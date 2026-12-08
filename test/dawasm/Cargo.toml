@@ -19,3 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde-wasm-bindgen = "0.6"
 js-sys = "*"
 getrandom = { version = "0.2", features = ["js"] }
+
+# Used by the code that the dawasm macros generate.
+[package.metadata.cargo-machete]
+ignored = ["flarch", "js-sys", "serde-wasm-bindgen", "wasm-bindgen-futures"]

@@ -18,52 +18,12 @@ flmodules = {path="../../../flmodules", version = "0.10"}
 
 anyhow = "1"
 wasm-bindgen = { version = "0.2", features = ["serde-serialize"] }
-js-sys = "0.3"
 wasm-bindgen-futures = "0.4"
-futures = { version = "0.3", default-features = false }
-serde = { version = "1", features = ["derive"] }
-serde_derive = "1"
-serde_json = "1"
 
-# version 0.8 doesn't support wasm32-unknown-unknown
-rand = { version = "0.7", features = ["wasm-bindgen"] }
 console_error_panic_hook = "0.1"
-async-trait = "0.1"
 wasm-logger = "0.2"
 log = "0.4"
-thiserror = "2"
 
-[dependencies.web-sys]
-version = "0.3"
-features = [
-  'Headers',
-  'Request',
-  'RequestInit',
-  'RequestMode',
-  'Response',
-  'Window',
-  'ReadableStream',
-  "MessageEvent",
-  "RtcPeerConnection",
-  "RtcSignalingState",
-  "RtcSdpType",
-  "RtcSessionDescriptionInit",
-  "RtcPeerConnectionIceEvent",
-  "RtcIceCandidate",
-  "RtcIceCandidateInit",
-  "RtcIceConnectionState",
-  "RtcIceGatheringState",
-  "RtcDataChannel",
-  "RtcDataChannelEvent",
-  "RtcDataChannelState",
-
-  "BinaryType",
-  "Blob",
-  "ErrorEvent",
-  "FileReader",
-  "MessageEvent",
-  "ProgressEvent",
-  "WebSocket",
-  "Location",
-
-]
+# Used by the code that #[wasm_bindgen] generates for async functions.
+[package.metadata.cargo-machete]
+ignored = ["wasm-bindgen-futures"]
