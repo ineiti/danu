@@ -411,6 +411,18 @@ impl RealmStorage {
     /// are not stored yet. Returns true if this version of the Flo is stored
     /// afterwards: it was new, or replaced an older version, and fit.
     pub fn upsert_flo_with(&mut self, flo: Flo, candidates: &[Flo]) -> bool {
+        self.store(flo, candidates, false)
+    }
+
+    /// Stores `flo` like [Self::upsert_flo_with], but evicts the lowest
+    /// scoring Flos until it fits, even if they score higher. The nodes
+    /// closest to a Flo use it, so a Flo scoring low everywhere isn't lost.
+    /// Returns false if the unevictable Flos leave no room for it.
+    pub fn force_flo(&mut self, flo: Flo, candidates: &[Flo]) -> bool {
+        self.store(flo, candidates, true)
+    }
+
+    fn store(&mut self, flo: Flo, candidates: &[Flo], force: bool) -> bool {
         // TODO: think how to better calculate this - flo.size() * 3 is the approximate size as a json.
         if flo.size() as u64 * 3 > self.realm_config.max_space {
             log::warn!(
@@ -436,10 +448,10 @@ impl RealmStorage {
             self.put(flo);
         } else {
             let flo_size = FloStorage::from(flo.clone()).size() as u64;
-            if self.size + flo_size <= self.realm_config.max_space {
+            if force || self.size + flo_size <= self.realm_config.max_space {
                 self.put(flo);
             } else {
-                // What [remove_lowest_score] can free.
+                // What [Self::remove_lowest_score_except] can free.
                 let score = self.score(&flo.clone().into());
                 if flo_size <= self.size_below_score(score) {
                     self.put(flo);
@@ -448,9 +460,12 @@ impl RealmStorage {
         }
 
         while self.size > self.realm_config.max_space {
-            if !self.remove_lowest_score() {
+            if !self.remove_lowest_score_except(force.then_some(&flo_id)) {
                 break;
             }
+        }
+        if force && self.size > self.realm_config.max_space {
+            self.remove_entry(&flo_id);
         }
         let size_verify: usize = self.flos.iter().map(|f| f.1.size()).sum();
         if size_verify as u64 > self.realm_config.max_space {
@@ -569,13 +584,13 @@ impl RealmStorage {
                 .is_some_and(|fs| fs.flo.flo_type() != AuthData::FLO_TYPE)
     }
 
-    /// Removes the evictable Flo with the lowest score. Returns false if
-    /// there is none.
-    fn remove_lowest_score(&mut self) -> bool {
+    /// Removes the evictable Flo with the lowest score, except `keep`.
+    /// Returns false if there is none.
+    fn remove_lowest_score_except(&mut self, keep: Option<&FloID>) -> bool {
         let lowest = self
             .flos
             .iter()
-            .filter(|(id, _)| self.evictable(id))
+            .filter(|(id, _)| self.evictable(id) && Some(*id) != keep)
             .min_by_key(|(_, fs)| self.score(fs))
             .map(|(id, _)| id.clone());
         match lowest {
@@ -1024,6 +1039,50 @@ mod tests {
     }
 
     #[test]
+    fn forced_flo_evicts_higher_scores() -> anyhow::Result<()> {
+        let root = U256::from_str("00")?;
+        let realm = get_realm_depth(&root, 0);
+        let rid = realm.realm_id();
+        let mut storage = RealmStorage::new(DHTConfig::default(root), realm)?;
+        storage.realm_config.max_space = 1_000_000;
+        for _ in 0..4 {
+            assert!(storage.upsert_flo(get_pass_flo_depth(&root, &rid, 3)));
+        }
+        let (count, max) = (storage.flo_count(), storage.size);
+        storage.realm_config.max_space = max;
+
+        let far = get_pass_flo_depth(&root, &rid, 0);
+        assert!(storage.force_flo(far.clone(), &[]));
+        assert!(storage.flos.contains_key(&far.flo_id()));
+        assert_eq!(count, storage.flo_count());
+        assert!(storage.size <= max);
+        Ok(())
+    }
+
+    #[test]
+    fn forced_flo_needs_room_besides_unevictable() -> anyhow::Result<()> {
+        let root = U256::from_str("00")?;
+        // The realm is never evicted: a long name takes most of the space.
+        let realm = FloRealm::new(
+            &"r".repeat(2000),
+            Condition::Fail.to_link(),
+            RealmConfig {
+                max_space: 1_000_000,
+                max_flo_size: 1000,
+            },
+        )?;
+        let rid = realm.realm_id();
+        let mut storage = RealmStorage::new(DHTConfig::default(root), realm)?;
+        let far = get_pass_flo_depth(&root, &rid, 0);
+        storage.realm_config.max_space = storage.size + far.size() as u64 / 2;
+        assert!(far.size() as u64 * 3 <= storage.realm_config.max_space);
+        assert!(!storage.force_flo(far.clone(), &[]));
+        assert!(!storage.flos.contains_key(&far.flo_id()));
+        assert!(storage.size <= storage.realm_config.max_space);
+        Ok(())
+    }
+
+    #[test]
     fn counts_halve_at_max() -> anyhow::Result<()> {
         let (mut storage, _) = storage_depths()?;
         let (a, b) = (FloID::rnd(), FloID::rnd());
@@ -1135,7 +1194,7 @@ mod tests {
         assert!(storage.size > size);
         let size = storage.size;
 
-        storage.remove_lowest_score();
+        storage.remove_lowest_score_except(None);
         assert_eq!(4, storage.distances.len());
         assert_eq!(1, storage.distances.get(&1).unwrap().len());
         assert_eq!(2, storage.distances.get(&2).unwrap().len());
@@ -1144,7 +1203,7 @@ mod tests {
         assert!(storage.size < size);
         let size = storage.size;
 
-        storage.remove_lowest_score();
+        storage.remove_lowest_score_except(None);
         assert_eq!(4, storage.distances.len());
         assert_eq!(0, storage.distances.get(&1).unwrap().len());
         assert_eq!(2, storage.distances.get(&2).unwrap().len());
@@ -1153,7 +1212,7 @@ mod tests {
         assert!(storage.size < size);
         let size = storage.size;
 
-        storage.remove_lowest_score();
+        storage.remove_lowest_score_except(None);
         assert_eq!(4, storage.distances.len());
         assert_eq!(0, storage.distances.get(&1).unwrap().len());
         assert_eq!(1, storage.distances.get(&2).unwrap().len());
@@ -1648,7 +1707,7 @@ mod tests {
             let key = Key::new();
             let fa = auth(&rid, key.link(), key.link());
             assert!(storage.upsert_flo(fa.flo().clone()));
-            assert!(!storage.remove_lowest_score());
+            assert!(!storage.remove_lowest_score_except(None));
             assert!(storage.flos.contains_key(&fa.flo_id()));
             Ok(())
         }

@@ -25,6 +25,19 @@ For more details, refer to [Flo](../flo/README.md).
 - `Badge`, `ACE` and `Rules` refer to control structures for the signatures and the verification,
   allowing flexible configuration of the access to the `Flo`s.
 
+# Storing
+
+A new Flo is routed to the node closest to its ID (`MessageClosest::StoreFlo`).
+Nodes on the route keep it if it fits or scores high enough, but don't route it
+again. The node where it arrives, or its creator if no neighbour shares more
+leading bits with its ID, keeps it even if its realm is full: it evicts the
+lowest-scoring Flos, whatever their score. It then sends the Flo with
+`MessageNeighbour::StoreReplica` to its two neighbours closest to the ID by XOR
+distance, which keep it the same way. A creator keeping a Flo this way still routes it, in
+case the router knows a closer node. So each Flo is stored by at least three
+nodes when it is created, even if it scores low everywhere. Later syncs can
+still evict it again for Flos scoring higher.
+
 # Synchronization
 
 Every minute, each node synchronizes every realm with its neighbours:

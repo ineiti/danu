@@ -11,7 +11,10 @@ use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    dht_router::broker::{DHTRouterIn, DHTRouterOut},
+    dht_router::{
+        broker::{DHTRouterIn, DHTRouterOut},
+        kademlia::KNode,
+    },
     flo::{
         auth::AuthData,
         flo::{Flo, FloContent, FloID, FloRevision},
@@ -42,8 +45,9 @@ pub(super) enum InternOut {
 /// Per default, the 'key' value of the DHTRouting will be filled with the FloID.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum MessageClosest {
-    // Stores the given Flo in the closest node, and all nodes on the route
-    // which have enough place left.
+    // Stores the given Flo in the closest node, which keeps it even if it
+    // scores low and sends it to its closest neighbours, and in all nodes on
+    // the route which keep it.
     StoreFlo(Flo),
     // Request a Flo. The FloID is in the DHTRouting::Request. The revision
     // is the newest version already sent to the reader by the nodes on the
@@ -83,6 +87,9 @@ pub enum MessageNeighbour {
     FloHash(RealmID, SyncFilter, U256),
     /// Like RequestFloMetas, but only for the Flos passing the filter.
     RequestFloMetasFiltered(RealmID, SyncFilter),
+    /// A Flo sent by the node closest to it, to be kept by the receiver even
+    /// if it scores low.
+    StoreReplica(Flo),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -98,6 +105,25 @@ pub struct RealmStats {
 pub struct Stats {
     pub realm_stats: HashMap<RealmID, RealmStats>,
     pub system_realms: Vec<RealmID>,
+}
+
+/// Where a Flo to store comes from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum StoreFrom {
+    /// From a neighbour, a reader, or passing on its route: kept if it
+    /// scores high enough.
+    Network,
+    /// Created on this node: sent to the closest node, even if not kept.
+    Local,
+    /// This node is the closest to the Flo: kept, and sent to the
+    /// neighbours closest to it.
+    Closest,
+    /// Created on this node, which is the closest to it as far as it
+    /// knows: kept and replicated like [StoreFrom::Closest], and routed
+    /// like [StoreFrom::Local] in case the router knows a closer node.
+    LocalClosest,
+    /// Sent by the closest node: kept.
+    Replica,
 }
 
 /// The message handling part, but only for DHTStorage messages.
@@ -207,7 +233,7 @@ impl Messages {
     fn msg_dht_storage(&mut self, msg: DHTStorageIn) -> Vec<InternOut> {
         // log::warn!("Storing {msg:?}");
         match msg {
-            DHTStorageIn::StoreFlo(flo) => self.store_flo_from(flo, true),
+            DHTStorageIn::StoreFlo(flo) => self.store_flo_from(flo, StoreFrom::Local),
             // Only a miss counts: reads answered locally would raise the
             // score of Flos this node keeps anyway.
             DHTStorageIn::ReadFlo(id) => vec![match self.read_flo(&id) {
@@ -286,7 +312,7 @@ impl Messages {
 
     fn msg_routing(
         &mut self,
-        _closest: bool,
+        closest: bool,
         origin: NodeID,
         key: U256,
         msg: MessageClosest,
@@ -294,7 +320,12 @@ impl Messages {
         let fid: FloID = key.into();
         match msg {
             MessageClosest::StoreFlo(flo) => {
-                return self.store_flo(flo);
+                let from = if closest {
+                    StoreFrom::Closest
+                } else {
+                    StoreFrom::Network
+                };
+                return self.store_flo_from(flo, from);
             }
             MessageClosest::ReadFlo(rid, sent) => {
                 return self.read_route(origin, key, rid, sent).0;
@@ -562,6 +593,10 @@ impl Messages {
                         .collect::<Vec<_>>()
                 })
                 .map_or(vec![], |flos| vec![MessageNeighbour::Flos(flos)]),
+            MessageNeighbour::StoreReplica(flo) => {
+                intern.extend(self.store_flo_from(flo, StoreFrom::Replica));
+                vec![]
+            }
             MessageNeighbour::Flos(flo_cuckoos) => {
                 for (flo, cuckoos) in flo_cuckoos {
                     self.in_flight.remove(&(flo.realm_id(), flo.flo_id()));
@@ -651,13 +686,21 @@ impl Messages {
     }
 
     fn store_flo(&mut self, flo: Flo) -> Vec<InternOut> {
-        self.store_flo_from(flo, false)
+        self.store_flo_from(flo, StoreFrom::Network)
     }
 
-    /// Stores `flo`. A `local` Flo, created on this node, is sent to the
-    /// closest node even if this node doesn't keep it.
-    fn store_flo_from(&mut self, flo: Flo, local: bool) -> Vec<InternOut> {
-        let mut res = self.upsert_flo(flo.clone(), local);
+    /// The number of nodes keeping each Flo: the closest node and the
+    /// neighbours it sends a [MessageNeighbour::StoreReplica] to.
+    pub(super) const REPLICAS: usize = 3;
+
+    /// Stores `flo` received `from`. A Flo created here goes through the
+    /// closest node, unless this node is the closest one.
+    fn store_flo_from(&mut self, flo: Flo, from: StoreFrom) -> Vec<InternOut> {
+        let from = match from {
+            StoreFrom::Local if self.is_closest(&flo.flo_id()) => StoreFrom::LocalClosest,
+            _ => from,
+        };
+        let mut res = self.upsert_flo(flo.clone(), from);
         if let Some(parent) = flo.flo_config().cuckoo_parent() {
             res.extend(vec![MessageClosest::StoreCuckooID(flo.global_id())
                 .to_intern_out(*parent.clone())
@@ -669,7 +712,12 @@ impl Messages {
     // Try really hard to store the flo.
     // Either its realm is already known, or it is a new realm.
     // When 'true' is returned, then the flo has been stored.
-    fn upsert_flo(&mut self, flo: Flo, local: bool) -> Vec<InternOut> {
+    fn upsert_flo(&mut self, flo: Flo, from: StoreFrom) -> Vec<InternOut> {
+        let force = matches!(
+            from,
+            StoreFrom::Closest | StoreFrom::LocalClosest | StoreFrom::Replica
+        );
+        let mut replicate = false;
         // log::info!("{}: store_flo", self.config.our_id);
         // log::trace!(
         //     "{} store_flo {}({}/{}) {}",
@@ -696,8 +744,14 @@ impl Messages {
         let mut new_realm = false;
         if let Some(realm) = self.realms.get_mut(&flo.realm_id()) {
             let pending = self.pending_auths.entry(flo.realm_id()).or_default();
-            route = local && realm.accepts(&flo, pending);
-            new_flo = realm.upsert_flo_with(flo.clone(), pending);
+            let valid = realm.accepts(&flo, pending);
+            route = matches!(from, StoreFrom::Local | StoreFrom::LocalClosest) && valid;
+            replicate = matches!(from, StoreFrom::Closest | StoreFrom::LocalClosest) && valid;
+            new_flo = if force {
+                realm.force_flo(flo.clone(), pending)
+            } else {
+                realm.upsert_flo_with(flo.clone(), pending)
+            };
             // A Flo signed through an Auth this node doesn't have yet might
             // verify at the node closest to it.
             let key = (flo.flo_id(), flo.version());
@@ -730,11 +784,21 @@ impl Messages {
             new_realm = self.upsert_unknown_realm(flo.clone());
         }
         let mut ret = vec![];
-        if new_flo || forward || route {
+        // The closest node and its replicas don't route a stored Flo again.
+        if forward || route || (!force && new_flo) {
             ret.push(
                 MessageClosest::StoreFlo(flo.clone())
                     .to_intern_out(flo.flo_id().into())
                     .expect("Storing new DHT"),
+            );
+        }
+        if replicate {
+            ret.extend(
+                self.replica_nodes(&flo.flo_id())
+                    .into_iter()
+                    .filter_map(|node| {
+                        MessageNeighbour::StoreReplica(flo.clone()).to_neighbour(node)
+                    }),
             );
         }
         if new_realm {
@@ -748,6 +812,34 @@ impl Messages {
             ret.push(self.get_stats());
         }
         ret
+    }
+
+    /// True if no neighbour shares more leading bits with `id` than this
+    /// node: the router then has no node to send a Flo with this ID to.
+    fn is_closest(&self, id: &FloID) -> bool {
+        let depth = KNode::get_depth(&self.config.our_id, id);
+        !self
+            .nodes
+            .iter()
+            .any(|node| KNode::get_depth(node, id) > depth)
+    }
+
+    /// The neighbours closest to `id` by XOR distance, which keep a replica
+    /// of a Flo this node is closest to.
+    fn replica_nodes(&self, id: &FloID) -> Vec<NodeID> {
+        self.nodes
+            .iter()
+            .filter(|node| **node != self.config.our_id)
+            .sorted_by_key(|node| {
+                node.as_ref()
+                    .iter()
+                    .zip(id.as_ref().iter())
+                    .map(|(a, b)| a ^ b)
+                    .collect::<Vec<u8>>()
+            })
+            .take(Self::REPLICAS - 1)
+            .cloned()
+            .collect()
     }
 
     /// The maximum number of FloAuths kept per realm until they can be
@@ -1585,6 +1677,129 @@ mod tests {
                 .collect()
         }
 
+        /// A node sharing more leading bits with `key` than `id` does, if
+        /// `closer`, else at most as many.
+        fn node_near(id: &NodeID, key: &FloID, closer: bool) -> NodeID {
+            loop {
+                let n = NodeID::rnd();
+                if (KNode::get_depth(&n, key) > KNode::get_depth(id, key)) == closer {
+                    return n;
+                }
+            }
+        }
+
+        /// The nodes a StoreReplica is sent to.
+        fn replicas(out: &[InternOut]) -> Vec<NodeID> {
+            out.iter()
+                .filter_map(|o| match o {
+                    InternOut::Routing(DHTRouterIn::MessageNeighbour(n, w)) => {
+                        match w.unwrap_yaml(MODULE_NAME) {
+                            Some(MessageNeighbour::StoreReplica(_)) => Some(*n),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                })
+                .sorted()
+                .collect()
+        }
+
+        /// The `n` nodes closest to `key` by XOR distance.
+        fn closest(nodes: &[NodeID], key: &FloID, n: usize) -> Vec<NodeID> {
+            nodes
+                .iter()
+                .sorted_by_key(|id| {
+                    id.as_ref()
+                        .iter()
+                        .zip(key.as_ref().iter())
+                        .map(|(a, b)| a ^ b)
+                        .collect::<Vec<u8>>()
+                })
+                .take(n)
+                .cloned()
+                .sorted()
+                .collect()
+        }
+
+        fn store_wrapper(f: &Flo) -> NetworkWrapper {
+            NetworkWrapper::wrap_yaml(MODULE_NAME, &MessageClosest::StoreFlo(f.clone())).unwrap()
+        }
+
+        #[test]
+        fn closest_node_forces_and_replicates() -> anyhow::Result<()> {
+            let mut seed = 0;
+            let (mut a, fr) = full_node(3, &mut seed)?;
+            let our_id = a.config.our_id;
+            let f = flo_at(&fr, &our_id, 0, &mut seed);
+            let nodes: Vec<NodeID> = (0..5).map(|_| NodeID::rnd()).collect();
+            a.msg_dht_router(DHTRouterOut::NodeList(nodes.clone()));
+            let (origin, key) = (NodeID::rnd(), f.flo_id().into());
+            let out = a.msg_dht_router(DHTRouterOut::MessageClosest(
+                origin,
+                origin,
+                key,
+                store_wrapper(&f),
+            ));
+            assert!(a.read_flo(&f.global_id()).is_some());
+            assert_eq!(closest(&nodes, &f.flo_id(), 2), replicas(&out));
+            assert!(routed_stores(&out).is_empty());
+            Ok(())
+        }
+
+        #[test]
+        fn replica_is_forced() -> anyhow::Result<()> {
+            let mut seed = 0;
+            let (mut a, fr) = full_node(3, &mut seed)?;
+            let our_id = a.config.our_id;
+            let f = flo_at(&fr, &our_id, 0, &mut seed);
+            a.msg_dht_router(DHTRouterOut::NodeList(vec![NodeID::rnd(), NodeID::rnd()]));
+            let out = a.msg_neighbour(NodeID::rnd(), MessageNeighbour::StoreReplica(f.clone()));
+            assert!(a.read_flo(&f.global_id()).is_some());
+            assert!(replicas(&out).is_empty());
+            assert!(routed_stores(&out).is_empty());
+            Ok(())
+        }
+
+        #[test]
+        fn passing_node_not_forced() -> anyhow::Result<()> {
+            let mut seed = 0;
+            let (mut a, fr) = full_node(3, &mut seed)?;
+            let our_id = a.config.our_id;
+            let f = flo_at(&fr, &our_id, 0, &mut seed);
+            a.msg_dht_router(DHTRouterOut::NodeList(vec![NodeID::rnd(), NodeID::rnd()]));
+            let origin = NodeID::rnd();
+            let out = a.msg_dht_router(DHTRouterOut::MessageRouting(
+                origin,
+                origin,
+                NodeID::rnd(),
+                f.flo_id().into(),
+                store_wrapper(&f),
+            ));
+            assert!(a.read_flo(&f.global_id()).is_none());
+            assert!(replicas(&out).is_empty());
+            Ok(())
+        }
+
+        /// The router doesn't send a Flo on if its creator is the closest
+        /// node, so the creator keeps and replicates it.
+        #[test]
+        fn local_store_at_closest_forces() -> anyhow::Result<()> {
+            let mut seed = 0;
+            let (mut a, fr) = full_node(3, &mut seed)?;
+            let our_id = a.config.our_id;
+            let f = flo_at(&fr, &our_id, 0, &mut seed);
+            let nodes: Vec<NodeID> = (0..3)
+                .map(|_| node_near(&our_id, &f.flo_id(), false))
+                .collect();
+            a.msg_dht_router(DHTRouterOut::NodeList(nodes.clone()));
+            let out = a.msg_dht_storage(DHTStorageIn::StoreFlo(f.clone()));
+            assert!(a.read_flo(&f.global_id()).is_some());
+            assert_eq!(closest(&nodes, &f.flo_id(), 2), replicas(&out));
+            // Still routed, in case the router knows a closer node.
+            assert_eq!(vec![f.flo_id()], routed_stores(&out));
+            Ok(())
+        }
+
         /// A node creating a Flo it can't keep still sends it to the
         /// closest node.
         #[test]
@@ -1593,7 +1808,13 @@ mod tests {
             let (mut a, fr) = full_node(3, &mut seed)?;
             let our_id = a.config.our_id;
             let f = flo_at(&fr, &our_id, 0, &mut seed);
+            a.msg_dht_router(DHTRouterOut::NodeList(vec![node_near(
+                &our_id,
+                &f.flo_id(),
+                true,
+            )]));
             let out = a.msg_dht_storage(DHTStorageIn::StoreFlo(f.clone()));
+            assert!(replicas(&out).is_empty());
             assert!(a.read_flo(&f.global_id()).is_none());
             assert_eq!(vec![f.flo_id()], routed_stores(&out));
             Ok(())

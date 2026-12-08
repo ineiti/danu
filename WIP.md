@@ -20,7 +20,6 @@ This file is in place of github issues, as currently I'm mostly developing on my
 
 ### Bugs
 
-- test dht_large fails too often
 - tags can get the same name and then overrides other tags with the same name
 - cli/fledger seems to remove some of the cuckoos when updating a page
 - under some circumstances, the locally stored pages get lost
