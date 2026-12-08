@@ -49,6 +49,10 @@ pub fn as_u256_derive(input: TokenStream) -> TokenStream {
             pub fn len(&self) -> usize {
                 32
             }
+
+            pub fn is_empty(&self) -> bool {
+                false
+            }
         }
 
         impl #name {
