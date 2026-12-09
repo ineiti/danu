@@ -262,7 +262,15 @@ impl<W: Into<wasm_bindgen::JsValue> + 'static> WasmSignal<W> {
     }
 }
 
-#[wasm_bindgen::prelude::wasm_bindgen(module = "@preact/signals-core")]
+// The browser tests use a stand-in, as the test runner cannot resolve npm packages.
+#[cfg_attr(
+    not(test),
+    wasm_bindgen::prelude::wasm_bindgen(module = "@preact/signals-core")
+)]
+#[cfg_attr(
+    test,
+    wasm_bindgen::prelude::wasm_bindgen(module = "/src/signals_test_stub.js")
+)]
 extern "C" {
     #[wasm_bindgen::prelude::wasm_bindgen(js_name = signal)]
     fn js_signal(initial: wasm_bindgen::JsValue) -> wasm_bindgen::JsValue;
