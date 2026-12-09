@@ -53,7 +53,8 @@ npm test                             # TypeScript tests
 wasm-pack test --headless --chrome   # Rust tests in the browser, needs Chrome
 ```
 
-`make wasm_test` in `danu/` runs all of these, plus the `test/dawasm` smoke test.
+`make wasm_test` in `danu/` runs all of these, plus flarch's browser tests and the
+`test/dawasm` smoke test.
 
 ## Building
 

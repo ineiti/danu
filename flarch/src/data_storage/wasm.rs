@@ -380,3 +380,74 @@ impl DataStorage for DataStorageIndexedDB {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tasks::wait_ms;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    fn db_name() -> String {
+        format!("flarch_test_{}", js_sys::Math::random())
+    }
+
+    /// Opens the database again until it holds `expected`, or fails after 2s.
+    async fn assert_stored(name: &str, expected: &[(&str, &str)]) {
+        let mut last = HashMap::new();
+        for _ in 0..40 {
+            let fresh = DataStorageIndexedDB::new(name).await.unwrap();
+            last = fresh.cache.lock().unwrap().clone();
+            let want: HashMap<String, String> = expected
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            if last == want {
+                return;
+            }
+            wait_ms(50).await;
+        }
+        panic!("IndexedDB holds {last:?}, expected {expected:?}");
+    }
+
+    #[wasm_bindgen_test]
+    async fn sets_and_removes_reach_indexeddb() {
+        let name = db_name();
+        let mut storage = DataStorageIndexedDB::new(&name).await.unwrap();
+        storage.set("a", "1").unwrap();
+        storage.set("b", "2").unwrap();
+        storage.set("c", "3").unwrap();
+        storage.remove("b").unwrap();
+        assert_eq!(storage.get("a").unwrap(), "1");
+        assert_eq!(storage.get("b").unwrap(), "");
+
+        assert_stored(&name, &[("a", "1"), ("c", "3")]).await;
+    }
+
+    #[wasm_bindgen_test]
+    async fn the_last_write_to_a_key_wins() {
+        let name = db_name();
+        let mut storage = DataStorageIndexedDB::new(&name).await.unwrap();
+        for i in 0..20 {
+            storage.set("key", &i.to_string()).unwrap();
+        }
+        // Writes arriving while a drain is running are picked up by it.
+        wait_ms(10).await;
+        for i in 20..40 {
+            storage.set("key", &i.to_string()).unwrap();
+        }
+
+        assert_stored(&name, &[("key", "39")]).await;
+    }
+
+    #[wasm_bindgen_test]
+    async fn async_set_is_written_when_it_returns() {
+        let name = db_name();
+        let storage = DataStorageIndexedDB::new(&name).await.unwrap();
+        storage.async_set("k".into(), "v".into()).await.unwrap();
+
+        let fresh = DataStorageIndexedDB::new(&name).await.unwrap();
+        assert_eq!(fresh.get("k").unwrap(), "v");
+    }
+}

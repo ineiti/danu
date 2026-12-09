@@ -28,9 +28,13 @@ cargo_test:
 	  ( cd $$c && cargo test ) || exit 1; \
 	done
 
-# The wasm packages: the danu npm package with its TypeScript and browser tests,
-# and the dawasm smoke test. The browser tests need Chrome.
-wasm_test: package_test dawasm_test
+# The wasm packages: flarch's browser tests, the danu npm package with its
+# TypeScript and browser tests, and the dawasm smoke test. The browser tests
+# need Chrome.
+wasm_test: flarch_test package_test dawasm_test
+
+flarch_test:
+	cd flarch && wasm-pack test --headless --chrome
 
 package_test:
 	cd package && npm ci && make build && npm test
