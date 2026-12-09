@@ -3,7 +3,6 @@ use flarch::{
     tasks::wait_ms,
     web_rtc::connection::ConnectionConfig,
 };
-use flmodules::network::network_broker_start;
 use flnode::node::Node;
 use wasm_bindgen::prelude::*;
 
@@ -23,39 +22,33 @@ pub async fn main() {
 
     log::info!("Starting app with version {}", VERSION_STRING);
 
-    runit()
-        .await
-        .err()
-        .map(|e| log::error!("While running main: {e:?}"));
+    if let Err(e) = runit().await {
+        log::error!("While running main: {e:?}");
+    }
 }
 
 async fn runit() -> anyhow::Result<()> {
     let storage = DataStorageNode::new("fledger".into());
-    let node_config = Node::get_config(storage.clone())?;
-
-    log::info!("Starting app with version {}", VERSION_STRING);
+    let node_config = Node::get_config(storage.clone_box())?;
 
     log::debug!("Connecting to websocket at {URL}");
-    let network =
-        network_broker_start(node_config.clone(), ConnectionConfig::from_signal(URL)).await?;
-
-    let mut node = Node::start(Box::new(storage), node_config, network).await?;
+    let node = Node::start_network(
+        Box::new(storage),
+        node_config,
+        ConnectionConfig::from_signal(URL),
+    )
+    .await?;
     let nc = &node.node_config.info;
-    log::info!("Starting node {}: {:?}", nc.get_id(), nc.name);
+    log::info!("Started node {}: {:?}", nc.get_id(), nc.name);
 
-    log::info!("Started successfully");
     let mut i: i32 = 0;
     loop {
         i += 1;
-        node.process()
-            .await
-            .err()
-            .map(|e| log::warn!("Couldn't process node: {e:?}"));
-
         if i % 3 == 2 {
             log::info!("Nodes are: {:?}", node.nodes_online()?);
-            let ping = node.ping.as_ref().unwrap().storage.clone();
-            log::info!("Nodes countdowns are: {:?}", ping.stats);
+            if let Some(dr) = node.dht_router.as_ref() {
+                log::info!("DHT router stats are: {:?}", *dr.stats.borrow());
+            }
             log::debug!(
                 "Chat messages are: {:?}",
                 node.gossip.as_ref().unwrap().chat_events()

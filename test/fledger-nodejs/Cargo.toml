@@ -18,9 +18,9 @@ local = []
 
 [dependencies]
 flarch = {path="../../flarch", features = ["node"], version = "0.10"}
-flmodules = {path="../../flmodules", version = "0.10"}
 flnode = {path = "../../flnode", version = "0.10"}
 
+anyhow = "1"
 log = "0.4"
 wasm-bindgen = { version = "0.2", features = ["serde-serialize"] }
 wasm-bindgen-futures = "0.4"
