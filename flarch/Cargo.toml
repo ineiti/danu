@@ -20,7 +20,7 @@ anyhow = {version = "1", features = ["backtrace"]}
 btparse = "0.2"
 bytes = "1.12"
 chrono = "0.4"
-enum-display = "0.1"
+enum-display = "0.2"
 env_logger = "0.11"
 futures = "0.3"
 log = "0.4"
@@ -41,7 +41,7 @@ sha2 = "0.10"
 # For libc
 [target.'cfg(target_family="unix")'.dependencies]
 webrtc = { version = "0.12" }
-tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 
 # For wasm
 [target.'cfg(target_family="wasm")'.dependencies]

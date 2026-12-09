@@ -20,7 +20,7 @@ dawasm = { path = "../dawasm", version = "0.10" }
 
 anyhow = {version = "1", features = ["backtrace"]}
 async-recursion = "1"
-base64 = "0.22"
+base64 = "0.23"
 bytes = { version = "1", features = ["serde"] }
 aes-gcm = "0.10"
 argon2 = "0.5"
