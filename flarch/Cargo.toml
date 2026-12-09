@@ -18,7 +18,7 @@ flmacro = { version = "0.10", path = "../flmacro" }
 
 anyhow = {version = "1", features = ["backtrace"]}
 btparse = "0.2"
-bytes = "1.9"
+bytes = "1.12"
 chrono = "0.4"
 enum-display = "0.1"
 env_logger = "0.11"
