@@ -23,7 +23,11 @@
     "cargo-workspaces": "latest",
     "typescript":       "latest",
     "cargo-machete":    "latest",
-    "chromedriver":     "latest"
+    "chromedriver":     "latest",
+    "chromium": {
+      "version":   "latest",
+      "platforms": ["x86_64-linux", "aarch64-linux"]
+    }
   },
   "shell": {
     "init_hook": [

@@ -105,6 +105,42 @@
         }
       }
     },
+    "chromium@latest": {
+      "last_modified": "2026-12-08T14:15:20Z",
+      "resolved": "github:NixOS/nixpkgs/9215894a320ddc5c43b6bae70a5aee66b7fe061a#chromium",
+      "source": "devbox-search",
+      "version": "158.0.8127.107",
+      "systems": {
+        "aarch64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/6acklng8zf37yspph7zzhhlw7lnrdixh-chromium-158.0.8127.107",
+              "default": true
+            },
+            {
+              "name": "sandbox",
+              "path": "/nix/store/vshfv19a6r0kfqyrin1mp6ccsv0j60g6-chromium-158.0.8127.107-sandbox"
+            }
+          ],
+          "store_path": "/nix/store/6acklng8zf37yspph7zzhhlw7lnrdixh-chromium-158.0.8127.107"
+        },
+        "x86_64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/y749krcd98hyzp0lj4gbnm3yjrvd6a8g-chromium-158.0.8127.107",
+              "default": true
+            },
+            {
+              "name": "sandbox",
+              "path": "/nix/store/26iy25mzhfv5kwxsyw09whrvgwmxim9z-chromium-158.0.8127.107-sandbox"
+            }
+          ],
+          "store_path": "/nix/store/y749krcd98hyzp0lj4gbnm3yjrvd6a8g-chromium-158.0.8127.107"
+        }
+      }
+    },
     "darwin.apple_sdk.frameworks.CoreServices": {
       "resolved": "github:NixOS/nixpkgs/75a52265bda7fd25e06e3a67dee3f0354e73243c#darwin.apple_sdk.frameworks.CoreServices",
       "source": "nixpkg",
