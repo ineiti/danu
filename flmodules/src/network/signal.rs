@@ -266,11 +266,7 @@ impl SignalServer {
     fn ws_list_ids(&mut self, id: usize) -> Vec<SignalOut> {
         let mut rng = StdRng::seed_from_u64(id as u64);
         let max_size = self.config.max_list_len.unwrap_or(self.info.len());
-        let list = self
-            .info
-            .values()
-            .cloned()
-            .choose_multiple(&mut rng, max_size);
+        let list = self.info.values().cloned().sample(&mut rng, max_size);
 
         self.send_msg_node(id, WSSignalMessageToNode::ListIDsReply(list))
     }

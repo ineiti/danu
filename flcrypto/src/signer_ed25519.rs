@@ -1,7 +1,7 @@
 use base64::prelude::*;
 use bytes::Bytes;
-use ed25519_dalek::ed25519::signature::SignerMut;
-use rand::rngs::OsRng;
+use ed25519_dalek::Signer as _;
+use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::signer::{SignerTrait, VerifierTrait};
@@ -15,7 +15,7 @@ pub struct SignerEd25519 {
 
 impl SignerTrait for SignerEd25519 {
     fn sign(&self, msg: &Bytes) -> anyhow::Result<Signature> {
-        Ok(self.keypair.clone().sign(msg).to_bytes().to_vec().into())
+        Ok(self.keypair.sign(msg).to_bytes().to_vec().into())
     }
 
     fn verifier(&self) -> Verifier {
@@ -33,7 +33,7 @@ impl SignerEd25519 {
     #[allow(clippy::new_ret_no_self)]
     pub fn new() -> Signer {
         Signer::Ed25519(Self {
-            keypair: ed25519_dalek::SigningKey::generate(&mut OsRng),
+            keypair: ed25519_dalek::SigningKey::generate(&mut UnwrapErr(SysRng)),
         })
     }
 }

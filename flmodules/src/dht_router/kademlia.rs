@@ -561,7 +561,7 @@ mod tests {
         nodeids::{NodeIDs, U256},
         start_logging_filter_level,
     };
-    use rand::seq::SliceRandom;
+    use rand::seq::{IndexedRandom, SliceRandom};
 
     use super::*;
 
@@ -875,7 +875,7 @@ mod tests {
 
     fn reach_one(node_nbr: usize, node_visible: usize, max_hops: usize, k: usize) -> usize {
         let nodes: Vec<NodeID> = (0..node_nbr).map(|_| NodeID::rnd()).collect();
-        let rng = &mut rand::thread_rng();
+        let rng = &mut rand::rng();
         let kademlias: Vec<Kademlia> = nodes
             .iter()
             .map(|root| {

@@ -19,7 +19,7 @@ flcrypto = { path = "../flcrypto", version = "0.10" }
 flmacro = { path = "../flmacro", version = "0.10" }
 dawasm = { path = "../dawasm", version = "0.10" }
 
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 anyhow = { version = "1", features = ["backtrace"] }
 async-recursion = "1"
 bimap = "0.6"
@@ -31,8 +31,8 @@ serde_derive = "1"
 serde_yaml = "0.8"
 # serde_wtih version 2 doesn't work with old configs
 serde_with = { version = "3", features = ["hex", "json", "base64"] }
-sha2 = "0.10"
-rand = "0.8"
+sha2 = "0.11"
+rand = "0.10"
 rmp-serde = "1"
 thiserror = "2"
 log = "0.4"
@@ -54,8 +54,15 @@ reqwest = { version = "0.12", features = [
 js-sys = "*"
 wasm-bindgen = { version = "0.2", features = ["serde-serialize"] }
 serde-wasm-bindgen = { version = "0.6" }
+# Not used directly: `names` still uses rand 0.8, whose getrandom 0.2 needs
+# the `js` feature on wasm.
+getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
 
 [dev-dependencies]
 flmodules = { path = ".", features = ["testing"] }
 flcrypto = { path = "../flcrypto", features = ["testing"] }
 env_logger = "0.11"
+
+# getrandom_02 only enables a feature.
+[package.metadata.cargo-machete]
+ignored = ["getrandom_02"]

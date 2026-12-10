@@ -1,0 +1,21 @@
+---
+signer_yaml: "---\nEd25519:\n  keypair:\n    - 219\n    - 36\n    - 9\n    - 199\n    - 188\n    - 234\n    - 1\n    - 100\n    - 48\n    - 242\n    - 130\n    - 118\n    - 26\n    - 229\n    - 241\n    - 33\n    - 100\n    - 121\n    - 99\n    - 243\n    - 80\n    - 183\n    - 53\n    - 200\n    - 166\n    - 119\n    - 238\n    - 111\n    - 19\n    - 208\n    - 93\n    - 96\n"
+signer_rmp: gadFZDI1NTE5kcQg2yQJx7zqAWQw8oJ2GuXxIWR5Y/NQtzXIpnfubxPQXWA=
+verifier_yaml: "---\nEd25519:\n  verifier: gJvcIHUWqQKZl0luHYrvxwJVroFvxRGYGK11d2wWrnM=\n"
+verifier_rmp: gadFZDI1NTE5kdksZ0p2Y0lIVVdxUUtabDBsdUhZcnZ4d0pWcm9GdnhSR1lHSzExZDJ3V3JuTT0=
+verifier_id: b23676ea10722cc4
+signature: 8h6gR20IjMDmcslOgUYB2+yDwK7ysRwiTmGBybRMPBvVrTAjfICbbsmWThD0tmkwbC/ca2xfOrXx11HT7deRBQ==
+decryptor_yaml: "---\nX25519: iIvS8x6+mXX645PKzl6UgkMhsfpHwepATw+4LwzjMCw=\n"
+decryptor_rmp: gaZYMjU1MTnZLGlJdlM4eDYrbVhYNjQ1UEt6bDZVZ2tNaHNmcEh3ZXBBVHcrNEx3empNQ3c9
+encryptor_yaml: "---\nX25519: GCF6fNeppoZSrFjsP+t5ls0FIrfzU1LQ1qIcMk3e7Es=\n"
+encryptor_id: 6ee61ad3190277ed
+ciphertext: rdAfhDi67zfK4xmzvUkitmOJLPF5NW1Ihg3FPDdqKjUeoetjlwZs2qWSi/4CU9Pueggs+CmdFkpbW26iiOPwMlKAHh2CIlQFhgij66U84Po7qVma5qk=
+argon_salt: AATfnY5JsWY3eC79LP0IVHsHpfDN0yBxrn6Xl8wOkJs=
+argon_params:
+  m_cost: 19456
+  t_cost: 2
+  p_cost: 1
+argon_id: 7e1365d26aba4dc3
+argon_encryptor_yaml: "---\nArgon:\n  salt: AATfnY5JsWY3eC79LP0IVHsHpfDN0yBxrn6Xl8wOkJs=\n  argon_params:\n    m_cost: 19456\n    t_cost: 2\n    p_cost: 1\n  public: QaCaWnMowOD0GKD/VytwnnjeSiOcVvFBEdLJcDWRPjM=\n"
+argon_ciphertext: xffIP7xAUrKl/XC1C5tjMAr2ZtV2w6FzL/x+3OmEeixl+S/nvzZKk0S2q/9MUeOZqbqRKQuJviLtR8ovz9NAgEzSlmuc+zbM6AXZRHmBoujxsdWhkow=
+slots_rmp: gtlANmVlNjFhZDMxOTAyNzdlZDc2NWNmZWMxZjdkYWYxNmY3M2RlM2EwZWZhZjZlZmY2MDNlZTJmY2ExYzhmMmU1YpLEVrZo8aQkJM/pci9gqBnBbHe/yxBVh8oy4DG9PnJ099oPNkfa4pwy9EIlPwSmYA8Tfc7QoE1i5HWRxpTABxWj5i4mUtKIn3UxWG9/PVK3GKWNUhSgsdXOwNlAN2UxMzY1ZDI2YWJhNGRjM2M1ZDc5MDVkMjczMzlmMjU4MzY0NGUwNzlmNWQ1YmNiYWY4MTI1ODQ0ZmNiNzgzZZLEVvny9kNnwiqQU1w7Ln2so9MQVUDC/ysgCtw8PtdyWER0H2nVlHjllRawepL4ZVWK8Y6v0fGUyFiPX8DgWhOSyGlv9nVVkz4024OukY/i94fWAOIOoeQwkpPNTAACAdwAIAAEzN/MncyOScyxZjd4Lsz9LMz9CFR7B8ylzPDMzczTIHHMrn7Ml8yXzMwOzJDMmw==

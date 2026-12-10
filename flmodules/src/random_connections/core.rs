@@ -1,7 +1,7 @@
 use std::cmp::{max, min};
 
 use itertools::Itertools;
-use rand::prelude::SliceRandom;
+use rand::seq::IndexedRandom;
 use serde::{Deserialize, Serialize};
 
 use crate::nodeconfig::NodeInfo;
@@ -88,13 +88,7 @@ impl RandomStats {
         unused.remove_existing(&self.connected.get_nodes());
         unused.remove_existing(&self.connecting.get_nodes());
         nodes = min(nodes, unused.0.len());
-        let connecting = NodeIDs(
-            unused
-                .0
-                .choose_multiple(&mut rand::thread_rng(), nodes)
-                .cloned()
-                .collect(),
-        );
+        let connecting = NodeIDs(unused.0.sample(&mut rand::rng(), nodes).cloned().collect());
         self.connecting(connecting.clone());
         connecting
     }

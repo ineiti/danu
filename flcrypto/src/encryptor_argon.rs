@@ -1,8 +1,7 @@
 use argon2::{Argon2, Params, Version};
 use base64::prelude::*;
 use bytes::Bytes;
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::{rand_core::UnwrapErr, rngs::SysRng, Rng};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -97,7 +96,7 @@ impl DecryptorArgon {
         argon_params: Argon2KdfParams,
     ) -> anyhow::Result<(Decryptor, [u8; 32])> {
         let mut salt = [0u8; 32];
-        OsRng.fill_bytes(&mut salt);
+        UnwrapErr(SysRng).fill_bytes(&mut salt);
         let dec = Self::from_password(password, salt, argon_params)?;
         Ok((dec, salt))
     }
@@ -295,7 +294,7 @@ mod tests {
     fn argon_deterministic() -> anyhow::Result<()> {
         let params = Argon2KdfParams::testing();
         let mut salt = [0u8; 32];
-        OsRng.fill_bytes(&mut salt);
+        UnwrapErr(SysRng).fill_bytes(&mut salt);
 
         let dec1 = DecryptorArgon::from_password("mypass", salt, params.clone())?;
         let dec2 = DecryptorArgon::from_password("mypass", salt, params)?;
@@ -307,7 +306,7 @@ mod tests {
     fn argon_wrong_password_different_id() -> anyhow::Result<()> {
         let params = Argon2KdfParams::testing();
         let mut salt = [0u8; 32];
-        OsRng.fill_bytes(&mut salt);
+        UnwrapErr(SysRng).fill_bytes(&mut salt);
 
         let dec1 = DecryptorArgon::from_password("correct", salt, params.clone())?;
         let dec2 = DecryptorArgon::from_password("wrong", salt, params)?;

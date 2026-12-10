@@ -163,7 +163,7 @@ impl TabID {
     pub fn new() -> Self {
         let timestamp_secs = (js_sys::Date::now() / 1000.0) as u64;
         let mut buf = [0u8; 4];
-        getrandom::getrandom(&mut buf).expect("getrandom failed");
+        getrandom::fill(&mut buf).expect("getrandom failed");
         let random_component = u32::from_le_bytes(buf);
         Self {
             timestamp_secs,

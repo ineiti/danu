@@ -1,11 +1,11 @@
 use aes_gcm::{
-    aead::{Aead, AeadCore, KeyInit, OsRng as AesOsRng},
+    aead::{Aead, KeyInit},
     Aes256Gcm, Key, Nonce,
 };
 use base64::prelude::*;
 use bytes::Bytes;
 use hkdf::Hkdf;
-use rand::rngs::OsRng;
+use rand::{rand_core::UnwrapErr, rngs::SysRng, Rng};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::Sha256;
 use x25519_dalek::{EphemeralSecret, PublicKey, StaticSecret};
@@ -31,7 +31,7 @@ impl PartialEq for DecryptorX25519 {
 impl DecryptorX25519 {
     #[allow(clippy::new_ret_no_self)]
     pub fn new() -> Decryptor {
-        let secret = StaticSecret::random_from_rng(OsRng);
+        let secret = StaticSecret::random_from_rng(&mut UnwrapErr(SysRng));
         let public = PublicKey::from(&secret);
         Decryptor::X25519(Self { secret, public })
     }
@@ -138,13 +138,15 @@ impl<'de> Deserialize<'de> for EncryptorX25519 {
 /// Encrypt `plaintext` to an X25519 public key.
 /// Ciphertext format: [ephemeral_pubkey (32) | nonce (12) | aes_gcm_ciphertext]
 pub(crate) fn x25519_encrypt(public: &PublicKey, plaintext: &[u8]) -> anyhow::Result<Bytes> {
-    let ephemeral_secret = EphemeralSecret::random_from_rng(OsRng);
+    let ephemeral_secret = EphemeralSecret::random_from_rng(&mut UnwrapErr(SysRng));
     let ephemeral_pubkey = PublicKey::from(&ephemeral_secret);
     let shared_secret = ephemeral_secret.diffie_hellman(public);
 
     let aes_key = derive_aes_key(shared_secret.as_bytes());
     let cipher = Aes256Gcm::new(&aes_key);
-    let nonce = Aes256Gcm::generate_nonce(&mut AesOsRng);
+    let mut nonce_bytes = [0u8; 12];
+    UnwrapErr(SysRng).fill_bytes(&mut nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
 
     let enc_data = cipher
         .encrypt(&nonce, plaintext)

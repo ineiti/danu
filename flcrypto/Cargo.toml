@@ -22,25 +22,25 @@ anyhow = {version = "1", features = ["backtrace"]}
 async-recursion = "1"
 base64 = "0.23"
 bytes = { version = "1", features = ["serde"] }
-aes-gcm = "0.10"
-argon2 = "0.5"
-ed25519-dalek = { version="2", features = ["serde", "rand_core"] }
+aes-gcm = "0.11"
+argon2 = "0.6"
+ed25519-dalek = { version="3", features = ["serde", "rand_core"] }
 enum_dispatch = "0.3"
-hkdf = "0.12"
-x25519-dalek = { version = "2", features = ["serde", "static_secrets"] }
+hkdf = "0.13"
+x25519-dalek = { version = "3", features = ["serde", "static_secrets"] }
 # pqcrypto-mldsa = { version = "0.1", features = ["serialization"] }
 # pqcrypto-traits = { version = "0.3.5" }
-rand = "0.8"
+rand = "0.10"
 rmp-serde = "1"
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.8"
-sha2 = "0.10"
+sha2 = "0.11"
 thiserror = "2"
 
 [target.'cfg(target_family="wasm")'.dependencies]
 wasm-bindgen = "*"
 js-sys = "*"
-getrandom = {version = "0.2", features = ["js"]}
+getrandom = { version = "0.4", features = ["wasm_js"] }
 serde-wasm-bindgen = "*"
 
 [dev-dependencies]

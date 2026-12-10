@@ -1,5 +1,5 @@
 use aes_gcm::{
-    aead::{Aead, AeadCore, KeyInit, OsRng as AesOsRng},
+    aead::{Aead, KeyInit},
     Aes256Gcm, Key, Nonce,
 };
 use bytes::Bytes;
@@ -7,8 +7,7 @@ use flcrypto::{
     encryptor::{Decryptor, DecryptorTrait, Encryptor, EncryptorError, EncryptorSlots},
     signer::Signer,
 };
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::{rand_core::UnwrapErr, rngs::SysRng, Rng};
 use serde::{Deserialize, Serialize};
 
 use flcrypto::access::{Condition, ConditionLink};
@@ -138,9 +137,12 @@ impl FloEncrypted {
 /// Encrypt `plaintext` with AES256-GCM.
 /// Returns `[nonce (12) | aes_gcm_ciphertext]`.
 fn aes_encrypt(sym_key: &[u8], plaintext: &[u8]) -> anyhow::Result<Bytes> {
-    let key = Key::<Aes256Gcm>::from_slice(sym_key);
-    let cipher = Aes256Gcm::new(key);
-    let nonce = Aes256Gcm::generate_nonce(&mut AesOsRng);
+    let key = Key::<Aes256Gcm>::try_from(sym_key)
+        .map_err(|_| anyhow::anyhow!("Invalid key length: {}", sym_key.len()))?;
+    let cipher = Aes256Gcm::new(&key);
+    let mut nonce_bytes = [0u8; 12];
+    UnwrapErr(SysRng).fill_bytes(&mut nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
     let enc_data = cipher
         .encrypt(&nonce, plaintext)
         .map_err(|e| anyhow::anyhow!("Encryption failed: {e}"))?;
@@ -159,8 +161,9 @@ fn aes_decrypt(sym_key: &[u8], ciphertext: &[u8]) -> anyhow::Result<Bytes> {
         .try_into()
         .map_err(|_| anyhow::anyhow!("Invalid nonce"))?;
     let enc_data = &ciphertext[12..];
-    let key = Key::<Aes256Gcm>::from_slice(sym_key);
-    let cipher = Aes256Gcm::new(key);
+    let key = Key::<Aes256Gcm>::try_from(sym_key)
+        .map_err(|_| anyhow::anyhow!("Invalid key length: {}", sym_key.len()))?;
+    let cipher = Aes256Gcm::new(&key);
     let nonce = Nonce::from(nonce_bytes);
     cipher
         .decrypt(&nonce, enc_data)
@@ -170,7 +173,7 @@ fn aes_decrypt(sym_key: &[u8], ciphertext: &[u8]) -> anyhow::Result<Bytes> {
 
 fn gen_sym_key() -> [u8; 32] {
     let mut key = [0u8; 32];
-    OsRng.fill_bytes(&mut key);
+    UnwrapErr(SysRng).fill_bytes(&mut key);
     key
 }
 

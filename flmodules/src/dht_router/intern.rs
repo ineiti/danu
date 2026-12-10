@@ -5,7 +5,7 @@ use flarch::{
     nodeids::{NodeID, U256},
     platform_async_trait,
 };
-use rand::seq::SliceRandom;
+use rand::seq::IndexedRandom;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -335,7 +335,7 @@ impl Intern {
             vec![]
         } else {
             next_hops
-                .choose(&mut rand::thread_rng())
+                .choose(&mut rand::rng())
                 .map(|next_hop| {
                     vec![ModuleMessage::Direct(orig, dst, msg).wrapper_network(*next_hop)]
                 })

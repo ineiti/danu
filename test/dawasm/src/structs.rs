@@ -31,7 +31,7 @@ impl ShardID {
 
 fn rand_hex() -> String {
     let mut buf = [0u8; 16];
-    getrandom::getrandom(&mut buf).expect("getrandom");
+    getrandom::fill(&mut buf).expect("getrandom");
     buf.iter().map(|b| format!("{b:02x}")).collect()
 }
 
