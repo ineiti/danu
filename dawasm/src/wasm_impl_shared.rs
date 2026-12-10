@@ -7,6 +7,16 @@ use crate::wasm_common::{
     unwrap_option, unwrap_result, unwrap_wasm_readable_stream, unwrap_wasm_signal,
 };
 
+/// True if the method takes `&mut self` or `mut self`.
+fn receiver_is_mut(sig: &syn::Signature) -> bool {
+    sig.inputs.iter().any(|arg| match arg {
+        FnArg::Receiver(r) => {
+            r.mutability.is_some() || matches!(r.kind, syn::ReceiverKind::Reference(_, _, Some(_)))
+        }
+        _ => false,
+    })
+}
+
 /// Build a path expression for `WasmXxx`, optionally prefixed by a module path.
 fn wrapper_path(prefix: &Option<syn::Path>, ident: &syn::Ident) -> TokenStream {
     match prefix {
@@ -84,13 +94,7 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
                 .inputs
                 .iter()
                 .all(|arg| !matches!(arg, FnArg::Receiver(_)));
-            let has_mut_self = method.sig.inputs.iter().any(|arg| {
-                if let FnArg::Receiver(r) = arg {
-                    r.mutability.is_some()
-                } else {
-                    false
-                }
-            });
+            let has_mut_self = receiver_is_mut(&method.sig);
 
             // Check if return type is Self/TypeName
             let returns_self = match &method.sig.output {
@@ -475,5 +479,37 @@ pub fn expand_impl(item: ItemImpl, wrapper_path_prefix: Option<syn::Path>) -> To
         #item
 
         #wasm_block
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use syn::parse_quote;
+
+    fn sig(item: syn::ImplItemFn) -> syn::Signature {
+        item.sig
+    }
+
+    #[test]
+    fn receiver_mutability() {
+        assert!(!receiver_is_mut(&sig(parse_quote!(
+            fn a(&self) {}
+        ))));
+        assert!(receiver_is_mut(&sig(parse_quote!(
+            fn a(&mut self) {}
+        ))));
+        assert!(receiver_is_mut(&sig(parse_quote!(
+            fn a(&'a mut self) {}
+        ))));
+        assert!(receiver_is_mut(&sig(parse_quote!(
+            fn a(mut self) {}
+        ))));
+        assert!(!receiver_is_mut(&sig(parse_quote!(
+            fn a(self) {}
+        ))));
+        assert!(!receiver_is_mut(&sig(parse_quote!(
+            fn a(x: u32) {}
+        ))));
     }
 }
