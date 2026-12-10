@@ -40,7 +40,7 @@ sha2 = "0.11"
 
 # For libc
 [target.'cfg(target_family="unix")'.dependencies]
-webrtc = { version = "0.12" }
+webrtc = { version = "0.17" }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 
 # For wasm
