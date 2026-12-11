@@ -15,6 +15,9 @@ use flmodules::{
 
 const URL: &str = "ws://127.0.0.1:8765";
 const MODULE_NAME: &str = "LIBC_WASM";
+const HELLO: &str = "Hello from Rust wasm";
+const REPLY: &str = "Reply from libc";
+const ACK: &str = "Got reply";
 
 async fn run_app() -> anyhow::Result<()> {
     log::info!("Starting app");
@@ -39,8 +42,18 @@ async fn run_app() -> anyhow::Result<()> {
             match msg {
                 NetworkOut::MessageFromNode(id, msg_net) => {
                     log::info!("Got node message: {} / {:?}", id, msg_net);
-                    net.remove_subsystem(tap_indx).await?;
-                    return Ok(());
+                    if msg_net.unwrap_yaml::<String>(MODULE_NAME).as_deref() == Some(REPLY) {
+                        net.emit_msg_in_dest(
+                            Destination::NoTap,
+                            NetworkIn::MessageToNode(
+                                id,
+                                NetworkWrapper::wrap_yaml(MODULE_NAME, &ACK.to_string())
+                                    .expect("Creating NetworkWrapper"),
+                            ),
+                        )?;
+                        net.remove_subsystem(tap_indx).await?;
+                        return Ok(());
+                    }
                 }
                 NetworkOut::NodeListFromWS(list) => {
                     let other: Vec<NodeInfo> = list
@@ -56,7 +69,7 @@ async fn run_app() -> anyhow::Result<()> {
                                 other.first().unwrap().get_id(),
                                 NetworkWrapper::wrap_yaml(
                                     MODULE_NAME,
-                                    &"Hello from Rust wasm".to_string(),
+                                    &HELLO.to_string(),
                                 )
                                 .expect("Creating NetworkWrapper"),
                             ),

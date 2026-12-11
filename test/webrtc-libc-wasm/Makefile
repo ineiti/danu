@@ -21,11 +21,11 @@ build:
 kill:
 	$(call PKILL,node ../run/main.js)
 	$(call PKILL,cargo run)
-	$(call PKILL,target/debug/webrtc-test-libc)
+	$(call PKILL,debug/test-webrtc-libc)
 
-test:
-	$(MAKE) build
-	(sleep 5 ; $(MAKE) wasm) &
-	$(MAKE) libc
-	sleep 5
-	$(MAKE) kill
+# Exits with libc's result: 0 only if the wasm node acknowledged libc's reply.
+test: kill build
+	(sleep 5 ; $(MAKE) wasm) & \
+	$(MAKE) libc; res=$$?; \
+	$(MAKE) kill; \
+	exit $$res

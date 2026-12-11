@@ -16,9 +16,15 @@ use flmodules::{nodeconfig::NodeConfig, router::messages::NetworkWrapper};
 const URL: &str = "ws://127.0.0.1:8765";
 const MODULE_NAME: &str = "LIBC_WASM";
 
+const HELLO: &str = "Hello from Rust wasm";
+const REPLY: &str = "Reply from libc";
+const ACK: &str = "Got reply";
+
+/// Runs the libc side of the interop test: replies to the wasm node's hello and
+/// returns once the wasm node acknowledges the reply. Fails after 60 seconds.
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    start_logging_filter(vec!["fl"]);
+    start_logging_filter(vec!["fl", "test_webrtc_libc"]);
 
     log::info!("Starting signalling server");
     start_signal_server().await;
@@ -27,20 +33,27 @@ async fn main() -> anyhow::Result<()> {
     log::info!("Starting node: {} / {}", nc.info.name, nc.info.get_id());
 
     let (mut tap, _) = broker.get_tap_out().await.expect("Failed to get tap");
-    let mut msgs_rcv = 0;
 
-    loop {
-        let msg = tap.recv().await.expect("expected message");
-        if let NetworkOut::MessageFromNode(id, msg_net) = msg {
-            log::info!("Got message from other node: {:?}", msg_net);
-            if msgs_rcv == 0 {
-                msgs_rcv += 1;
-                send(&mut broker, id, "Reply from libc").await;
-            } else {
-                return Ok(());
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        loop {
+            let msg = tap.recv().await.expect("expected message");
+            if let NetworkOut::MessageFromNode(id, msg_net) = msg {
+                match msg_net.unwrap_yaml::<String>(MODULE_NAME).as_deref() {
+                    Some(HELLO) => {
+                        log::info!("Got hello from wasm node, replying");
+                        send(&mut broker, id, REPLY).await;
+                    }
+                    Some(ACK) => {
+                        log::info!("Wasm node got the reply - test passed");
+                        return;
+                    }
+                    _ => log::warn!("Unexpected message: {msg_net:?}"),
+                }
             }
         }
-    }
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("Timeout: wasm node didn't acknowledge the reply"))
 }
 
 async fn start_signal_server() {
