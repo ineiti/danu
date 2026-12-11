@@ -1171,7 +1171,6 @@ dependencies = [
  "log",
  "thiserror 2.0.21",
  "tokio",
- "webrtc-util",
 ]
 
 [[package]]
