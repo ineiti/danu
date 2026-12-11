@@ -19,7 +19,7 @@
     "openssh":          "latest",
     "trunk":            "latest",
     "wasm-pack":        "latest",
-    "nodejs":           "18",
+    "nodejs":           "22",
     "cargo-workspaces": "latest",
     "typescript":       "latest",
     "cargo-machete":    "latest",
