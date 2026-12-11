@@ -74,9 +74,11 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - only depends on BrokerDHTStorage and can be cloned
 - dependencies
   - upgraded to the latest versions, among them rand 0.10, getrandom 0.4,
-    ed25519-dalek / x25519-dalek 3, aes-gcm 0.11, argon2 0.6, syn 3 and webrtc 0.17;
+    ed25519-dalek / x25519-dalek 3, aes-gcm 0.11, argon2 0.6, syn 3 and webrtc 0.21;
     held back: serde_yaml 0.8 (stored format), reqwest 0.12 (TLS provider),
-    webrtc 0.20+ (API rewrite), yew 0.20 (ybc)
+    yew 0.20 (ybc)
+  - flarch: libc WebRTC ported to the webrtc 0.20+ API (event handler per peer
+    connection, polled data channel), with a libc↔libc connect/send/reset test
   - flcrypto test checks that keys, signatures and ciphertexts stored with
     the previous crates still load, verify and decrypt
 

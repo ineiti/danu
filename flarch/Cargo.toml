@@ -40,7 +40,9 @@ sha2 = "0.11"
 
 # For libc
 [target.'cfg(target_family="unix")'.dependencies]
-webrtc = { version = "0.17" }
+webrtc = { version = "0.21" }
+# Only for rtc::ice::mdns::MulticastDnsMode, which webrtc does not re-export
+rtc = { version = "0.21", default-features = false }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 
 # For wasm

@@ -1,33 +1,24 @@
 use std::sync::{
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, Ordering},
     Arc,
 };
 
 use async_trait::async_trait;
 use futures::lock::Mutex;
+use rtc::ice::mdns::MulticastDnsMode;
 use webrtc::{
-    api::{
-        interceptor_registry::register_default_interceptors, media_engine::MediaEngine,
-        setting_engine::SettingEngine, APIBuilder,
-    },
-    data_channel::{data_channel_message::DataChannelMessage, RTCDataChannel},
-    ice::mdns::MulticastDnsMode,
-    ice_transport::{
-        ice_candidate::{RTCIceCandidate, RTCIceCandidateInit},
-        ice_connection_state::RTCIceConnectionState,
-        ice_server::RTCIceServer,
-    },
-    interceptor::registry::Registry,
+    data_channel::{DataChannel, DataChannelEvent},
     peer_connection::{
-        configuration::RTCConfiguration,
-        peer_connection_state::RTCPeerConnectionState,
-        sdp::{sdp_type::RTCSdpType, session_description::RTCSessionDescription},
-        RTCPeerConnection,
+        PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler,
+        RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceConnectionState, RTCIceServer,
+        RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSessionDescription,
+        SettingEngineBuilder,
     },
 };
 
 use crate::{
     broker::{Broker, SubsystemHandler},
+    tasks::spawn_local,
     web_rtc::{
         connection::{ConnectionConfig, IceServer},
         messages::{
@@ -53,14 +44,155 @@ fn get_ice_server(host: IceServer) -> RTCIceServer {
     server
 }
 
+/// Receives the events of one peer connection.
+/// A reset creates a new peer connection with a new handler, and deactivates
+/// the old one, so events of the closed connection still in flight are ignored.
+#[derive(Clone)]
+struct ConnHandler {
+    broker: Broker<WebRTCInput, WebRTCOutput>,
+    rtc_data: Arc<Mutex<Option<Arc<dyn DataChannel>>>>,
+    active: Arc<AtomicBool>,
+    // webrtc doesn't offer getters for the states, so they are tracked here.
+    states: Arc<std::sync::Mutex<(RTCPeerConnectionState, RTCIceConnectionState)>>,
+}
+
+impl ConnHandler {
+    fn new(broker: Broker<WebRTCInput, WebRTCOutput>) -> Self {
+        Self {
+            broker,
+            rtc_data: Arc::new(Mutex::new(None)),
+            active: Arc::new(AtomicBool::new(true)),
+            states: Arc::new(std::sync::Mutex::new((
+                RTCPeerConnectionState::New,
+                RTCIceConnectionState::New,
+            ))),
+        }
+    }
+
+    fn is_active(&self, event: &str) -> bool {
+        let active = self.active.load(Ordering::Relaxed);
+        if !active {
+            log::trace!("Got {event} for deprecated connection");
+        }
+        active
+    }
+
+    fn states(&self) -> (RTCPeerConnectionState, RTCIceConnectionState) {
+        *self.states.lock().unwrap()
+    }
+
+    /// Stores the data channel and forwards its events to the broker.
+    async fn register_data_channel(&self, data_channel: Arc<dyn DataChannel>) {
+        if let Some(dc) = self.rtc_data.lock().await.replace(Arc::clone(&data_channel)) {
+            if let Err(e) = dc.close().await {
+                log::warn!("While closing datachannel: {e:?}");
+            }
+        }
+
+        let handler = self.clone();
+        spawn_local(async move {
+            let mut is_open = false;
+            while let Some(event) = data_channel.poll().await {
+                if !handler.is_active("data channel event") {
+                    break;
+                }
+                let mut broker = handler.broker.clone();
+                match event {
+                    DataChannelEvent::OnOpen => {
+                        log::trace!("DataChannel is opened");
+                        if !is_open {
+                            is_open = true;
+                            if let Err(e) = broker.emit_msg_out(WebRTCOutput::Connected) {
+                                log::warn!("Connected queued but not processed: {:?}", e);
+                            }
+                        }
+                        if let Err(e) = broker.emit_msg_in(WebRTCInput::Flush) {
+                            log::warn!("Flush queued but not processed: {:?}", e);
+                        }
+                    }
+                    DataChannelEvent::OnMessage(msg) => {
+                        if !is_open {
+                            // The first message can arrive before the data channel is opened.
+                            log::trace!("Got message before channel is opened!");
+                            is_open = true;
+                            if let Err(e) = broker.emit_msg_out(WebRTCOutput::Connected) {
+                                log::warn!("Connected queued but not processed: {:?}", e);
+                            }
+                        }
+                        let msg_str = String::from_utf8_lossy(&msg.data).to_string();
+                        if let Err(e) = broker.emit_msg_out(WebRTCOutput::Text(msg_str)) {
+                            log::warn!("Text queued but not processed: {:?}", e);
+                        }
+                    }
+                    DataChannelEvent::OnClose => break,
+                    _ => {}
+                }
+            }
+        });
+    }
+}
+
+#[async_trait]
+impl PeerConnectionEventHandler for ConnHandler {
+    async fn on_ice_candidate(&self, event: RTCPeerConnectionIceEvent) {
+        if !self.is_active("on_ice_candidate") {
+            return;
+        }
+        match event.candidate.to_json() {
+            Ok(ice) => {
+                if let Err(e) = self
+                    .broker
+                    .clone()
+                    .emit_msg_out(WebRTCOutput::Setup(PeerMessage::IceCandidate(ice.candidate)))
+                {
+                    log::warn!("Ice candidate queued but not processed: {:?}", e);
+                }
+            }
+            Err(e) => log::warn!("Couldn't serialize ice candidate: {e:?}"),
+        }
+    }
+
+    async fn on_ice_connection_state_change(&self, state: RTCIceConnectionState) {
+        if self.is_active("on_ice_connection_state_change") {
+            self.states.lock().unwrap().1 = state;
+        }
+    }
+
+    async fn on_connection_state_change(&self, state: RTCPeerConnectionState) {
+        log::trace!("Peer Connection State has changed: {}", state);
+        if !self.is_active("on_connection_state_change") {
+            return;
+        }
+        self.states.lock().unwrap().0 = state;
+
+        let mut broker = self.broker.clone();
+        if let Err(e) = match state {
+            RTCPeerConnectionState::Disconnected | RTCPeerConnectionState::Closed => {
+                broker.emit_msg_out(WebRTCOutput::Disconnected)
+            }
+            RTCPeerConnectionState::Failed => Ok(()),
+            _ => broker.emit_msg_in(WebRTCInput::UpdateState),
+        } {
+            log::warn!("UpdateState queued but not processed: {:?}", e);
+        }
+    }
+
+    async fn on_data_channel(&self, data_channel: Arc<dyn DataChannel>) {
+        if !self.is_active("on_data_channel") {
+            return;
+        }
+        log::trace!("New DataChannel {}", data_channel.id());
+        self.register_data_channel(data_channel).await;
+    }
+}
+
 pub struct WebRTCConnectionSetupLibc {
-    connection: RTCPeerConnection,
-    rtc_data: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
+    connection: Arc<dyn PeerConnection>,
+    handler: ConnHandler,
     broker: Broker<WebRTCInput, WebRTCOutput>,
     // While the connection is not up, queue up messages in here.
     queue: Vec<String>,
     direction: Option<Direction>,
-    resets: Arc<AtomicU32>,
     connection_cfg: ConnectionConfig,
 }
 
@@ -68,17 +200,16 @@ impl WebRTCConnectionSetupLibc {
     pub async fn new_box(
         connection_cfg: ConnectionConfig,
     ) -> anyhow::Result<Broker<WebRTCInput, WebRTCOutput>> {
-        let mut web_rtc = Box::new(WebRTCConnectionSetupLibc {
-            connection: Self::make_connection(connection_cfg.clone()).await?,
-            rtc_data: Arc::new(Mutex::new(None)),
-            broker: Broker::new(),
+        let broker = Broker::new();
+        let handler = ConnHandler::new(broker.clone());
+        let web_rtc = Box::new(WebRTCConnectionSetupLibc {
+            connection: Self::make_connection(connection_cfg.clone(), handler.clone()).await?,
+            handler,
+            broker: broker.clone(),
             queue: vec![],
             direction: None,
-            resets: Arc::new(AtomicU32::new(0)),
             connection_cfg,
         });
-
-        web_rtc.setup_connection().await?;
 
         let mut broker = web_rtc.broker.clone();
         broker.add_handler(web_rtc).await?;
@@ -88,106 +219,32 @@ impl WebRTCConnectionSetupLibc {
 
     async fn make_connection(
         connection_cfg: ConnectionConfig,
-    ) -> anyhow::Result<RTCPeerConnection> {
-        // Create a MediaEngine object to configure the supported codec
-        let mut m = MediaEngine::default();
-
-        // Register default codecs
-        m.register_default_codecs().map_err(to_error)?;
-
-        // Create a InterceptorRegistry. This is the user configurable RTP/RTCP Pipeline.
-        // This provides NACKs, RTCP Reports and other features. If you use `webrtc.NewPeerConnection`
-        // this is enabled by default. If you are manually managing You MUST create a InterceptorRegistry
-        // for each PeerConnection.
-        let mut registry = Registry::new();
-
-        // Use the default set of Interceptors
-        registry = register_default_interceptors(registry, &mut m).map_err(to_error)?;
-
+        handler: ConnHandler,
+    ) -> anyhow::Result<Arc<dyn PeerConnection>> {
         // There seems to be some trouble with mdns where it can flood the local network
         // with requests - so turn it off.
-        let mut setting_engine = SettingEngine::default();
-        setting_engine.set_ice_multicast_dns_mode(MulticastDnsMode::Disabled);
-
-        // Create the API object with the MediaEngine
-        let api = APIBuilder::new()
-            .with_media_engine(m)
-            .with_interceptor_registry(registry)
-            .with_setting_engine(setting_engine)
+        let setting_engine = SettingEngineBuilder::new()
+            .with_multicast_dns_mode(MulticastDnsMode::Disabled)
             .build();
 
-        // Prepare the configuration
         let ice_servers = connection_cfg
             .servers()
             .into_iter()
             .map(get_ice_server)
             .collect::<Vec<_>>();
-        let config = RTCConfiguration {
-            ice_servers,
-            ..Default::default()
-        };
+        let config = RTCConfigurationBuilder::new()
+            .with_ice_servers(ice_servers)
+            .build();
 
-        Ok(api.new_peer_connection(config).await.map_err(to_error)?)
-    }
-
-    async fn setup_connection(&mut self) -> anyhow::Result<()> {
-        let broker_cl = self.broker.clone();
-        let resets = Arc::clone(&self.resets);
-        resets.fetch_add(1, Ordering::Relaxed);
-        let resets_current = resets.load(Ordering::Relaxed);
-        self.connection
-            .on_ice_candidate(Box::new(move |ice_op: Option<RTCIceCandidate>| {
-                if resets.load(Ordering::Relaxed) != resets_current {
-                    log::warn!("Got message for deprecated on_ice_candidate");
-                    return Box::pin(async {});
-                }
-                let broker_cl = broker_cl.clone();
-                Box::pin(async move {
-                    let mut broker_cl = broker_cl.clone();
-                    if let Some(ice) = ice_op {
-                        let ice_str = ice.to_json().unwrap().candidate;
-                        if let Err(e) = broker_cl
-                            .emit_msg_out(WebRTCOutput::Setup(PeerMessage::IceCandidate(ice_str)))
-                        {
-                            log::warn!("Ice candidate queued but not processed: {:?}", e);
-                        }
-                    }
-                })
-            }));
-
-        let broker_cl = self.broker.clone();
-        let resets = Arc::clone(&self.resets);
-        self.connection.on_peer_connection_state_change(Box::new(
-            move |s: RTCPeerConnectionState| {
-                log::trace!("Peer Connection State has changed: {}", s);
-                if resets.load(Ordering::Relaxed) != resets_current {
-                    log::warn!("Got message for deprecated on_connection_state");
-                    return Box::pin(async {});
-                }
-
-                let mut broker_cl = broker_cl.clone();
-                Box::pin(async move {
-                    if let Err(e) = match s {
-                        RTCPeerConnectionState::Disconnected | RTCPeerConnectionState::Closed => {
-                            broker_cl.emit_msg_out(WebRTCOutput::Disconnected)
-                        }
-                        RTCPeerConnectionState::Failed => Ok(()),
-                        _ => broker_cl.emit_msg_in(WebRTCInput::UpdateState),
-                    } {
-                        log::warn!("UpdateState queued but not processed: {:?}", e);
-                    }
-                })
-            },
-        ));
-
-        Ok(())
-    }
-
-    fn get_desc(sdp_type: RTCSdpType, sdp: String) -> RTCSessionDescription {
-        let sdp_conv = sdp.replace("\r\n", "\\r\\n");
-        let rtcsession = &format!("{{ \"type\": \"{sdp_type}\", \"sdp\": \"{sdp_conv}\"}}");
-
-        serde_json::from_str(rtcsession).unwrap()
+        let pc = PeerConnectionBuilder::new()
+            .with_configuration(config)
+            .with_setting_engine(setting_engine)
+            .with_handler(Arc::new(handler))
+            .with_udp_addrs(vec!["0.0.0.0:0".to_string()])
+            .build()
+            .await
+            .map_err(to_error)?;
+        Ok(Arc::new(pc))
     }
 
     /// Returns the offer string that needs to be sent to the `Follower` node.
@@ -201,14 +258,8 @@ impl WebRTCConnectionSetupLibc {
             .create_data_channel("data", None)
             .await
             .map_err(to_error)?;
+        self.handler.register_data_channel(data_channel).await;
 
-        Self::register_data_channel(
-            Arc::clone(&self.rtc_data),
-            data_channel,
-            self.broker.clone(),
-            Arc::clone(&self.resets),
-        )
-        .await;
         let offer = self.connection.create_offer(None).await.map_err(to_error)?;
         self.connection
             .set_local_description(offer.clone())
@@ -225,7 +276,7 @@ impl WebRTCConnectionSetupLibc {
         }
         self.direction = Some(Direction::Incoming);
 
-        let desc = Self::get_desc(RTCSdpType::Offer, offer);
+        let desc = RTCSessionDescription::offer(offer).map_err(to_error)?;
         self.connection
             .set_remote_description(desc)
             .await
@@ -239,28 +290,6 @@ impl WebRTCConnectionSetupLibc {
             .set_local_description(answer.clone())
             .await
             .map_err(to_error)?;
-
-        // Register data channel creation handling
-        let rtc_data = Arc::clone(&self.rtc_data);
-        let broker = self.broker.clone();
-        let resets = Arc::clone(&self.resets);
-        let resets_current = resets.load(Ordering::Relaxed);
-        self.connection
-            .on_data_channel(Box::new(move |rdc: Arc<RTCDataChannel>| {
-                if resets.load(Ordering::Relaxed) != resets_current {
-                    log::warn!("Got message for deprecated on_data_channel");
-                    return Box::pin(async {});
-                }
-
-                log::trace!("New DataChannel {} {}", rdc.label(), rdc.id());
-                let rtc_data = Arc::clone(&rtc_data.clone());
-                // Register channel opening handling
-                let broker = broker.clone();
-                let resets_cl = Arc::clone(&resets);
-                Box::pin(async move {
-                    Self::register_data_channel(rtc_data, rdc, broker, resets_cl).await;
-                })
-            }));
 
         Ok(answer.sdp)
     }
@@ -276,8 +305,9 @@ impl WebRTCConnectionSetupLibc {
             None => return Err(SetupError::SetupFail("should be connected".into()).into()),
         }
 
+        let desc = RTCSessionDescription::answer(answer).map_err(to_error)?;
         self.connection
-            .set_remote_description(Self::get_desc(RTCSdpType::Answer, answer))
+            .set_remote_description(desc)
             .await
             .map_err(to_error)?;
         Ok(())
@@ -297,7 +327,8 @@ impl WebRTCConnectionSetupLibc {
 
     /// Return some statistics of the connection
     async fn get_state(&self) -> anyhow::Result<ConnectionStateMap> {
-        let signaling = match self.connection.connection_state() {
+        let (conn_state, ice_state) = self.handler.states();
+        let signaling = match conn_state {
             RTCPeerConnectionState::Failed
             | RTCPeerConnectionState::Closed
             | RTCPeerConnectionState::Disconnected
@@ -306,8 +337,9 @@ impl WebRTCConnectionSetupLibc {
                 SignalingState::Setup
             }
             RTCPeerConnectionState::Connected => SignalingState::Stable,
+            _ => SignalingState::Closed,
         };
-        let data_connection = Some(match self.connection.ice_connection_state() {
+        let data_connection = Some(match ice_state {
             RTCIceConnectionState::New | RTCIceConnectionState::Checking => {
                 DataChannelState::Connecting
             }
@@ -318,6 +350,7 @@ impl WebRTCConnectionSetupLibc {
             RTCIceConnectionState::Disconnected
             | RTCIceConnectionState::Failed
             | RTCIceConnectionState::Closed => DataChannelState::Closed,
+            _ => DataChannelState::Closing,
         });
         Ok(ConnectionStateMap {
             type_local: ConnType::Unknown,
@@ -340,11 +373,11 @@ impl WebRTCConnectionSetupLibc {
     async fn send_queue(&mut self) -> anyhow::Result<()> {
         let state_open = self.get_state().await?.data_connection == Some(DataChannelState::Open);
         if state_open || self.direction == Some(Direction::Incoming) {
-            let rtc_data = self.rtc_data.lock().await;
-            if let Some(ref mut data_channel) = rtc_data.as_ref() {
+            let rtc_data = self.handler.rtc_data.lock().await;
+            if let Some(data_channel) = rtc_data.as_ref() {
                 for msg_queue in self.queue.drain(..) {
                     data_channel
-                        .send_text(msg_queue)
+                        .send_text(&msg_queue)
                         .await
                         .map_err(|e| SetupError::Send(e.to_string()))?;
                 }
@@ -367,65 +400,6 @@ impl WebRTCConnectionSetupLibc {
                 None
             }
         })
-    }
-
-    async fn register_data_channel(
-        rtc_data: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
-        data_channel: Arc<RTCDataChannel>,
-        broker: Broker<WebRTCInput, WebRTCOutput>,
-        resets: Arc<AtomicU32>,
-    ) {
-        let mut broker_cl = broker.clone();
-        let resets_current = resets.load(Ordering::Relaxed);
-        let resets_cl = Arc::clone(&resets);
-        let is_open = Arc::new(AtomicBool::new(false));
-        let is_open_cl = Arc::clone(&is_open);
-        data_channel.on_open(Box::new(move || {
-            if resets_cl.load(Ordering::Relaxed) != resets_current {
-                log::warn!("Got message for deprecated on_open");
-                return Box::pin(async {});
-            }
-
-            log::trace!("DataChannel is opened");
-            is_open.store(true, Ordering::Relaxed);
-            Box::pin(async move {
-                if let Err(e) = broker_cl.emit_msg_out(WebRTCOutput::Connected) {
-                    log::warn!("Connected queued but not processed: {:?}", e);
-                }
-                if let Err(e) = broker_cl.emit_msg_in(WebRTCInput::Flush) {
-                    log::warn!("Flush queued but not processed: {:?}", e);
-                }
-            })
-        }));
-        data_channel.on_message(Box::new(move |msg: DataChannelMessage| {
-            if resets.load(Ordering::Relaxed) != resets_current {
-                log::warn!("Got message for deprecated on_message");
-                return Box::pin(async {});
-            }
-            let mut msgs = vec![];
-            if !is_open_cl.load(Ordering::Relaxed) {
-                // Unfortunately this seems to be the case with the current webrtc library:
-                // the first message is sent before the data channel is opened.
-                log::trace!("Got message before channel is opened!");
-                msgs.push(WebRTCOutput::Connected);
-            }
-            let msg_str = String::from_utf8(msg.data.to_vec()).unwrap();
-            let mut broker = broker.clone();
-            Box::pin(async move {
-                msgs.push(WebRTCOutput::Text(msg_str));
-                for msg in msgs {
-                    if let Err(e) = broker.emit_msg_out(msg) {
-                        log::warn!("Text queued but not processed: {:?}", e);
-                    }
-                }
-            })
-        }));
-        if let Some(dc) = rtc_data.lock().await.take() {
-            if let Err(e) = dc.close().await {
-                log::warn!("While closing datachannel: {e:?}");
-            }
-        }
-        rtc_data.lock().await.replace(data_channel);
     }
 
     async fn msg_in(&mut self, msg: WebRTCInput) -> anyhow::Result<Option<WebRTCOutput>> {
@@ -456,35 +430,27 @@ impl WebRTCConnectionSetupLibc {
         Ok(None)
     }
 
+    /// Closes the current peer connection and replaces it with a new one,
+    /// which gets a new handler.
     async fn reset(&mut self) -> anyhow::Result<()> {
         if self.direction.is_none() {
             return Ok(());
         }
         self.direction = None;
 
-        // Replacing all listeners with empty listeners
-        if let Some(mut rd) = self.rtc_data.try_lock() {
-            if let Some(ref mut dc) = rd.as_ref() {
-                dc.on_message(Box::new(|_: DataChannelMessage| Box::pin(async {})));
-                dc.on_open(Box::new(|| Box::pin(async {})));
+        self.handler.active.store(false, Ordering::Relaxed);
+        if let Some(dc) = self.handler.rtc_data.lock().await.take() {
+            if let Err(e) = dc.close().await {
+                log::warn!("While closing datachannel: {e:?}");
             }
-            *rd = None;
         }
-        self.connection
-            .on_data_channel(Box::new(|_: Arc<RTCDataChannel>| Box::pin(async {})));
-        self.connection
-            .on_peer_connection_state_change(Box::new(|_: RTCPeerConnectionState| {
-                Box::pin(async {})
-            }));
-        self.connection
-            .on_ice_candidate(Box::new(|_: Option<RTCIceCandidate>| Box::pin(async {})));
-
         if let Err(e) = self.connection.close().await {
             log::warn!("While closing old connection: {e:?}");
         }
 
-        self.connection = Self::make_connection(self.connection_cfg.clone()).await?;
-        self.setup_connection().await?;
+        self.handler = ConnHandler::new(self.broker.clone());
+        self.connection =
+            Self::make_connection(self.connection_cfg.clone(), self.handler.clone()).await?;
         Ok(())
     }
 }
@@ -524,4 +490,83 @@ fn to_error(e: webrtc::error::Error) -> SetupError {
 
 pub fn web_rtc_spawner(config: ConnectionConfig) -> WebRTCSpawner {
     Box::new(move || Box::new(Box::pin(WebRTCConnectionSetupLibc::new_box(config.clone()))))
+}
+
+#[cfg(test)]
+mod test {
+    use std::time::Duration;
+
+    use tokio::{sync::mpsc::UnboundedReceiver, time::timeout};
+
+    use super::*;
+
+    type WBroker = Broker<WebRTCInput, WebRTCOutput>;
+
+    /// Forwards setup messages between the two brokers until both are connected.
+    async fn connect(
+        a: &mut WBroker,
+        a_tap: &mut UnboundedReceiver<WebRTCOutput>,
+        b: &mut WBroker,
+        b_tap: &mut UnboundedReceiver<WebRTCOutput>,
+    ) -> anyhow::Result<()> {
+        a.emit_msg_in(WebRTCInput::Setup(PeerMessage::Init))?;
+        let (mut a_conn, mut b_conn) = (false, false);
+        while !(a_conn && b_conn) {
+            tokio::select! {
+                Some(msg) = a_tap.recv() => match msg {
+                    WebRTCOutput::Setup(pm) => b.emit_msg_in(WebRTCInput::Setup(pm))?,
+                    WebRTCOutput::Connected => a_conn = true,
+                    _ => {}
+                },
+                Some(msg) = b_tap.recv() => match msg {
+                    WebRTCOutput::Setup(pm) => a.emit_msg_in(WebRTCInput::Setup(pm))?,
+                    WebRTCOutput::Connected => b_conn = true,
+                    _ => {}
+                },
+            }
+        }
+        Ok(())
+    }
+
+    async fn expect_text(tap: &mut UnboundedReceiver<WebRTCOutput>, text: &str) {
+        loop {
+            if let Some(WebRTCOutput::Text(t)) = tap.recv().await {
+                assert_eq!(t, text);
+                return;
+            }
+        }
+    }
+
+    async fn exchange(
+        a: &mut WBroker,
+        a_tap: &mut UnboundedReceiver<WebRTCOutput>,
+        b: &mut WBroker,
+        b_tap: &mut UnboundedReceiver<WebRTCOutput>,
+    ) -> anyhow::Result<()> {
+        a.emit_msg_in(WebRTCInput::Text("ping".into()))?;
+        expect_text(b_tap, "ping").await;
+        b.emit_msg_in(WebRTCInput::Text("pong".into()))?;
+        expect_text(a_tap, "pong").await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn libc_connect_send_reset() -> anyhow::Result<()> {
+        let cfg = ConnectionConfig::from_signal("");
+        let mut a = WebRTCConnectionSetupLibc::new_box(cfg.clone()).await?;
+        let mut b = WebRTCConnectionSetupLibc::new_box(cfg).await?;
+        let (mut a_tap, _) = a.get_tap_out().await?;
+        let (mut b_tap, _) = b.get_tap_out().await?;
+
+        timeout(Duration::from_secs(20), async {
+            connect(&mut a, &mut a_tap, &mut b, &mut b_tap).await?;
+            exchange(&mut a, &mut a_tap, &mut b, &mut b_tap).await?;
+
+            // A fresh Init on both sides resets the connections and connects again.
+            b.emit_msg_in(WebRTCInput::Reset)?;
+            connect(&mut a, &mut a_tap, &mut b, &mut b_tap).await?;
+            exchange(&mut a, &mut a_tap, &mut b, &mut b_tap).await
+        })
+        .await?
+    }
 }
