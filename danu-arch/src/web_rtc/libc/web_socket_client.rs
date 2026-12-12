@@ -32,24 +32,22 @@ impl WebSocketClient {
         let mut broker_cl = self.broker.clone();
         tokio::spawn(async move {
             wait_ms(1000).await;
-            loop {
-                if let Some(msg) = read.next().await {
-                    match msg {
-                        Ok(msg) => {
-                            if msg.is_text() {
-                                broker_cl
-                                    .emit_msg_out(WSClientOut::Message(msg.to_string()))
-                                    .expect("Failed to emit message");
-                            }
-                        }
-                        Err(e) => {
-                            log::warn!("Closing connection because of error: {:?}", e);
-                            log::warn!("Trying to reconnect");
+            while let Some(msg) = read.next().await {
+                match msg {
+                    Ok(msg) => {
+                        if msg.is_text() {
                             broker_cl
-                                .emit_msg_in(WSClientIn::Connect)
-                                .expect("tried to reconnect");
-                            return;
+                                .emit_msg_out(WSClientOut::Message(msg.to_string()))
+                                .expect("Failed to emit message");
                         }
+                    }
+                    Err(e) => {
+                        log::warn!("Closing connection because of error: {:?}", e);
+                        log::warn!("Trying to reconnect");
+                        broker_cl
+                            .emit_msg_in(WSClientIn::Connect)
+                            .expect("tried to reconnect");
+                        return;
                     }
                 }
             }

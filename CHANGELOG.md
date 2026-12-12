@@ -51,6 +51,13 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - the unused TypeScript frontend: flbrowser stays the web UI
 
 ### Fixed
+- danu-arch
+  - libc websocket server, which made the signalling server stop answering: connections
+    are kept by their id instead of their position in a list, so a failed handshake or a
+    closed connection no longer sends messages to the wrong node or drops them. Handshakes
+    run in their own task with a 10 s timeout, sends time out after 5 s, closed connections
+    are removed, and a client's Close is answered so the client doesn't reconnect.
+  - libc websocket client: the read task stops when the stream ends instead of spinning
 - flarch
   - wasm IndexedDB storage: sets and removes go through one write queue, so no lock is
     held across an await, and writes queued during a drain are not delayed
