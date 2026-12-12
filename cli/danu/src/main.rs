@@ -19,12 +19,17 @@ use realm::{RealmCommands, RealmHandler};
 mod page;
 mod realm;
 
+/// The default configuration directory.
+const DEFAULT_CONFIG: &str = "./danu-config";
+/// The default configuration directory of the danu binary.
+const LEGACY_CONFIG: &str = "./flnode";
+
 /// Danu node CLI binary
 #[derive(Parser, Debug, Clone)]
 #[command(author, version, about, long_about = None)]
 pub struct Args {
     /// Path to the configuration directory
-    #[arg(short, long, default_value = "./danu_node")]
+    #[arg(short, long, default_value = DEFAULT_CONFIG)]
     config: String,
 
     /// Set the name of the node - reverts to a random value if not given
@@ -43,7 +48,7 @@ pub struct Args {
     #[arg(long, default_value = "stun:stun.l.google.com:19302")]
     stun_url: String,
 
-    /// Turn server - by default points to fledger's open Turn server.
+    /// Turn server - by default points to danu's open Turn server.
     /// username:password@turn:domain:port
     #[arg(long, default_value = "something:something@turn:web.fledg.re:3478")]
     turn_url: String,
@@ -115,6 +120,9 @@ async fn main() -> anyhow::Result<()> {
     logger.parse_env("RUST_LOG");
     logger.try_init().expect("Failed to initialize logger");
 
+    if args.config == DEFAULT_CONFIG {
+        migrate_config_dir(DEFAULT_CONFIG, LEGACY_CONFIG);
+    }
     let storage = DataStorageFile::new(args.config.clone(), "danu".into()).migrate_from("fledger");
     let mut node_config = Node::get_config(storage.clone_box())?;
     if let Some(name) = &args.name {
@@ -305,6 +313,43 @@ impl Danu {
             }
         }
 
+        Ok(())
+    }
+}
+
+/// Renames the configuration directory `old` to `new` if only `old` exists,
+/// so a node started with the default configuration keeps its keys.
+fn migrate_config_dir(new: &str, old: &str) {
+    let (new, old) = (std::path::Path::new(new), std::path::Path::new(old));
+    if !new.exists() && old.is_dir() {
+        match std::fs::rename(old, new) {
+            Ok(_) => log::info!("Moved the configuration from {old:?} to {new:?}"),
+            Err(e) => log::warn!("Couldn't move the configuration from {old:?} to {new:?}: {e:?}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn migrate_config() -> anyhow::Result<()> {
+        let tmp = std::env::temp_dir().join(format!("danu-cli-{}", std::process::id()));
+        let (new, old) = (tmp.join("danu-config"), tmp.join("flnode"));
+        std::fs::create_dir_all(&old)?;
+        std::fs::write(old.join("fledger_config.yaml"), "keys")?;
+        let (n, o) = (new.to_str().unwrap(), old.to_str().unwrap());
+
+        migrate_config_dir(n, o);
+        assert_eq!("keys", std::fs::read_to_string(new.join("fledger_config.yaml"))?);
+        assert!(!old.exists());
+
+        // An existing new directory is never overwritten.
+        std::fs::create_dir_all(&old)?;
+        migrate_config_dir(n, o);
+        assert!(old.exists());
+        std::fs::remove_dir_all(&tmp)?;
         Ok(())
     }
 }

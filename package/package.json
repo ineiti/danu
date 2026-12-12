@@ -1,5 +1,5 @@
 {
-  "name": "@fledger/danu",
+  "name": "@danu/danu",
   "version": "0.1.0",
   "description": "Browser library for Fledger network",
   "type": "module",

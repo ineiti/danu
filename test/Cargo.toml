@@ -2,8 +2,8 @@
 resolver = "2"
 
 members = [
-    "signal-fledger",
+    "signal-danu",
     "webrtc-libc-wasm/*",
 ]
 
-exclude = [ "fledger-nodejs", "danu-wasm" ]
+exclude = [ "danu-nodejs", "danu-wasm" ]

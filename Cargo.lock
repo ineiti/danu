@@ -773,6 +773,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "danu-cli"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "clap-verbosity-flag",
+ "danu-arch",
+ "danu-crypto",
+ "danu-modules",
+ "danu-node",
+ "env_logger",
+ "log",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "danu-crypto"
 version = "0.11.0"
 dependencies = [
@@ -867,6 +884,20 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "danu-signal"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "clap-verbosity-flag",
+ "danu-arch",
+ "danu-modules",
+ "env_logger",
+ "log",
  "tokio",
 ]
 
@@ -1144,37 +1175,6 @@ name = "find-msvc-tools"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
-
-[[package]]
-name = "fledger"
-version = "0.11.0"
-dependencies = [
- "anyhow",
- "clap",
- "clap-verbosity-flag",
- "danu-arch",
- "danu-crypto",
- "danu-modules",
- "danu-node",
- "env_logger",
- "log",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "flsignal"
-version = "0.11.0"
-dependencies = [
- "anyhow",
- "clap",
- "clap-verbosity-flag",
- "danu-arch",
- "danu-modules",
- "env_logger",
- "log",
- "tokio",
-]
 
 [[package]]
 name = "form_urlencoded"

@@ -46,15 +46,15 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           push: true
-          file: Dockerfile.flsignal
-          tags: docker.io/fledgre/flsignal:latest
+          file: Dockerfile.danu-signal
+          tags: docker.io/fledgre/danu-signal:latest
 
-      - name: Docker build fledger
+      - name: Docker build danu
         uses: docker/build-push-action@v6
         with:
           push: true
-          file: Dockerfile.fledger
-          tags: docker.io/fledgre/fledger:latest
+          file: Dockerfile.danu
+          tags: docker.io/fledgre/danu:latest
 
       - name: Docker build web
         uses: docker/build-push-action@v6

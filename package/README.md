@@ -1,4 +1,4 @@
-# @fledger/danu
+# @danu/danu
 
 Browser library for Fledger network, compiled to WebAssembly.
 
@@ -11,14 +11,14 @@ npm install file:../package
 
 When published:
 ```bash
-npm install @fledger/danu
+npm install @danu/danu
 ```
 
 ## Usage
 
 ```typescript
 import { effect } from "@preact/signals-core";
-import init, { DaNode, FledgerState, initialize } from "@fledger/danu";
+import init, { DaNode, DanuState, initialize } from "@danu/danu";
 
 // Initialize the wasm module, logging and panic hooks
 await init();
@@ -33,7 +33,7 @@ await node.set_status_div("danu-stats");
 
 // Follow the state of the node as preact signals
 const init_state = await node.get_state();
-const state = await FledgerState.create(init_state.stream, init_state.state);
+const state = await DanuState.create(init_state.stream, init_state.state);
 effect(() => console.log("Connected:", state.$signalConnected.value));
 effect(() => console.log("Realms:", state.$realm_ids.value));
 ```

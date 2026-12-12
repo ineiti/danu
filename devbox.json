@@ -39,8 +39,8 @@
       "test": [
         "make cargo_test"
       ],
-      "fledger": [
-        "cd cli && cargo run -p fledger"
+      "danu": [
+        "cd cli && cargo run -p danu-cli"
       ],
       "code": [
         "Code --user-data-dir .vscode ."

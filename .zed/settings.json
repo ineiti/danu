@@ -12,8 +12,8 @@
           // "./danu-browser/Cargo.toml",
           // "./package/Cargo.toml",
           // "./test/danu-wasm/Cargo.toml",
-          // "./test/fledger-nodejs/Cargo.toml",
-          // "./test/signal-fledger/Cargo.toml",
+          // "./test/danu-nodejs/Cargo.toml",
+          // "./test/signal-danu/Cargo.toml",
           // "./examples/ping/Cargo.toml"
         ],
         "check": { "allTargets": true },

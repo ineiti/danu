@@ -3,11 +3,11 @@
 dev: build
 
 build:
-	wasm-pack build --target web --out-name danu --out-dir pkg --scope fledger --features local
+	wasm-pack build --target web --out-name danu --out-dir pkg --scope danu --features local
 	npm run build:ts
 
 build-release:
-	wasm-pack build --target web --out-name danu --out-dir pkg --scope fledger --release
+	wasm-pack build --target web --out-name danu --out-dir pkg --scope danu --release
 	npm run build:ts
 
 clean:

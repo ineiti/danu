@@ -8,23 +8,24 @@ COPY danu-crypto ./danu-crypto
 COPY danu-macro ./danu-macro
 COPY danu-modules ./danu-modules
 COPY danu-node ./danu-node
+COPY danu-wasm ./danu-wasm
 COPY cli ./cli
 COPY .cargo ./.cargo
 COPY Cargo.toml.dev ./Cargo.toml
 COPY Cargo.lock .
-RUN cargo build -p flsignal -r
-RUN cargo build -p fledger -r
+RUN cargo build -p danu-signal -r
+RUN cargo build -p danu-cli -r
 
-FROM debian:bookworm-slim AS flsignal
-WORKDIR /fledger
-COPY --from=build /home/target-common/release/flsignal .
+FROM debian:bookworm-slim AS danu-signal
+WORKDIR /danu
+COPY --from=build /home/target-common/release/danu-signal .
 COPY --from=build /etc/ssl /etc/ssl
 
-ENTRYPOINT ["/fledger/flsignal", "-v"]
+ENTRYPOINT ["/danu/danu-signal", "-v"]
 
-FROM debian:bookworm-slim AS fledger
-WORKDIR /fledger
-COPY --from=build /home/target-common/release/fledger .
+FROM debian:bookworm-slim AS danu
+WORKDIR /danu
+COPY --from=build /home/target-common/release/danu .
 COPY --from=build /etc/ssl /etc/ssl
 
-ENTRYPOINT ["/fledger/fledger", "-v"]
+ENTRYPOINT ["/danu/danu", "-v"]

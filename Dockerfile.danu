@@ -1,0 +1,13 @@
+FROM debian:bookworm-slim
+
+RUN apt update && apt install -y patchelf ca-certificates
+
+COPY target-common/release/danu danu
+RUN patchelf --set-interpreter /usr/lib64/ld-linux-x86-64.so.2 danu
+
+FROM debian:bookworm-slim
+WORKDIR /danu
+COPY --from=0 danu /danu/danu
+COPY --from=0 /etc/ssl /etc/ssl
+
+ENTRYPOINT ["/danu/danu"]

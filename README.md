@@ -44,7 +44,7 @@ As of December 2026, fledger has:
 - data storage using distributed hash tables, with replicas of often-read data
 - a cryptographic layer with "N out of T" conditions, Auths (`FloAuth`) whose members
   can change, and data encrypted to one or more Auths (`FloEncrypted`)
-- the `@fledger/danu` npm package to use fledger from TypeScript in the browser
+- the `@danu/danu` npm package to use fledger from TypeScript in the browser
 
 The code is written in a way that it can run in a wasm environment on
 browser or node, as well as in a libc environment.
@@ -81,7 +81,7 @@ The following components are available that are used to create the fledger-binar
   - [Signalling server](./cli/flsignal) - the signalling server for the WebRTC connections
   - [Fledger node](./cli/fledger) - a fledger node implementation for the command line
 - [Browser implementation](./danu-browser) - web-frontend using the wasm-implementation
-- [npm package](./package) - the `@fledger/danu` wasm library for TypeScript
+- [npm package](./package) - the `@danu/danu` wasm library for TypeScript
 
 ### Implementations and Tests
 

@@ -1,5 +1,5 @@
 [package]
-name = "fledger-node"
+name = "danu-nodejs"
 edition = "2021"
 authors = ["Linus Gasser <linus@gasser.blue>"]
 description = "The fledger server as a CLI using node, to test wasm"

@@ -2,7 +2,12 @@
 resolver = "2"
 
 members = [
-    "fl*",
+    "danu-arch",
+    "danu-crypto",
+    "danu-macro",
+    "danu-modules",
+    "danu-node",
+    "danu-wasm",
     "cli/*",
 ]
 

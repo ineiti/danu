@@ -1,0 +1,13 @@
+FROM debian:bookworm-slim
+
+RUN apt update && apt install -y patchelf ca-certificates
+
+COPY target-common/release/danu-signal danu-signal
+RUN patchelf --set-interpreter /usr/lib64/ld-linux-x86-64.so.2 danu-signal
+
+FROM debian:bookworm-slim
+WORKDIR /danu
+COPY --from=0 danu-signal /danu/danu-signal
+COPY --from=0 /etc/ssl /etc/ssl
+
+ENTRYPOINT ["/danu/danu-signal"]

@@ -1,15 +1,19 @@
 [package]
-name = "fledger"
+name = "danu-cli"
 version = "0.11.0"
 edition = "2021"
 authors = ["Linus Gasser <linus@gasser.blue>"]
-description = "The fledger server as a CLI"
+description = "The danu node as a CLI"
 repository = "https://github.com/ineiti/fledger"
 license = "MIT OR Apache-2.0"
 homepage = "https://fledg.re"
 readme = "README.md"
 keywords = ["network", "signalling", "webrtc"]
 categories = ["network-programming"]
+
+[[bin]]
+name = "danu"
+path = "src/main.rs"
 
 [dependencies]
 danu-arch = { path = "../../danu-arch", version = "0.11" }

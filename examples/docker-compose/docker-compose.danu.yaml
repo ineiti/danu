@@ -2,9 +2,9 @@ version: "3.0"
 
 services:
   node1:
-    image: fledgre/fledger:latest
+    image: fledgre/danu:latest
     network_mode: "host"
-    command: --config danu-node
+    command: --config danu-config
     logging:
       driver: "json-file"
       options:
@@ -12,12 +12,12 @@ services:
         max-file: "4"
     restart: unless-stopped
     volumes:
-      - ./data/node1:/fledger/danu-node
+      - ./data/node1:/danu/danu-config
 
   node2:
-    image: fledgre/fledger:latest
+    image: fledgre/danu:latest
     network_mode: "host"
-    command: --config danu-node
+    command: --config danu-config
     logging:
       driver: "json-file"
       options:
@@ -25,4 +25,4 @@ services:
         max-file: "4"
     restart: unless-stopped
     volumes:
-      - ./data/node2:/fledger/danu-node
+      - ./data/node2:/danu/danu-config

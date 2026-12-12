@@ -1,0 +1,6 @@
+danu-config
+flnode
+**/*.toml
+**/*.yaml
+index.html
+!/Cargo.toml

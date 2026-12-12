@@ -1,9 +1,9 @@
-CLIs := fledger flsignal
+CLIs := danu danu-signal
 CLI_PATHS := $(patsubst %,cli/%,$(CLIs))
 CARGOS := $(CLI_PATHS) danu-arch danu-browser danu-crypto danu-macro \
-			danu-modules danu-node test/{signal-fledger,fledger-nodejs,webrtc-libc-wasm/{libc,wasm}} \
+			danu-modules danu-node test/{signal-danu,danu-nodejs,webrtc-libc-wasm/{libc,wasm}} \
 			examples/ping-pong/{shared,libc,wasm}
-CARGO_LOCKS := . test test/{fledger-nodejs,webrtc-libc-wasm/wasm} danu-browser examples examples/ping-pong/wasm
+CARGO_LOCKS := . test test/{danu-nodejs,webrtc-libc-wasm/wasm} danu-browser examples examples/ping-pong/wasm
 
 MAKE_TESTS := examples/ping-pong test/webrtc-libc-wasm
 CRATES := danu-crypto danu-macro danu-arch danu-modules danu-node
@@ -11,7 +11,7 @@ SHELL := /bin/bash
 PKILL = @/bin/ps aux | grep "$1" | egrep -v "(grep|vscode|rust-analyzer)" | awk '{print $$2}' | xargs -r kill
 PUBLISH = --token $$CARGO_REGISTRY_TOKEN
 PUBLISH_EXCLUDE := --exclude "test-*" --exclude "examples-*"
-FLEDGER = cargo run --bin fledger -- --config fledger/test0$1 --name Local0$1 \
+DANU = cargo run --bin danu -- --config danu/test0$1 --name Local0$1 \
 		--log-dht-storage -s ws://localhost:8765 --disable-turn-stun
 
 cargo_check:
@@ -91,15 +91,15 @@ update_version:
 	echo "pub const VERSION_STRING: &str = \"$$( date +%Y-%m-%d_%H:%M )::$$( git rev-parse --short HEAD )\";" > danu-node/src/version.rs
 
 kill:
-	$(call PKILL,flsignal)
-	$(call PKILL,fledger)
+	$(call PKILL,danu-signal)
+	$(call PKILL,danu)
 	$(call PKILL,trunk serve)
 
 build_cli:
 	cd cli && \
 	for cli in ${CLIs}; do \
 	  echo "Building $$cli"; \
-	  cargo build $(CARGO_FLAGS) -p $$cli; \
+	  cargo build $(CARGO_FLAGS) --bin $$cli; \
 	done
 
 build_cli_release: CARGO_FLAGS = --release
@@ -119,15 +119,15 @@ build_local_web:
 build_local: build_local_web build_cli
 
 serve_two: kill build_cli
-	( cd cli && cargo run --bin flsignal -- -v ) &
+	( cd cli && cargo run --bin danu-signal -- -v ) &
 	sleep 4
-	( cd cli && ( $(call FLEDGER,1) & $(call FLEDGER,2) & ) )
+	( cd cli && ( $(call DANU,1) & $(call DANU,2) & ) )
 
 node_1:
-	cd cli && $(call FLEDGER,1)
+	cd cli && $(call DANU,1)
 
 node_2:
-	cd cli && $(call FLEDGER,2)
+	cd cli && $(call DANU,2)
 
 serve_local: kill build_local_web serve_two
 	cd danu-browser && RUST_BACKTRACE=1 trunk serve --features local -w . -w ../danu-modules &
@@ -135,7 +135,7 @@ serve_local: kill build_local_web serve_two
 	open http://localhost:8080
 
 create_local_realm:
-	cd cli/fledger && cargo run -- -c test03 -n Local03 -s ws://localhost:8765 --disable-turn-stun realm create danu_realm
+	cd cli/danu && cargo run -- -c test03 -n Local03 -s ws://localhost:8765 --disable-turn-stun realm create danu_realm
 
 docker_dev:
 	for cli in ${CLIs}; do \

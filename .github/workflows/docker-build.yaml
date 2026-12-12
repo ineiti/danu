@@ -46,19 +46,19 @@ jobs:
       - name: Docker build signal
         uses: mr-smithers-excellent/docker-build-push@v6
         with:
-          image: fledgre/flsignal
+          image: fledgre/danu-signal
           registry: docker.io
-          dockerfile: Dockerfile.flsignal
+          dockerfile: Dockerfile.danu-signal
           username: ${{ secrets.DOCKERHUB_NAME }}
           password: ${{ secrets.DOCKERHUB }}
           tags: latest
 
-      - name: Docker build fledger
+      - name: Docker build danu
         uses: mr-smithers-excellent/docker-build-push@v6
         with:
-          image: fledgre/fledger
+          image: fledgre/danu
           registry: docker.io
-          dockerfile: Dockerfile.fledger
+          dockerfile: Dockerfile.danu
           username: ${{ secrets.DOCKERHUB_NAME }}
           password: ${{ secrets.DOCKERHUB }}
           tags: latest
