@@ -21,15 +21,18 @@ pub struct BlobID(U256);
 pub type FloBlob = FloWrapper<Blob>;
 
 impl FloContent for Blob {
-    const FLO_TYPE: &'static str = "flmodules::flo::blob::Blob";
+    const FLO_TYPE: &'static str = "ican.li.danu.Blob";
+    const LEGACY_FLO_TYPE: Option<&'static str> = Some("flmodules::flo::blob::Blob");
 }
 
 impl FloContent for BlobPage {
-    const FLO_TYPE: &'static str = "flmodules::flo::blob::BlobPage";
+    const FLO_TYPE: &'static str = "ican.li.danu.BlobPage";
+    const LEGACY_FLO_TYPE: Option<&'static str> = Some("flmodules::flo::blob::BlobPage");
 }
 
 impl FloContent for BlobTag {
-    const FLO_TYPE: &'static str = "flmodules::flo::blob::BlobTag";
+    const FLO_TYPE: &'static str = "ican.li.danu.BlobTag";
+    const LEGACY_FLO_TYPE: Option<&'static str> = Some("flmodules::flo::blob::BlobTag");
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]

@@ -68,6 +68,13 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - missing Flos are fetched from one neighbour only
 
 ### Changed
+- renaming to danu (breaking: the FloV2 network needs a reset)
+  - FloV2 hash domains and `flcrypto::Condition` hashes use `ican.li.danu.*`
+  - all `FLO_TYPE`s use `ican.li.danu.*`; Flos converted from FloV1 keep their
+    old type, accepted through `FloContent::LEGACY_FLO_TYPE`
+  - `KeyPairID` and `EncryptorID` domains are kept, so keys keep their IDs
+  - config files are `danu_*.yaml`, browser storage uses `danu_*`; the old
+    `fledger_*` entries are migrated on start
 - dht_storage
   - sends a 'sync' when the # of connected nodes goes from 0 to >0
   - sends DHTStorage::RealmIDs when a new realm gets created

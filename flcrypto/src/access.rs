@@ -356,11 +356,11 @@ impl Condition {
     pub fn hash(&self) -> U256 {
         match self {
             Condition::Verifier(verifier) => U256::hash_domain_parts(
-                "flcrypto::Condition::Verifier",
+                "ican.li.danu.crypto.Condition.Verifier",
                 &[&verifier.get_id().bytes()],
             ),
             Condition::Badge(ver_spec, badge) => U256::hash_domain_parts(
-                "flcrypto::Condition::Badge",
+                "ican.li.danu.crypto.Condition.Badge",
                 &[&ver_spec.to_rmp_bytes(), &badge.to_rmp_bytes()],
             ),
             Condition::NofT(thr, conditions) => {
@@ -370,17 +370,17 @@ impl Condition {
                     parts.push(cond.hash().bytes())
                 }
                 U256::hash_domain_parts(
-                    "flcrypto::Condition::NofT",
+                    "ican.li.danu.crypto.Condition.NofT",
                     &parts.iter().map(|b| b.as_ref()).collect::<Vec<_>>(),
                 )
             }
             Condition::NotAvailable => {
-                U256::hash_domain_parts("flcrypto::Condition::NotAvailable", &[])
+                U256::hash_domain_parts("ican.li.danu.crypto.Condition.NotAvailable", &[])
             }
-            Condition::Pass => U256::hash_domain_parts("flcrypto::Condition::Pass", &[]),
-            Condition::Fail => U256::hash_domain_parts("flcrypto::Condition::Fail", &[]),
+            Condition::Pass => U256::hash_domain_parts("ican.li.danu.crypto.Condition.Pass", &[]),
+            Condition::Fail => U256::hash_domain_parts("ican.li.danu.crypto.Condition.Fail", &[]),
             Condition::Auth(id, version, cond) => U256::hash_domain_parts(
-                "flcrypto::Condition::Auth",
+                "ican.li.danu.crypto.Condition.Auth",
                 &[&id.bytes(), &version.to_le_bytes(), &cond.hash().bytes()],
             ),
         }
@@ -553,7 +553,7 @@ impl ConditionSignature {
         }
         let (auths, badges) = (encode(&self.auths), encode(&self.badges));
         U256::hash_domain_parts(
-            "flcrypto::ConditionSignature",
+            "ican.li.danu.crypto.ConditionSignature",
             &[&digest.bytes(), &auths, &badges],
         )
     }
@@ -682,6 +682,31 @@ mod tests {
     use crate::signer_ed25519::SignerEd25519;
 
     use super::*;
+
+    #[test]
+    fn danu_domains() {
+        let d = |name: &str| U256::hash_domain_parts(name, &[]);
+        assert_eq!(
+            d("ican.li.danu.crypto.Condition.Pass"),
+            Condition::Pass.hash()
+        );
+        assert_eq!(
+            d("ican.li.danu.crypto.Condition.Fail"),
+            Condition::Fail.hash()
+        );
+        assert_eq!(
+            d("ican.li.danu.crypto.Condition.NotAvailable"),
+            Condition::NotAvailable.hash()
+        );
+        let digest = U256::rnd();
+        assert_eq!(
+            U256::hash_domain_parts(
+                "ican.li.danu.crypto.ConditionSignature",
+                &[&digest.bytes(), &0u32.to_le_bytes(), &0u32.to_le_bytes()],
+            ),
+            ConditionSignature::new(Condition::Pass).message(&digest)
+        );
+    }
 
     /// A resolver with fixed Auth conditions per version.
     #[derive(Default)]

@@ -57,7 +57,8 @@ impl Realm {
 }
 
 impl FloContent for Realm {
-    const FLO_TYPE: &'static str = "flmodules::flo::realm::Realm";
+    const FLO_TYPE: &'static str = "ican.li.danu.Realm";
+    const LEGACY_FLO_TYPE: Option<&'static str> = Some("flmodules::flo::realm::Realm");
 }
 
 impl FloRealm {

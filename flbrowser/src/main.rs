@@ -367,7 +367,7 @@ impl WebNode {
     }
 
     async fn node_start() -> Result<Node> {
-        let my_storage = DataStorageLocal::new("fledger");
+        let my_storage = DataStorageLocal::new_migrate("danu", "fledger");
         let mut node_config = Node::get_config(my_storage.clone())?;
         let config = ConnectionConfig::new(
             NETWORK_CONFIG.signal_server.into(),

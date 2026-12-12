@@ -28,7 +28,7 @@ pub async fn main() {
 }
 
 async fn runit() -> anyhow::Result<()> {
-    let storage = DataStorageNode::new("fledger".into());
+    let storage = DataStorageNode::new("danu".into());
     let node_config = Node::get_config(storage.clone_box())?;
 
     log::debug!("Connecting to websocket at {URL}");

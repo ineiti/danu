@@ -86,7 +86,9 @@ impl EncryptedData {
 pub type FloEncrypted = FloWrapper<EncryptedData>;
 
 impl FloContent for EncryptedData {
-    const FLO_TYPE: &'static str = "flmodules::flo::crypto::encryption::EncryptedData";
+    const FLO_TYPE: &'static str = "ican.li.danu.EncryptedData";
+    const LEGACY_FLO_TYPE: Option<&'static str> =
+        Some("flmodules::flo::crypto::encryption::EncryptedData");
 }
 
 impl FloEncrypted {

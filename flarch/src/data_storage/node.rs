@@ -28,7 +28,7 @@ impl DataStorageNode {
 
     fn name(&self, key: &str) -> String {
         if self.base.is_empty() {
-            format!("fledger_{}.yaml", key)
+            format!("danu_{}.yaml", key)
         } else {
             format!("{}_{}.yaml", self.base, key)
         }

@@ -26,7 +26,8 @@ pub struct Testing {
 pub type FloTesting = FloWrapper<Testing>;
 
 impl FloContent for Testing {
-    const FLO_TYPE: &'static str = "flmodules::testing::wallet::Testing";
+    const FLO_TYPE: &'static str = "ican.li.danu.Testing";
+    const LEGACY_FLO_TYPE: Option<&'static str> = Some("flmodules::testing::wallet::Testing");
 }
 
 #[derive(Error, Debug)]

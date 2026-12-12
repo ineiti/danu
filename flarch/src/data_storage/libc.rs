@@ -17,6 +17,10 @@ impl DataStorageLocal {
     pub fn clone() -> Box<dyn DataStorage + Send> {
         panic!("Only implemented for target_family=wasm");
     }
+
+    pub fn new_migrate(_: &str, _: &str) -> Box<dyn DataStorage + Send> {
+        panic!("Only implemented for target_family=wasm");
+    }
 }
 
 pub struct DataStorageFile {
@@ -34,10 +38,35 @@ impl DataStorageFile {
         Self { dir, base }
     }
 
+    /// Renames the files stored under `old_base` to this base, unless a file
+    /// with the new name already exists. Used to keep the data stored under
+    /// the old fledger name.
+    pub fn migrate_from(self, old_base: &str) -> Self {
+        let prefix = format!("{old_base}_");
+        if let Ok(entries) = std::fs::read_dir(&self.dir) {
+            for entry in entries.flatten() {
+                let file = entry.file_name().to_string_lossy().to_string();
+                let Some(key) = file
+                    .strip_prefix(&prefix)
+                    .and_then(|k| k.strip_suffix(".yaml"))
+                else {
+                    continue;
+                };
+                let target = self.name(key);
+                if !target.exists() {
+                    if let Err(e) = std::fs::rename(entry.path(), &target) {
+                        log::warn!("Couldn't migrate {file}: {e:?}");
+                    }
+                }
+            }
+        }
+        self
+    }
+
     fn name(&self, key: &str) -> PathBuf {
         let mut name = self.dir.clone();
         name.push(if self.base.is_empty() {
-            format!("fledger_{}.yaml", key)
+            format!("danu_{}.yaml", key)
         } else {
             format!("{}_{}.yaml", self.base, key)
         });
@@ -100,6 +129,22 @@ mod tests {
 
         let storage = DataStorageFile::new(tempdir, "one".into());
         assert_eq!("three", storage.get("two")?);
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_from() -> anyhow::Result<()> {
+        let tempdir = format!("/tmp/{}", U256::rnd());
+        let mut old = DataStorageFile::new(tempdir.clone(), "fledger".into());
+        old.set("config", "keys")?;
+        old.set("both", "old")?;
+        let mut new = DataStorageFile::new(tempdir.clone(), "danu".into());
+        new.set("both", "new")?;
+
+        let storage = DataStorageFile::new(tempdir.clone(), "danu".into()).migrate_from("fledger");
+        assert_eq!("keys", storage.get("config")?);
+        assert_eq!("new", storage.get("both")?);
+        assert_eq!("", old.get("config")?);
         Ok(())
     }
 }

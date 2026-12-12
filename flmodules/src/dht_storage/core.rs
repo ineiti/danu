@@ -707,7 +707,7 @@ impl AuthResolver for StorageResolver<'_> {
     /// A legacy Badge is only known at its current data version.
     fn badge_cond(&self, id: &BadgeID, version: u32) -> Option<ConditionLink> {
         let fs = self.stored.get(&(**id).into())?;
-        (fs.flo.flo_type() == BadgeCond::FLO_TYPE && fs.flo.data_version() == version)
+        (BadgeCond::accepts_flo_type(&fs.flo.flo_type()) && fs.flo.data_version() == version)
             .then(|| BadgeCond::from_flo(&fs.flo).ok())
             .flatten()
             .map(|b| b.cond().clone())

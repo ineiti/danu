@@ -96,6 +96,8 @@ impl VerifierTrait for VerifierEd25519 {
 
 impl VerifierEd25519 {
     /// The domain used to calculate the [KeyPairID] from the public key.
+    /// It keeps the old fledger name: changing it would change every
+    /// [KeyPairID], and the IDs stored in FloV1 signatures and conditions.
     pub const ID_DOMAIN: &'static str = "ican.re.fledg.flmodules.crypto.verifier_ed25519";
 
     /// The raw 32 bytes of the public key.

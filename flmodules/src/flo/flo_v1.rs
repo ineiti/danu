@@ -242,13 +242,16 @@ pub(crate) mod test {
         use crate::testing::wallet::Testing;
         let types = &fixtures_json()["types"];
         let t = |name: &str| types[name].as_str().unwrap().to_string();
-        assert_eq!(t("Realm"), Realm::FLO_TYPE);
-        assert_eq!(t("Blob"), Blob::FLO_TYPE);
-        assert_eq!(t("BlobPage"), BlobPage::FLO_TYPE);
-        assert_eq!(t("BlobTag"), BlobTag::FLO_TYPE);
-        assert_eq!(t("BadgeCond"), BadgeCond::FLO_TYPE);
-        assert_eq!(t("EncryptedData"), EncryptedData::FLO_TYPE);
-        assert_eq!(t("Testing"), Testing::FLO_TYPE);
+        assert_eq!(Some(t("Realm").as_str()), Realm::LEGACY_FLO_TYPE);
+        assert_eq!(Some(t("Blob").as_str()), Blob::LEGACY_FLO_TYPE);
+        assert_eq!(Some(t("BlobPage").as_str()), BlobPage::LEGACY_FLO_TYPE);
+        assert_eq!(Some(t("BlobTag").as_str()), BlobTag::LEGACY_FLO_TYPE);
+        assert_eq!(Some(t("BadgeCond").as_str()), BadgeCond::LEGACY_FLO_TYPE);
+        assert_eq!(
+            Some(t("EncryptedData").as_str()),
+            EncryptedData::LEGACY_FLO_TYPE
+        );
+        assert_eq!(Some(t("Testing").as_str()), Testing::LEGACY_FLO_TYPE);
     }
 
     #[test]

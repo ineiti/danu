@@ -27,7 +27,8 @@ pub type FloBadge = FloWrapper<BadgeCond>;
 pub struct BadgeCond(ConditionLink);
 
 impl FloContent for BadgeCond {
-    const FLO_TYPE: &'static str = "flmodules::flo::crypto::badge::BadgeCond";
+    const FLO_TYPE: &'static str = "ican.li.danu.BadgeCond";
+    const LEGACY_FLO_TYPE: Option<&'static str> = Some("flmodules::flo::crypto::badge::BadgeCond");
 }
 
 impl BadgeCond {

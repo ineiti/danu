@@ -116,6 +116,7 @@ impl DecryptorTrait for DecryptorArgon {
     }
 
     fn get_id(&self) -> EncryptorID {
+        // Keeps the old fledger name, so stored encryption slots still match.
         EncryptorID::hash_domain_parts(
             "ican.re.fledg.flmodules.crypto.encryptor_argon",
             &[self.public.as_bytes()],
@@ -191,6 +192,7 @@ impl EncryptorTrait for EncryptorArgon {
     }
 
     fn get_id(&self) -> EncryptorID {
+        // Keeps the old fledger name, so stored encryption slots still match.
         EncryptorID::hash_domain_parts(
             "ican.re.fledg.flmodules.crypto.encryptor_argon",
             &[self.public.as_bytes()],

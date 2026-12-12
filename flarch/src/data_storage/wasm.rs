@@ -25,6 +25,28 @@ impl DataStorageLocal {
         };
         Box::new(DataStorageLocal { base })
     }
+
+    /// Like [DataStorageLocal::new], but first moves the entries stored under
+    /// `old_base` to `base`, unless an entry with the new name exists. Used to
+    /// keep the data stored under the old fledger name.
+    pub fn new_migrate(base_str: &str, old_base: &str) -> Box<dyn DataStorage + Send> {
+        if let Some(storage) = window().and_then(|w| w.local_storage().ok().flatten()) {
+            let (old, new) = (format!("{old_base}_"), format!("{base_str}_"));
+            let keys: Vec<String> = (0..storage.length().unwrap_or(0))
+                .filter_map(|i| storage.key(i).ok().flatten())
+                .filter(|k| k.starts_with(&old))
+                .collect();
+            for key in keys {
+                let target = format!("{new}{}", &key[old.len()..]);
+                if let (Ok(None), Ok(Some(value))) = (storage.get(&target), storage.get(&key)) {
+                    if storage.set(&target, &value).is_ok() {
+                        let _ = storage.remove_item(&key);
+                    }
+                }
+            }
+        }
+        Self::new(base_str)
+    }
 }
 
 #[async_trait(?Send)]

@@ -115,7 +115,7 @@ async fn main() -> anyhow::Result<()> {
     logger.parse_env("RUST_LOG");
     logger.try_init().expect("Failed to initialize logger");
 
-    let storage = DataStorageFile::new(args.config.clone(), "fledger".into());
+    let storage = DataStorageFile::new(args.config.clone(), "danu".into()).migrate_from("fledger");
     let mut node_config = Node::get_config(storage.clone_box())?;
     if let Some(name) = &args.name {
         node_config.info.name = name.clone();

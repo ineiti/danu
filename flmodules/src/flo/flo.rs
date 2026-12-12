@@ -67,7 +67,7 @@
 //! `Signature` is a `ConditionSignature`: the signatures with the public key
 //! of each signer, and the version of each Auth used. It holds no condition.
 //! Each key signs the digest together with these versions,
-//! `H("flcrypto::ConditionSignature", digest, auths, badges)`, so nobody else
+//! `H("ican.li.danu.crypto.ConditionSignature", digest, auths, badges)`, so nobody else
 //! can change them. Only the V1 parts of a converted Flo sign the plain digest.
 //! "Signed by `X`" means the signatures fulfill the stored condition `X` for
 //! the digest. An `Auth(id)` in `X` is replaced by the write condition of the
@@ -78,8 +78,8 @@
 //! `H(domain, ...)` below is `U256::hash_domain_parts`, with these hashes:
 //!
 //! - `H(D) = H(flo_type, D)`;
-//! - `H(W) = H("flmodules::flo::condition", rmp(W))`;
-//! - `C = H("flmodules::flo::write_commitment", vw, H(W), H(D_0))`.
+//! - `H(W) = H("ican.li.danu.flo.condition", rmp(W))`;
+//! - `C = H("ican.li.danu.flo.write_commitment", vw, H(W), H(D_0))`.
 //!
 //! All versions `n`, `vw` and `vd` are hashed as `u32` little endian, and
 //! structs as their rmp serialization. All domains are distinct from the
@@ -89,10 +89,11 @@
 //!
 //! `flo_type` is the fixed name `FloContent::FLO_TYPE` declared by each
 //! stored type, never derived from the Rust path, so moving a type or changing the compiler can't
-//! change it. New types use the `ican.li.danu.` prefix. Types which were
-//! already stored by FloV1 keep the Rust path they had then, e.g.
-//! `flmodules::flo::realm::Realm`, because their signatures and IDs depend on
-//! it. `FloContent::from_flo` reads the value from a Flo, and returns
+//! change it. All types use the `ican.li.danu.` prefix. Flos converted from
+//! FloV1 keep the `flo_type` they had then, e.g. `flmodules::flo::realm::Realm`,
+//! because their signatures and IDs depend on it: a type stored by FloV1
+//! declares it as `FloContent::LEGACY_FLO_TYPE`. `FloContent::from_flo`
+//! reads the value from a Flo with either `flo_type`, and returns
 //! `FloError::InvalidFloType` for another `flo_type`, or
 //! `FloError::InvalidContent` if the data doesn't fit.
 //!
@@ -111,7 +112,7 @@
 //! `flo_config.calc_id` defines the `FloID`:
 //!
 //! - `FloConfigID::Nonce(nonce)`:
-//!   `FloID = H("ican.re.fledg.flmodules.flo.FloV2", flo_type, flo_config, admin_genesis)`.
+//!   `FloID = H("ican.li.danu.flo.Flo", flo_type, flo_config, admin_genesis)`.
 //!   So the `FloID` binds `A_0`, `W_0` and `D_0`, and the genesis can never
 //!   change. The nonce lets two Flos with the same genesis have different IDs.
 //! - `FloConfigID::V1 { .. }`: a converted FloV1, see
@@ -120,7 +121,7 @@
 //! A Flo whose ID must be calculated from a known value uses a fixed nonce
 //! and puts that value into its genesis. A `FloVerifier` has
 //! `flo_type = "ican.re.fledg.flmodules.crypto.verifier_ed25519"`, the
-//! domain of the `KeyPairID`, the public key as data, `A_0 = W_0 = Fail` and
+//! domain of the `KeyPairID` (kept, as it defines every `KeyPairID`), the public key as data, `A_0 = W_0 = Fail` and
 //! `Nonce(0)`. Then `H(D_0) == KeyPairID`, so anybody knowing the `KeyPairID`
 //! can calculate the `FloID`. And any Flo with this `FloID` holds the public
 //! key of this `KeyPairID`, which can never change.
@@ -128,15 +129,15 @@
 //! ## Updating a Flo
 //!
 //! - **Data** `D -> D'`: `W` signs
-//!   `digest_data = H("flmodules::flo::data_v2", flo_id, vw, vd+1, H(D'))`.
+//!   `digest_data = H("ican.li.danu.flo.data", flo_id, vw, vd+1, H(D'))`.
 //!   `data = Written { H(D_0), vd+1, D', signature }`.
 //! - **Write condition** `W -> W'`: `A_n` signs
-//!   `digest_writer = H("flmodules::flo::writer", flo_id, n, C')` with
+//!   `digest_writer = H("ican.li.danu.flo.writer", flo_id, n, C')` with
 //!   `C' = H(vw+1, H(W'), H(D))`.
 //!   `writer = { vw+1, W', Signed(signature) }` and `data = Initial(D)`: the
 //!   data doesn't change, it becomes the initial data of `W'`.
 //! - **Admin condition** `A_n -> A_n+1`: `A_n` signs
-//!   `digest_admin = H("flmodules::flo::admin_update", flo_id, n+1, Conditions_n+1)`
+//!   `digest_admin = H("ican.li.danu.flo.admin_update", flo_id, n+1, Conditions_n+1)`
 //!   with `Conditions_n+1 = { A_n+1, C }` and the current `C`.
 //!   `writer.proof = Committed`, `data` is unchanged.
 //!
@@ -334,6 +335,14 @@ pub struct FloID(U256);
 /// keep the Rust path they had then.
 pub trait FloContent: Serialize + DeserializeOwned + Clone {
     const FLO_TYPE: &'static str;
+    /// The `flo_type` this type had in FloV1. Flos converted from FloV1 keep
+    /// it, so it is accepted when reading a Flo.
+    const LEGACY_FLO_TYPE: Option<&'static str> = None;
+
+    /// Returns true if a Flo with this `flo_type` holds this type.
+    fn accepts_flo_type(flo_type: &str) -> bool {
+        flo_type == Self::FLO_TYPE || Self::LEGACY_FLO_TYPE == Some(flo_type)
+    }
 
     /// The data of the Flo holding this value.
     fn to_flo_data(&self) -> Bytes {
@@ -344,7 +353,7 @@ pub trait FloContent: Serialize + DeserializeOwned + Clone {
     /// Flo holds another type, and [FloError::InvalidContent] if the content
     /// doesn't fit.
     fn from_flo(flo: &Flo) -> anyhow::Result<Self> {
-        flo.check_flo_type(Self::FLO_TYPE)?;
+        flo.check_content_type::<Self>()?;
         Self::from_rmp_bytes(Self::FLO_TYPE, flo.data())
     }
 }
@@ -670,6 +679,15 @@ impl Flo {
         Ok(())
     }
 
+    /// Checks that this Flo holds a `T`, also accepting its
+    /// [FloContent::LEGACY_FLO_TYPE].
+    pub fn check_content_type<T: FloContent>(&self) -> anyhow::Result<()> {
+        if !T::accepts_flo_type(&self.flo_type) {
+            return Err(FloError::InvalidFloType(T::FLO_TYPE.into(), self.flo_type.clone()).into());
+        }
+        Ok(())
+    }
+
     /// The FloID of a fresh Flo with the given genesis.
     pub fn calc_flo_id(
         flo_type: &str,
@@ -677,7 +695,7 @@ impl Flo {
         admin_genesis: &Conditions,
     ) -> FloID {
         FloID::hash_domain_parts(
-            "ican.re.fledg.flmodules.flo.FloV2",
+            "ican.li.danu.flo.Flo",
             &[
                 flo_type.as_bytes(),
                 &flo_config.to_rmp_bytes(),
@@ -693,13 +711,13 @@ impl Flo {
 
     /// The hash of a condition `H(W)`.
     pub fn hash_cond(cond: &ConditionLink) -> U256 {
-        U256::hash_domain_parts("flmodules::flo::condition", &[&cond.to_rmp_bytes()])
+        U256::hash_domain_parts("ican.li.danu.flo.condition", &[&cond.to_rmp_bytes()])
     }
 
     /// The write commitment `C = H(vw, H(W), H(D_0))`.
     pub fn write_commitment(version: u32, cond: &ConditionLink, initial: &U256) -> U256 {
         U256::hash_domain_parts(
-            "flmodules::flo::write_commitment",
+            "ican.li.danu.flo.write_commitment",
             &[
                 &version.to_le_bytes(),
                 &Self::hash_cond(cond).bytes(),
@@ -711,7 +729,7 @@ impl Flo {
     /// The hash of this Flo, used to choose between two Flos with the same
     /// version.
     pub fn hash(&self) -> U256 {
-        U256::hash_domain_parts("flmodules::flo::hash", &[&self.to_rmp_bytes()])
+        U256::hash_domain_parts("ican.li.danu.flo.hash", &[&self.to_rmp_bytes()])
     }
 
     /// Returns an [UpdateDataSign] to collect the signatures of `W` for
@@ -721,7 +739,7 @@ impl Flo {
         cond: Condition,
         update: T,
     ) -> anyhow::Result<UpdateDataSign<T>> {
-        self.check_flo_type(T::FLO_TYPE)?;
+        self.check_content_type::<T>()?;
         let digest = self.digest_next_data(&update.to_flo_data());
         Ok(UpdateDataSign {
             digest,
@@ -732,7 +750,7 @@ impl Flo {
 
     /// Returns a new Flo with the data of `update`.
     pub fn update_data<T: FloContent>(&self, update: UpdateDataSign<T>) -> anyhow::Result<Flo> {
-        self.check_flo_type(T::FLO_TYPE)?;
+        self.check_content_type::<T>()?;
         let data = update.update.to_flo_data();
         let digest = self.digest_next_data(&data);
         Self::check_signature(
@@ -1261,7 +1279,7 @@ impl Flo {
 
     fn digest_data(id: &FloID, writer: u32, data_version: u32, data_hash: &U256) -> U256 {
         U256::hash_domain_parts(
-            "flmodules::flo::data_v2",
+            "ican.li.danu.flo.data",
             &[
                 &id.bytes(),
                 &writer.to_le_bytes(),
@@ -1273,7 +1291,7 @@ impl Flo {
 
     fn digest_writer(id: &FloID, admin_version: u32, commitment: &U256) -> U256 {
         U256::hash_domain_parts(
-            "flmodules::flo::writer",
+            "ican.li.danu.flo.writer",
             &[
                 &id.bytes(),
                 &admin_version.to_le_bytes(),
@@ -1284,7 +1302,7 @@ impl Flo {
 
     fn digest_admin(id: &FloID, admin_version: u32, conditions: &Conditions) -> U256 {
         U256::hash_domain_parts(
-            "flmodules::flo::admin_update",
+            "ican.li.danu.flo.admin_update",
             &[
                 &id.bytes(),
                 &admin_version.to_le_bytes(),
@@ -1609,6 +1627,54 @@ mod tests {
 
     fn set(fw: &FloWrapper<String>, w: &Actor, data: &str) -> anyhow::Result<FloWrapper<String>> {
         fw.edit_data_signers(w.cond(), |d| *d = data.into(), &w.s())
+    }
+
+    #[test]
+    fn danu_flo_types() {
+        use crate::flo::{
+            blob::{Blob, BlobPage, BlobTag},
+            crypto::{badge::BadgeCond, encryption::EncryptedData},
+            realm::Realm,
+        };
+        use crate::testing::wallet::Testing;
+        assert_eq!("ican.li.danu.Realm", Realm::FLO_TYPE);
+        assert_eq!("ican.li.danu.Blob", Blob::FLO_TYPE);
+        assert_eq!("ican.li.danu.BlobPage", BlobPage::FLO_TYPE);
+        assert_eq!("ican.li.danu.BlobTag", BlobTag::FLO_TYPE);
+        assert_eq!("ican.li.danu.BadgeCond", BadgeCond::FLO_TYPE);
+        assert_eq!("ican.li.danu.EncryptedData", EncryptedData::FLO_TYPE);
+        assert_eq!("ican.li.danu.Testing", Testing::FLO_TYPE);
+    }
+
+    #[test]
+    fn danu_domains() {
+        let (a, w) = (Actor::new(), Actor::new());
+        let fw = new_flo(&a, &w, "zero");
+        let flo = fw.flo();
+        let genesis = Conditions {
+            admin: a.link(),
+            write: Flo::write_commitment(
+                0,
+                &w.link(),
+                &Flo::hash_data(String::FLO_TYPE, flo.data()),
+            ),
+        };
+        let id = FloID::hash_domain_parts(
+            "ican.li.danu.flo.Flo",
+            &[
+                String::FLO_TYPE.as_bytes(),
+                &flo.flo_config().to_rmp_bytes(),
+                &genesis.to_rmp_bytes(),
+            ],
+        );
+        assert_eq!(
+            id,
+            Flo::calc_flo_id(String::FLO_TYPE, flo.flo_config(), &genesis)
+        );
+        assert_eq!(
+            U256::hash_domain_parts("ican.li.danu.flo.condition", &[&a.link().to_rmp_bytes()]),
+            Flo::hash_cond(&a.link())
+        );
     }
 
     #[test]
