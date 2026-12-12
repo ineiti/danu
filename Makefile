@@ -91,8 +91,8 @@ update_version:
 	echo "pub const VERSION_STRING: &str = \"$$( date +%Y-%m-%d_%H:%M )::$$( git rev-parse --short HEAD )\";" > danu-node/src/version.rs
 
 kill:
-	$(call PKILL,danu-signal)
-	$(call PKILL,danu)
+	-pkill -x danu-signal
+	-pkill -x danu
 	$(call PKILL,trunk serve)
 
 build_cli:
