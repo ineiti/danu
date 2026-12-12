@@ -48,7 +48,7 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - clean npm package for front-end development
   - use BroadcastChannel to allow for multiple tabs
 - frontend
-  - using @danu/danu for a clean frontend
+  - the unused TypeScript frontend: flbrowser stays the web UI
 
 ### Fixed
 - flarch

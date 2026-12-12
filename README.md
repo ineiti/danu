@@ -82,7 +82,6 @@ The following components are available that are used to create the fledger-binar
   - [Fledger node](./cli/fledger) - a fledger node implementation for the command line
 - [Browser implementation](./flbrowser) - web-frontend using the wasm-implementation
 - [npm package](./package) - the `@fledger/danu` wasm library for TypeScript
-- [Frontend](./frontend) - the new web-frontend using `@fledger/danu`
 
 ### Implementations and Tests
 
