@@ -1,6 +1,6 @@
 # danu-macro
 
-Macros for the use in fledger.
+Macros for the use in danu.
 
 ## platform_async_trait
 

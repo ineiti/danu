@@ -2,12 +2,12 @@
 authors = ["Linus Gasser <linus@gasser.blue>"]
 description = "Common implementations for libc and wasm"
 edition = "2021"
-homepage = "https://fledg.re"
-keywords = ["arch", "common", "fledger"]
+homepage = "https://danu.li"
+keywords = ["arch", "common", "danu"]
 license = "MIT OR Apache-2.0"
 name = "danu-arch"
 readme = "README.md"
-repository = "https://github.com/ineiti/fledger"
+repository = "https://codeberg.org/ineiti/danu"
 version = "0.11.0"
 
 [features]

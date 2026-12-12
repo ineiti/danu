@@ -1,6 +1,6 @@
-# Fledger - the fast, fun, easy ledger
+# Danu - the fast, fun, easy ledger
 
-Fledger's main goal is to create a web3 experience in the browser without the
+Danu's main goal is to create a web3 experience in the browser without the
 need for proxies.
 Once the code starts in your browser, it will connect to other browsers,
 and start sharing your diskspace, CPU, and network bandwidth.
@@ -9,12 +9,12 @@ No need to
 - buy a token to participate, your node will receive some after 1 minute
 - get rich by investing early in a Ponzi scheme
 
-For a more thorough introduction to the goals of fledger, see here: [Fledger Docs](https://danu.li)
+For a more thorough introduction to the goals of danu, see here: [Danu Docs](https://danu.li)
 
-A first use-case of Fledger is to have a decentralized chat-application:
+A first use-case of Danu is to have a decentralized chat-application:
 1. A user clicks on the link to the website
-1. The browser downloads the fledger code
-1. Connecting to fledger, the browser gets the messages and displays them
+1. The browser downloads the danu code
+1. Connecting to danu, the browser gets the messages and displays them
 
 But of course there are many more things you can do:
 - Store a decentralized website
@@ -22,29 +22,29 @@ But of course there are many more things you can do:
 - Smart contract execution using WASM contracts
 - General storage / backup service
 
-On the technical side, Fledger has / will have:
+On the technical side, Danu has / will have:
 - Gossip-based sharing of information
 - Data storage using a distributed hash table
 - Proof-of-participation to distribute _Mana_ to participants (instead of miners)
 - Different consensus layers, depending on the need: implicit trust, ledger based
 
 The goal is to be able to serve both short-term online users like browsers,
-but also long-term users who have a server where they can run a fledger node.
+but also long-term users who have a server where they can run a danu node.
 The system is set up to be 0-configuration and fast.
 
 What it will never do:
 - DeFi - the security guarantees to handle 1e9 US-$ and more will never be there
-- HODL - Fledger's Mana is not made to be held, but will disappear over time
+- HODL - Danu's Mana is not made to be held, but will disappear over time
 
-## State of Fledger
+## State of Danu
 
-As of December 2026, fledger has:
+As of December 2026, danu has:
 - a generic WebRTC network library
 - gossip-based distribution of messages
 - data storage using distributed hash tables, with replicas of often-read data
 - a cryptographic layer with "N out of T" conditions, Auths (`FloAuth`) whose members
   can change, and data encrypted to one or more Auths (`FloEncrypted`)
-- the `@danu/danu` npm package to use fledger from TypeScript in the browser
+- the `@danu/danu` npm package to use danu from TypeScript in the browser
 
 The code is written in a way that it can run in a wasm environment on
 browser or node, as well as in a libc environment.
@@ -67,7 +67,7 @@ A set of _shared_ crates implement the basic functionality, without the actual i
 of the network code:
 
 - [Decentralized modules](./danu-modules/) - modules that are usable for decentralized projects
-- [danu-node](./danu-node) - a generic implementation of a fledger-node, mostly connecting all
+- [danu-node](./danu-node) - a generic implementation of a danu node, mostly connecting all
   _flmodules_ together and with the network
 - [danu-arch](./danu-arch) - architecture dependant implementations for some async tools
 - [danu-macro](./danu-macro) - macro for easier definitions of `async_trait(?Send)`
@@ -76,10 +76,10 @@ of the network code:
 
 ### Binaries
 
-The following components are available that are used to create the fledger-binaries:
+The following components are available that are used to create the danu binaries:
 - [Command Line Interfaces](./cli) - command line binaries
-  - [Signalling server](./cli/flsignal) - the signalling server for the WebRTC connections
-  - [Fledger node](./cli/fledger) - a fledger node implementation for the command line
+  - [Signalling server](./cli/danu-signal) - the signalling server for the WebRTC connections
+  - [Danu node](./cli/danu) - a danu node implementation for the command line
 - [Browser implementation](./danu-browser) - web-frontend using the wasm-implementation
 - [npm package](./package) - the `@danu/danu` wasm library for TypeScript
 
@@ -113,7 +113,7 @@ If you want to use docker, you can download the `docker-compose.yaml` file and u
 run two nodes on your server:
 
 ```bash
-curl https://raw.githubusercontent.com/ineiti/fledger/refs/heads/main/examples/docker-compose/docker-compose.danu-node.yaml
+curl https://codeberg.org/ineiti/danu/raw/branch/main/examples/docker-compose/docker-compose.danu-node.yaml
 docker compose up -d
 ```
 
@@ -124,10 +124,10 @@ It will initialize the servers, connect to the network, and start participating 
 Supposing you have [devbox](https://www.jetify.com/devbox/docs/installing_devbox/) installed, you can run:
 
 ```bash
-devbox run fledger
+devbox run danu
 ```
 
-This will create a new file called `fledger.toml` in the `fledger` directory
+This will create the files `danu_*.yaml` in the `cli/danu-config` directory
 that contains the private key of your node.
 Do not lose this private key, as it is used to move around the Mana you get.
 The only time you need it will be once the server <-> browser connection will

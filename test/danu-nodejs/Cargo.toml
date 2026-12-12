@@ -2,10 +2,10 @@
 name = "danu-nodejs"
 edition = "2021"
 authors = ["Linus Gasser <linus@gasser.blue>"]
-description = "The fledger server as a CLI using node, to test wasm"
-repository = "https://github.com/ineiti/fledger"
+description = "The danu server as a CLI using node, to test wasm"
+repository = "https://codeberg.org/ineiti/danu"
 license = "MIT OR Apache-2.0"
-homepage = "https://fledg.re"
+homepage = "https://danu.li"
 readme = "README.md"
 keywords = ["network", "signalling", "webrtc"]
 categories = ["network-programming"]

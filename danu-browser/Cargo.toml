@@ -3,8 +3,8 @@ name = "danu-browser"
 version = "0.11.0"
 authors = ["Linus Gasser <ineiti@gasser.blue>"]
 edition = "2021"
-description = "Web interface for fledger"
-repository = "https://github.com/ineiti/fledger"
+description = "Web interface for danu"
+repository = "https://codeberg.org/ineiti/danu"
 license = "AGPLv3"
 
 [profile.release]

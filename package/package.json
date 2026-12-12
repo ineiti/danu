@@ -1,7 +1,7 @@
 {
   "name": "@danu/danu",
   "version": "0.1.0",
-  "description": "Browser library for Fledger network",
+  "description": "Browser library for Danu network",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -28,10 +28,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/ineiti/fledger"
+    "url": "https://codeberg.org/ineiti/danu"
   },
   "keywords": [
-    "fledger",
+    "danu",
     "wasm",
     "p2p",
     "webrtc"

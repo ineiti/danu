@@ -7,7 +7,7 @@ use danu_modules::{
     network::signal::{SignalConfig, SignalOut, SignalServer},
 };
 
-/// Fledger signalling server
+/// Danu signalling server
 #[derive(Parser, Debug)]
 #[clap(author, version, about, long_about = None)]
 struct Args {

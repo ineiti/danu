@@ -3,11 +3,11 @@ name = "test-webrtc-libc"
 edition = "2021"
 authors = ["Linus Gasser <linus@gasser.blue>"]
 description = "Test connection-setup for libc"
-repository = "https://github.com/ineiti/fledger"
+repository = "https://codeberg.org/ineiti/danu"
 license = "MIT OR Apache-2.0"
-homepage = "https://fledg.re"
+homepage = "https://danu.li"
 readme = "README.md"
-keywords = ["test", "libc", "webrtc", "websocket", "fledger"]
+keywords = ["test", "libc", "webrtc", "websocket", "danu"]
 
 [dependencies]
 danu-modules = {path="../../../danu-modules", version = "0.11"}

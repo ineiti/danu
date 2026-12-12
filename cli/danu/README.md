@@ -1,14 +1,14 @@
-# Fledger CLI
+# Danu CLI
 
-The fledger CLI allows to run a fledger node on any libc-compatible
+The danu CLI allows to run a danu node on any libc-compatible
 system supported by rust.
-Once started, it will connect to the fledger network signalling server,
+Once started, it will connect to the danu network signalling server,
 and then contact as many nodes as necessary to have a well-connected
 network.
 The most important options are:
 
 ```
-fledger [OPTIONS] [COMMAND]
+danu [OPTIONS] [COMMAND]
 
 Commands:
   realm   Handles Realms: list, create
@@ -24,10 +24,10 @@ Options:
   -h, --help                     Print help
 ```
 
-Run `fledger --help` for all options, and `fledger <command> --help` for the commands.
+Run `danu --help` for all options, and `danu <command> --help` for the commands.
 See [DHT_STORAGE.md](../../DHT_STORAGE.md) for how to store webpages.
 
-When `fledger` is called for the first time, it creates the configuration
+When `danu` is called for the first time, it creates the configuration
 directory and puts the configuration in it.
 One of the configuration files contains the private key of the node,
 which signs the pages you create, so keep it secure and don't share it.

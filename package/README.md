@@ -1,6 +1,6 @@
 # @danu/danu
 
-Browser library for Fledger network, compiled to WebAssembly.
+Browser library for Danu network, compiled to WebAssembly.
 
 ## Installation
 

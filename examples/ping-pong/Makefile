@@ -4,12 +4,12 @@ PKILL = @/bin/ps aux | grep "$1" | egrep -v "(grep|vscode|rust-analyzer)" | awk 
 all: kill build run
 
 build:
-	cd ../../cli/flsignal && cargo build
+	cd ../../cli/danu-signal && cargo build
 	cd libc && cargo build
 	cd wasm && trunk build
 
 run: build
-	cd ../../cli/flsignal && cargo run -- -v &
+	cd ../../cli/danu-signal && cargo run -- -v &
 	sleep 2
 	cd libc && cargo run &
 	cd libc && cargo run &
@@ -18,7 +18,7 @@ run: build
 	fi
 
 kill:
-	$(call PKILL,debug/flsignal)
+	$(call PKILL,debug/danu-signal)
 	$(call PKILL,debug/libc)
 	$(call PKILL,trunk)
 

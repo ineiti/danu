@@ -1,16 +1,16 @@
 # DHT Storage for webpages
 
-Using the DHT storage module from fledger, you can store data in a decentralized way.
-A first use-case is to store and retrieve webpages from fledger:
+Using the DHT storage module from danu, you can store data in a decentralized way.
+A first use-case is to store and retrieve webpages from danu:
 
 1. You create a static version of your website (with [Hugo](https://gohugo.io/), [Jekyll](https://jekyllrb.com/) or others)
-2. You upload it to the fledger network
+2. You upload it to the danu network
 3. Your webpage is served from your node while it's online, or from other people's nodes when you're offline
 
 How the Flos are stored, synchronized and replicated is described in the
 [dht_storage module](./danu-modules/src/dht_storage/README.md).
 
-In a future version, fledger will also track how long you're online and how many other pages
+In a future version, danu will also track how long you're online and how many other pages
 you're serving.
 This will allow a tit-for-tat sharing: the longer and the more other pages you store and serve,
 the longer other nodes will store and serve your pages.
@@ -23,7 +23,7 @@ A realm has a root page, and every page is a `FloBlobPage` with a path and an
 
 ## In the browser
 
-Go to [Fledger Web](https://web.fledg.re) to connect as a node.
+Go to [Danu Web](https://web.fledg.re) to connect as a node.
 The home page of the realm is shown, with its parent and children pages.
 In the _Store webpage_ module you can:
 
@@ -33,16 +33,16 @@ In the _Store webpage_ module you can:
 
 ## On the command line
 
-The [fledger CLI](./cli/fledger/README.md) has the same functions:
+The [danu CLI](./cli/danu/README.md) has the same functions:
 
 ```bash
-fledger realm list
-fledger realm create <name> [max_space] [max_flo_size]
-fledger page list
-fledger page create <realm> <path> <content>
-fledger page modify <realm> <path> content <content>
-fledger page modify <realm> <path> path <new_path>
-fledger page print <realm> <path> [file]
+danu realm list
+danu realm create <name> [max_space] [max_flo_size]
+danu page list
+danu page create <realm> <path> <content>
+danu page modify <realm> <path> content <content>
+danu page modify <realm> <path> path <new_path>
+danu page print <realm> <path> [file]
 ```
 
 ## Private key storage
@@ -54,7 +54,7 @@ If you lose it, you can't modify your pages anymore.
 
 ## Technical details
 
-Fledger does the following when you create a webpage:
+Danu does the following when you create a webpage:
 
 1. Uses the node's `Signer`, created on the first start
 1. Creates a `FloBlobPage` whose write condition is the `Verifier` of that `Signer`

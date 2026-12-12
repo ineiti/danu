@@ -4,11 +4,11 @@ version = "0.11.0"
 edition = "2021"
 authors = ["Linus Gasser <linus@gasser.blue>"]
 description = "Glue code for danu-modules"
-repository = "https://github.com/ineiti/fledger"
+repository = "https://codeberg.org/ineiti/danu"
 license = "MIT OR Apache-2.0"
-homepage = "https://fledg.re"
+homepage = "https://danu.li"
 readme = "README.md"
-keywords = ["test", "utils", "fledger"]
+keywords = ["test", "utils", "danu"]
 
 [dependencies]
 danu-modules = {path = "../danu-modules", version = "0.11"}

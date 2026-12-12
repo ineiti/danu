@@ -3,12 +3,12 @@ name = "danu-wasm"
 version = "0.11.0"
 edition = "2021"
 authors = ["Linus Gasser <linus@gasser.blue>"]
-description = "wasm-bindgen helper macros for danu/fledger"
-repository = "https://github.com/ineiti/fledger"
+description = "wasm-bindgen helper macros for danu"
+repository = "https://codeberg.org/ineiti/danu"
 license = "MIT OR Apache-2.0"
-homepage = "https://fledg.re"
+homepage = "https://danu.li"
 readme = "README.md"
-keywords = ["wasm", "fledger"]
+keywords = ["wasm", "danu"]
 
 [lib]
 proc-macro = true

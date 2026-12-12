@@ -2,4 +2,4 @@
 
 Here are two CLI binaries that can be run in libc environments.
 They both rely on the danu-arch and danu-node libraries to provide a
-signalling server and a binary implementation for fledger.
+signalling server and a binary implementation for danu.

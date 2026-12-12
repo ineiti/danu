@@ -342,7 +342,10 @@ mod test {
         let (n, o) = (new.to_str().unwrap(), old.to_str().unwrap());
 
         migrate_config_dir(n, o);
-        assert_eq!("keys", std::fs::read_to_string(new.join("fledger_config.yaml"))?);
+        assert_eq!(
+            "keys",
+            std::fs::read_to_string(new.join("fledger_config.yaml"))?
+        );
         assert!(!old.exists());
 
         // An existing new directory is never overwritten.

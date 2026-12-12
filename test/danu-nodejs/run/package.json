@@ -3,7 +3,7 @@
   "collaborators": [
     "Linus Gasser <linus@gasser.blue>"
   ],
-  "description": "gtk for WebRTC Fledger communication",
+  "description": "gtk for WebRTC danu communication",
   "version": "0.1.0",
   "license": "AGPLv3",
   "repository": {

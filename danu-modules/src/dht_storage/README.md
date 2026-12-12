@@ -11,7 +11,7 @@ exchange data.
 Before the DHT-Storage system can be used, it needs to be initialized with a Realm.
 You can find an example of how to set it up in [webpage.rs](../../tests/webpage.rs).
 For instructions how to set it up on the CLI, you can have a look at 
-[fledger](../../../cli/fledger/README.md).
+[danu](../../../cli/danu/README.md).
 If you want to use it in the browser, go to [fledg.re](https://web.fledg.re) and follow
 the instructions there.
 
@@ -20,7 +20,7 @@ the instructions there.
 Here is a short overview of the elements of the DHT-Storage.
 For more details, refer to [Flo](../flo/README.md).
 - `Realm` is a configuration for one DHT-storage. Each realm is independant of the others.
-- `Flo` is a Fledger Object and can store any data. Several pre-defined Flos exist, but most
+- `Flo` is a Danu Object and can store any data. Several pre-defined Flos exist, but most
   usage will be done with the `Blob`.
 - The admin and write conditions of a `Flo`, often pointing to a `FloAuth`, control who
   may update it. Every stored Flo is verified against them.

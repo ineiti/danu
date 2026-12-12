@@ -1,6 +1,6 @@
 # FlArch
 
-The Fledger Arch module holds common methods that are used by libc and wasm
+The Danu Arch module holds common methods that are used by libc and wasm
 implementation.
 The following methods / structures are available:
 - `DataStorage` allows to store key/value pairs in a file / localStorage
@@ -18,7 +18,7 @@ The following methods / structures are available:
 # Broker
 
 I wanted to create a common code for both the libc- and wasm-implementation for
-Fledger.
+Danu.
 Unfortunately it is difficult by the fact that libc allows to use threads
 (and sometimes needs them), so some structures need to have the `Send` and `Sync`
 traits.

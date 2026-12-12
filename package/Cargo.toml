@@ -2,10 +2,10 @@
 name = "danu"
 version = "0.1.0"
 edition = "2021"
-authors = ["Fledger Contributors"]
+authors = ["Danu Contributors"]
 license = "MIT OR Apache-2.0"
-description = "WASM-based browser library for Fledger network"
-repository = "https://github.com/ineiti/fledger"
+description = "WASM-based browser library for Danu network"
+repository = "https://codeberg.org/ineiti/danu"
 
 [features]
 

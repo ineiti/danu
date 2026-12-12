@@ -1,6 +1,6 @@
 //! # danu_modules::network - sending data over WebRTC in libc and wasm
 //!
-//! danu_modules::network is used in fledger to communicate between browsers.
+//! danu_modules::network is used in danu to communicate between browsers.
 //! It uses the WebRTC protocol and a signalling-server with websockets.
 //! The outstanding feature of this implementation is that it works
 //! both for WASM and libc with the same interface.
@@ -18,7 +18,7 @@
 //!
 //! - a WebRTC implementation on both ends: WebRTC exists for browsers, node, and since
 //!   the end of 2021 also as a rust-crate
-//! - a [signalling server](https://crates.io/crates/flsignal)
+//! - a [signalling server](https://crates.io/crates/danu-signal)
 //!   for the initial setup: as most browsers are behind a router,
 //!   it is not possible to connect directly without some help. The signalling server
 //!   is needed to exchange the information for setting up the communication
@@ -31,8 +31,8 @@
 //!   two endpoints using a server that forwards traffic in both directions
 //!
 //! Here is a
-//! [docker-compose.signalling.yaml](https://github.com/ineiti/fledger/tree/0.7.0/examples/docker-compose/docker-compose.signalling.yaml)
-//! ready to run the `flsignal` and [coturn](https://github.com/coturn/coturn).
+//! [docker-compose.signalling.yaml](https://codeberg.org/ineiti/danu/tree/0.7.0/examples/docker-compose/docker-compose.signalling.yaml)
+//! ready to run the `danu-signal` and [coturn](https://github.com/coturn/coturn).
 //!
 //! For a more in-depth presentation, including some pitfalls, I liked this article:
 //! [What is WebRTC and how to avoid its 3 deadliest pitfalls](https://www.mindk.com/blog/what-is-webrtc-and-how-to-avoid-its-3-deadliest-pitfalls/)
@@ -43,7 +43,7 @@
 //! you need a locally runing signalling server that you can spin up with:
 //!
 //! ```bash
-//! cd cli; cargo run --bin flsignal -- -v
+//! cd cli; cargo run --bin danu-signal -- -v
 //! ```
 //!
 //! For more debugging, it is sometimes useful to add `-vvv`, or even `-vvvv`, but then
@@ -100,9 +100,9 @@
 //! ```
 //!
 //! You can find this code and more examples in the examples directory here:
-//! <https://github.com/ineiti/fledger/tree/0.7.0/examples>
+//! <https://codeberg.org/ineiti/danu/tree/0.7.0/examples>
 //! Other examples include a full example with a shared code, a libc and a wasm implementation:
-//! [Ping-Pong](https://github.com/ineiti/fledger/tree/0.7.0/examples/ping-pong).
+//! [Ping-Pong](https://codeberg.org/ineiti/danu/tree/0.7.0/examples/ping-pong).
 //!
 //! ## Features
 //!
@@ -134,10 +134,10 @@
 //! one way to do so is to use [trunk](https://trunkrs.dev/), which allows
 //! you to write the wasm part very similar to the libc part.
 //!
-//! In fledger, this is accomplished with the following structure:
+//! In danu, this is accomplished with the following structure:
 //!
 //! ```text
-//!   danu_browser  fledger-cli
+//!   danu_browser  danu-cli
 //!         \    /
 //!         shared
 //!           |
@@ -146,10 +146,10 @@
 //!
 //! The `shared` code only depends on the `danu_modules::network` crate without a given feature.
 //! It is common between the WASM and the libc implementation.
-//! Only the `danu_browser` and `fledger-cli` depend on the `danu_modules::network` crate with the
+//! Only the `danu_browser` and `danu-cli` depend on the `danu_modules::network` crate with the
 //! appropriate feature set.
 //!
-//! You can find an example in the [ping-pong](https://github.com/ineiti/fledger/tree/0.7.0/examples/ping-pong/) directory.
+//! You can find an example in the [ping-pong](https://codeberg.org/ineiti/danu/tree/0.7.0/examples/ping-pong/) directory.
 //!
 //! ## libc
 //!

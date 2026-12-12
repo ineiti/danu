@@ -21,10 +21,10 @@ This file is in place of github issues, as currently I'm mostly developing on my
 ### Bugs
 
 - tags can get the same name and then overrides other tags with the same name
-- cli/fledger seems to remove some of the cuckoos when updating a page
+- cli/danu seems to remove some of the cuckoos when updating a page
 - under some circumstances, the locally stored pages get lost
   - probably because the cuckoos are missing, so they are not displayed
-  - update of fledger version?
+  - update of danu version?
   - update of root page?
 
 
@@ -60,7 +60,7 @@ This file is in place of github issues, as currently I'm mostly developing on my
 signalling server
 
 ## Bugs
-- when opening fledger in more than one tab, it bugs
+- when opening danu in more than one tab, it bugs
 - danu-modules/web_proxy has horrible error handling - too many `expect`s
   - show an error if no nodes are connected
 - danu-arch/webrtc errors - perhaps not necessary to fix if matchbox works:
@@ -87,7 +87,7 @@ Various:
 
 ## Reaching out
 
-Added fledger to blog: https://ineiti.ch/projects/fledger/
+Added danu to blog: https://ineiti.ch/projects/fledger/
 
 # Dates
 
@@ -253,7 +253,7 @@ There has been lots of work throughout the last 6 months
 
 2022-04-24:
 - Finish DataStorageFile
-- Add configuration options to fledger CLI
+- Add configuration options to danu CLI
 - Available nodes are not updated, so a node will not try to connect to a new node
 - follower drops messages because it's not correctly connected - but the gossip event module
   still sends a message - why? Does the random module send out a ListUpdate before it has the

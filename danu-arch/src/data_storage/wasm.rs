@@ -412,7 +412,7 @@ mod tests {
     wasm_bindgen_test_configure!(run_in_browser);
 
     fn db_name() -> String {
-        format!("flarch_test_{}", js_sys::Math::random())
+        format!("danu_arch_test_{}", js_sys::Math::random())
     }
 
     /// Opens the database again until it holds `expected`, or fails after 2s.

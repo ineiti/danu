@@ -3,12 +3,12 @@ name = "danu-macro"
 version = "0.11.0"
 edition = "2021"
 authors = ["Linus Gasser <linus@gasser.blue>"]
-description = "Macros for fledger"
-repository = "https://github.com/ineiti/fledger"
+description = "Macros for danu"
+repository = "https://codeberg.org/ineiti/danu"
 license = "MIT OR Apache-2.0"
-homepage = "https://fledg.re"
+homepage = "https://danu.li"
 readme = "README.md"
-keywords = ["utils", "fledger"]
+keywords = ["utils", "danu"]
 
 [features]
 node = []

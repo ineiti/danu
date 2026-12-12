@@ -1,6 +1,6 @@
-# Raw Fledger modules
+# Raw Danu modules
 
-This crate holds the raw modules for Fledger.
+This crate holds the raw modules for danu.
 They are written in a way to be as reusable as possible.
 For this, most modules have the following structure:
 
@@ -58,7 +58,7 @@ This part does not handle any messages to/from the system, but only provides
 the actual algorithm.
 This might include cryptographic calculations, caching, updating, and other
 tasks necessary for the functionality.
-Write it in a way that it can also be used by a non-fledger project.
+Write it in a way that it can also be used by a non-danu project.
 If possible, no async should be used in this implementation.
 
 2. Message Handling: create all messages that this module should receive or

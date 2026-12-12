@@ -1,6 +1,7 @@
-# Fledger Object (Flo)
+# Flo
 
-A Fledger Object (Flo) is the basic data structure in Fledger.
+A Flo is the basic data structure of danu: like the flow of the river Danu,
+it carries the data through the network.
 It holds data, governed by two conditions (see the module documentation in [flo.rs](./flo.rs)):
 
 - the **admin condition** `A`: who may replace `A` itself or `W`

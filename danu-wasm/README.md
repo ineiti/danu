@@ -1,7 +1,7 @@
 # danu-wasm
 
-`wasm-bindgen` helper proc-macros for danu/fledger. Extracted from `danu-macro`
-so they can evolve independently of the other fledger macros.
+`wasm-bindgen` helper proc-macros for danu. Extracted from `danu-macro`
+so they can evolve independently of the other danu macros.
 
 These macros generate `wasm-bindgen` wrappers (classes, getters/setters and
 TypeScript type definitions) for use under `target_family = "wasm"`. On native

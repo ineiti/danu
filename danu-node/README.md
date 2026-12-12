@@ -1,6 +1,6 @@
-# Fledger Node Logic
+# Danu Node Logic
 
-This directory holds the logic for a Fledger Node.
+This directory holds the logic for a Danu Node.
 The `Node` structure sets up the different modules from
 `danu-modules` and connects them with each other.
 

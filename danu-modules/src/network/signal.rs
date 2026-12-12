@@ -45,7 +45,7 @@
 //! # Usage of the signalling server
 //!
 //! You can find an example of how the signalling server is used in
-//! <https://github.com/ineiti/fledger/tree/0.7.0/cli/flsignal/src/main.rs>
+//! <https://codeberg.org/ineiti/danu/tree/0.7.0/cli/flsignal/src/main.rs>
 
 use bimap::{BiMap, Overwritten};
 use rand::{rngs::StdRng, seq::IteratorRandom, SeedableRng};
