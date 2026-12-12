@@ -2,18 +2,18 @@
 //! to other messages, and then decide on a leader as the tab which started
 //! first (plus some randomness for reloading tabs).
 
-use flarch::{
+use danu_arch::{
     add_translator,
     broker::Broker,
     data_storage::{DataStorage, DataStorageIndexedDB},
 };
-use flmodules::{
+use danu_modules::{
     dht_router::broker::DHTRouterIn,
     dht_storage::broker::DHTStorageIn,
     nodeconfig::NodeInfo,
     timer::{BrokerTimer, TimerMessage},
 };
-use flnode::node;
+use danu_node::node;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 

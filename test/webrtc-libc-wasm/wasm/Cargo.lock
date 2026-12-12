@@ -786,7 +786,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3076410a55c90011c298b04d0cfa770b00fa04e1e3c97d3f6c9de105a03844"
 
 [[package]]
-name = "flarch"
+name = "danu-arch"
 version = "0.10.1"
 dependencies = [
  "anyhow",
@@ -796,7 +796,7 @@ dependencies = [
  "chrono",
  "enum-display",
  "env_logger",
- "flmacro",
+ "danu-macro",
  "futures",
  "js-sys",
  "log",
@@ -821,7 +821,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "flcrypto"
+name = "danu-crypto"
 version = "0.10.0"
 dependencies = [
  "anyhow",
@@ -830,8 +830,8 @@ dependencies = [
  "bytes",
  "ed25519-dalek",
  "enum_dispatch",
- "flarch",
- "flmacro",
+ "danu-arch",
+ "danu-macro",
  "futures",
  "log",
  "rand 0.8.5",
@@ -844,7 +844,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "flmacro"
+name = "danu-macro"
 version = "0.10.0"
 dependencies = [
  "proc-macro2",
@@ -853,7 +853,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "flmodules"
+name = "danu-modules"
 version = "0.10.0"
 dependencies = [
  "anyhow",
@@ -864,9 +864,9 @@ dependencies = [
  "bytes",
  "ed25519-compact",
  "ed25519-dalek",
- "flarch",
- "flcrypto",
- "flmacro",
+ "danu-arch",
+ "danu-crypto",
+ "danu-macro",
  "futures",
  "getrandom 0.2.16",
  "itertools",
@@ -2697,8 +2697,8 @@ dependencies = [
  "anyhow",
  "async-trait",
  "console_error_panic_hook",
- "flarch",
- "flmodules",
+ "danu-arch",
+ "danu-modules",
  "futures",
  "js-sys",
  "log",

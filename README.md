@@ -57,7 +57,7 @@ student project was finished in Autumn '24, and a new one started in Spring '25:
 
 - Derya Cögendez worked on [Churning Mixers](https://c4dt.epfl.ch/wp-content/uploads/2025/01/2025-01-derya_cogendez_churning_mixers.pdf) with the experimental repo here: [student_24_fledger](https://github.com/dedis/student_24_fledger)
 - Yohan Max Abehssera started to work in Feb. 2025 on `Fair Sharing` to implement a tit-for-tat
-  sharing mechanism for the [DHTStorage](./flmodules/src/dht_storage/) module
+  sharing mechanism for the [DHTStorage](./danu-modules/src/dht_storage/) module
 
 ## Project Directory
 
@@ -66,13 +66,13 @@ student project was finished in Autumn '24, and a new one started in Spring '25:
 A set of _shared_ crates implement the basic functionality, without the actual implementation
 of the network code:
 
-- [Decentralized modules](./flmodules/) - modules that are usable for decentralized projects
-- [flnode](./flnode) - a generic implementation of a fledger-node, mostly connecting all
+- [Decentralized modules](./danu-modules/) - modules that are usable for decentralized projects
+- [danu-node](./danu-node) - a generic implementation of a fledger-node, mostly connecting all
   _flmodules_ together and with the network
-- [flarch](./flarch) - architecture dependant implementations for some async tools
-- [flmacro](./flmacro) - macro for easier definitions of `async_trait(?Send)`
-- [flcrypto](./flcrypto) - signers, verifiers, N-of-T conditions and encryption
-- [dawasm](./dawasm) - `wasm-bindgen` helper macros for the wasm exports
+- [danu-arch](./danu-arch) - architecture dependant implementations for some async tools
+- [danu-macro](./danu-macro) - macro for easier definitions of `async_trait(?Send)`
+- [danu-crypto](./danu-crypto) - signers, verifiers, N-of-T conditions and encryption
+- [danu-wasm](./danu-wasm) - `wasm-bindgen` helper macros for the wasm exports
 
 ### Binaries
 
@@ -80,15 +80,15 @@ The following components are available that are used to create the fledger-binar
 - [Command Line Interfaces](./cli) - command line binaries
   - [Signalling server](./cli/flsignal) - the signalling server for the WebRTC connections
   - [Fledger node](./cli/fledger) - a fledger node implementation for the command line
-- [Browser implementation](./flbrowser) - web-frontend using the wasm-implementation
+- [Browser implementation](./danu-browser) - web-frontend using the wasm-implementation
 - [npm package](./package) - the `@fledger/danu` wasm library for TypeScript
 
 ### Implementations and Tests
 
 These are the actual implementations of the WebRTC and Websocket for wasm and libc:
-- [WebRTC and Websocket implementations](./flarch) - wasm and libc implementations for WebRTC and Websockets
+- [WebRTC and Websocket implementations](./danu-arch) - wasm and libc implementations for WebRTC and Websockets
 - [Test directory](./test) - several implementations for testing
-- [Example directory](./examples) - examples for how to use flarch
+- [Example directory](./examples) - examples for how to use danu-arch
 
 ## Next steps
 
@@ -113,7 +113,7 @@ If you want to use docker, you can download the `docker-compose.yaml` file and u
 run two nodes on your server:
 
 ```bash
-curl https://raw.githubusercontent.com/ineiti/fledger/refs/heads/main/examples/docker-compose/docker-compose.flnode.yaml
+curl https://raw.githubusercontent.com/ineiti/fledger/refs/heads/main/examples/docker-compose/docker-compose.danu-node.yaml
 docker compose up -d
 ```
 
@@ -164,9 +164,9 @@ to use rust.
 
 ## Add new Modules
 
-If you want to add a new module, you can use the [template](./flmodules/src/template/) module
+If you want to add a new module, you can use the [template](./danu-modules/src/template/) module
 by copying it, and changing the name.
-You will find information about how to add a new module in the [flmodules/README.md](./flmodules/README.md).
+You will find information about how to add a new module in the [danu-modules/README.md](./danu-modules/README.md).
 
 # License
 

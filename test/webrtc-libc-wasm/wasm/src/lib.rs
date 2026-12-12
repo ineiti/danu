@@ -1,14 +1,14 @@
 use wasm_bindgen::prelude::*;
 
-use flarch::{broker::Destination, tasks::wait_ms, web_rtc::connection::ConnectionConfig};
-use flmodules::{
+use danu_arch::{broker::Destination, tasks::wait_ms, web_rtc::connection::ConnectionConfig};
+use danu_modules::{
     network::{
         broker::{NetworkIn, NetworkOut},
         network_start,
     },
     timer::Timer,
 };
-use flmodules::{
+use danu_modules::{
     nodeconfig::{NodeConfig, NodeInfo},
     router::messages::NetworkWrapper,
 };
@@ -67,11 +67,8 @@ async fn run_app() -> anyhow::Result<()> {
                             Destination::NoTap,
                             NetworkIn::MessageToNode(
                                 other.first().unwrap().get_id(),
-                                NetworkWrapper::wrap_yaml(
-                                    MODULE_NAME,
-                                    &HELLO.to_string(),
-                                )
-                                .expect("Creating NetworkWrapper"),
+                                NetworkWrapper::wrap_yaml(MODULE_NAME, &HELLO.to_string())
+                                    .expect("Creating NetworkWrapper"),
                             ),
                         )?;
                     }

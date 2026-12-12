@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use flarch::nodeids::NodeID;
-use flmodules::nodeconfig::NodeInfo;
+use danu_arch::nodeids::NodeID;
+use danu_modules::nodeconfig::NodeInfo;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum PingPongIn {

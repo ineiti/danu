@@ -6,11 +6,11 @@
 
 use std::{collections::HashMap, fmt::Debug};
 
-use flarch::{
+use danu_arch::{
     data_storage::{DataStorage, DataStorageIndexedDB},
     nodeids::NodeID,
 };
-use flmodules::{
+use danu_modules::{
     dht_router::broker::DHTRouterOut,
     dht_storage::{self, broker::DHTStorageOut, core::FloCuckoo},
     flo::{
@@ -20,7 +20,7 @@ use flmodules::{
     network::{broker::NetworkOut, signal::FledgerConfig},
     nodeconfig::{self, NodeInfo},
 };
-use flnode::node::Node;
+use danu_node::node::Node;
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 

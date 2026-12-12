@@ -1,18 +1,18 @@
 use clap::{Parser, Subcommand};
 
-use flarch::{
+use danu_arch::{
     data_storage::{DataStorage, DataStorageFile},
     nodeids::NodeID,
     tasks::wait_ms,
     web_rtc::connection::{ConnectionConfig, HostLogin},
 };
-use flmodules::{
+use danu_modules::{
     dht_router::broker::DHTRouter,
     dht_storage::broker::DHTStorage,
     flo::realm::RealmID,
     network::{broker::NetworkIn, signal::SIGNAL_VERSION},
 };
-use flnode::{node::Node, version::VERSION_STRING};
+use danu_node::{node::Node, version::VERSION_STRING};
 use page::{Page, PageCommands};
 use realm::{RealmCommands, RealmHandler};
 
@@ -24,7 +24,7 @@ mod realm;
 #[command(author, version, about, long_about = None)]
 pub struct Args {
     /// Path to the configuration directory
-    #[arg(short, long, default_value = "./flnode")]
+    #[arg(short, long, default_value = "./danu_node")]
     config: String,
 
     /// Set the name of the node - reverts to a random value if not given
@@ -111,7 +111,7 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
     let mut logger = env_logger::Builder::new();
-    logger.filter_module("fl", args.verbosity.clone().log_level_filter());
+    logger.filter_module("danu", args.verbosity.clone().log_level_filter());
     logger.parse_env("RUST_LOG");
     logger.try_init().expect("Failed to initialize logger");
 

@@ -7,12 +7,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use flarch::{
+use danu_arch::{
     add_translator,
     broker::{serialize_to_json, Broker, SubsystemHandler},
     platform_async_trait,
 };
-use flmodules::{
+use danu_modules::{
     dht_storage::{broker::DHTStorageIn, core::FloCuckoo},
     flo::{
         blob::{self, BlobFamily, BlobPath},
@@ -313,9 +313,9 @@ mod tests {
     use std::collections::HashMap;
 
     use bytes::Bytes;
-    use flarch::nodeids::U256;
-    use flcrypto::{access::Condition, signer::SignerTrait, signer_ed25519::SignerEd25519};
-    use flmodules::{
+    use danu_arch::nodeids::U256;
+    use danu_crypto::{access::Condition, signer::SignerTrait, signer_ed25519::SignerEd25519};
+    use danu_modules::{
         dht_storage::core::{FloCuckoo, RealmConfig},
         flo::{
             blob::{BlobFamily, FloBlobPage},

@@ -2,9 +2,8 @@
 resolver = "2"
 
 members = [
-    "fl*",
+    "danu-*",
     "cli/*",
-    "dawasm",
 ]
 
-exclude = ["flbrowser", "test", "examples", "package", "frontend"]
+exclude = ["danu-browser", "test", "examples", "package"]

@@ -13,7 +13,7 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
 ### Added
 - broker
   - added ReadableStream 'taps'
-- flarch
+- danu-arch
   - IndexedDB storage
 - forgejo
   - Added workflows file for forgejo. Don't forget to add the following to the runner:
@@ -21,14 +21,14 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   labels:                                                                                                                                                            
     - ubuntu-latest:docker://ghcr.io/catthehacker/ubuntu:act-22.04                                                                                                   
 ```
-- flcrypto
+- danu-crypto
   - `Encryptor` / `Decryptor` with X25519 ECDH and AES256-GCM encryption
   - `EncryptorArgon` / `DecryptorArgon` — password-recoverable key pair derived via Argon2id
   - `EncryptorID` — dedicated identity type for encryptors, distinct from `KeyPairID`
   - `EncryptorSlots` — newtype struct over `HashMap<EncryptorID, Bytes>` with `encrypt`,
     `decrypt`, `contains`, `add_encryptor`, `remove` methods
   - `Argon2KdfParams` with `testing()` helper for fast tests
-- flmodules::flo
+- danu_modules::flo
   - `EncryptedData` / `FloEncrypted` — AES256-GCM encrypted Flo with one slot per
     authorized decryptor, unencrypted `clear` field, and nonce-prepended `ciphertext`
   - `AccountKeys` / `FloKeys` — the keys Flo of a `FloAuth`: the `AccountSecrets` of an Auth,
@@ -41,26 +41,26 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - the closest node and two replicas store a Flo even when their realm is full
 
 ### Removed
-- flmodules::flo
+- danu_modules::flo
   - `FloEncryptionBox` / `EncryptionBox` (slots now inline in `FloEncrypted`)
   - `FlAccount` / `FloAccount` (replaced by the keys Flo of a `FloAuth`)
 - package
   - clean npm package for front-end development
   - use BroadcastChannel to allow for multiple tabs
 - frontend
-  - the unused TypeScript frontend: flbrowser stays the web UI
+  - the unused TypeScript frontend: danu-browser stays the web UI
 
 ### Fixed
-- flarch
+- danu-arch
   - wasm IndexedDB storage: sets and removes go through one write queue, so no lock is
     held across an await, and writes queued during a drain are not delayed
   - wasm WebRTC: the data channel is an `Rc<RefCell>` instead of an `Arc<Mutex>`
 - package
-  - the wasm build: use the `FloID` and `RealmID` classes of flmodules instead of
+  - the wasm build: use the `FloID` and `RealmID` classes of danu-modules instead of
     defining them a second time
 - cli/fledger
   - better following of updates and display of realms
-- flcrypto
+- danu-crypto
   - Badge cycles and the `NotAvailable` panic
   - signatures bind the Auth and Badge versions
 - dht_storage
@@ -69,7 +69,10 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
 
 ### Changed
 - renaming to danu (breaking: the FloV2 network needs a reset)
-  - FloV2 hash domains and `flcrypto::Condition` hashes use `ican.li.danu.*`
+  - crates `flarch`, `flcrypto`, `flmacro`, `flmodules`, `flnode`, `flbrowser`
+    and `dawasm` are now `danu-arch`, `danu-crypto`, `danu-macro`,
+    `danu-modules`, `danu-node`, `danu-browser` and `danu-wasm` (0.11)
+  - FloV2 hash domains and `danu_crypto::Condition` hashes use `ican.li.danu.*`
   - all `FLO_TYPE`s use `ican.li.danu.*`; Flos converted from FloV1 keep their
     old type, accepted through `FloContent::LEGACY_FLO_TYPE`
   - `KeyPairID` and `EncryptorID` domains are kept, so keys keep their IDs
@@ -84,16 +87,16 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
     ed25519-dalek / x25519-dalek 3, aes-gcm 0.11, argon2 0.6, syn 3 and webrtc 0.21;
     held back: serde_yaml 0.8 (stored format), reqwest 0.12 (TLS provider),
     yew 0.20 (ybc)
-  - flarch: libc WebRTC ported to the webrtc 0.20+ API (event handler per peer
+  - danu-arch: libc WebRTC ported to the webrtc 0.20+ API (event handler per peer
     connection, polled data channel), with a libc↔libc connect/send/reset test
-  - flcrypto test checks that keys, signatures and ciphertexts stored with
+  - danu-crypto test checks that keys, signatures and ciphertexts stored with
     the previous crates still load, verify and decrypt
 
 ## [0.10.0] - 2025-11-11
 
 ### Added
 
-- flbrowser
+- danu-browser
   - add editing of new pages
   - show cuckoo pages on the bottom
 
@@ -103,13 +106,13 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
 - added Modules::stable for a default of all modules which should be used
 - Using Node::start_network
 - adding TimerBroker to network_start
-- flarch::Browser got macros for handling forward messages
+- danu_arch::Browser got macros for handling forward messages
 - WebRTCConnInput, WebRTCConnOutput to WebRTCConnIn, WebRTCConnOut
 - Adding NetworkMessage to NetworkOut
 - removed possibility to give configuration on the URL
 - handle connections and disconnections better
 - created different templates
-- updated flmodules to match templates:
+- updated danu-modules to match templates:
   - dht_router
   - dht_storage
   - gossip_events
@@ -124,8 +127,8 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
 ### Fixed
 
 - enforce single tab and only one connection per node-ID
-- flmodules::network - add chunking of big messages
-- flmodules::realmstorage - avoid cycling of flos when
+- danu_modules::network - add chunking of big messages
+- danu_modules::realmstorage - avoid cycling of flos when
 flo A and B replace each other
 - webrtc sends first message before connection setup message
 - don't delete DHTStorage when changing nodes
@@ -134,10 +137,10 @@ flo A and B replace each other
 ## [0.9.2] - 2025-05-11
 
 ### Added
-- flbrowser - page edits, cuckoos, parents, children
+- danu-browser - page edits, cuckoos, parents, children
 
 ### Changed
-- flbrowser - re-arranging files and modularizing a bit more
+- danu-browser - re-arranging files and modularizing a bit more
 - DHT_router
   - change broadcast:
     - add NeighborMessage which is not forwarded
@@ -154,9 +157,9 @@ flo A and B replace each other
 ### Added
 
 ### Changed
-- flarch::Broker - replaced `Broker` with `BrokerIO` everywhere
-- flmodules::* - unified the use of `broker.rs` / `message.rs` / `core.rs` in all modules
-- flcrypto / flmodules::flo - simplified usage of Flos wrt signing
+- danu_arch::Broker - replaced `Broker` with `BrokerIO` everywhere
+- danu_modules::* - unified the use of `broker.rs` / `message.rs` / `core.rs` in all modules
+- danu-crypto / danu_modules::flo - simplified usage of Flos wrt signing
 - using `VersionedSerde` for node configurations now
 - config files are now stored as `.yaml` instead of `.toml`
 
@@ -170,18 +173,18 @@ It is a mostly working version of the dht_storage module, but most of the CLI to
 and web-frontend are still missing.
 
 ### Added
-- flcrypto: for some basic cryptography wrappers around different types of signatures
-- flmacro: with macros for simplifying the `Send` / `Sync`
-- flmodules::flo handling Fledger Objects
-- flmodules::dht_router implements a routing based on Kademlia
-- flmodules::dht_storage to store FLOs in a distributed hash table
+- danu-crypto: for some basic cryptography wrappers around different types of signatures
+- danu-macro: with macros for simplifying the `Send` / `Sync`
+- danu_modules::flo handling Fledger Objects
+- danu_modules::dht_router implements a routing based on Kademlia
+- danu_modules::dht_storage to store FLOs in a distributed hash table
 
 ### Fixed
 - reconnections should work better now, both for libc and wasm
 - removed mdns calls, so it doesn't flood my home network
 
 ### Changed
-- re-arranged file names in the flmodules section, to better fit with the `template` module
+- re-arranged file names in the danu-modules section, to better fit with the `template` module
 - changed the names of the networking messages
 - added an `Overlay` module to abstract the network handling
 - more changes in names of the messages to remove ambiguities
@@ -203,12 +206,12 @@ and web-frontend are still missing.
 - use tokio::sync::watch to pass configuration from `Translate` to `Broker`
 - re-arranged modules:
   - removed flnet
-  - put all arch-dependant code to flarch
+  - put all arch-dependant code to danu-arch
   - replaced feature-flags "wasm", "libc", "nosend" with #[cfg(target_family="(wasm|unix)")]
-- updated login screen in flbrowser
+- updated login screen in danu-browser
 
 ### Removed
-- flnet went into flarch and flmodules
+- flnet went into danu-arch and danu-modules
 
 ### Added
 - Create a template to fill out

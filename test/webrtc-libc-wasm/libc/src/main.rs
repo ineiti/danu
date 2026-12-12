@@ -1,9 +1,9 @@
-use flarch::{
+use danu_arch::{
     nodeids::U256,
     start_logging_filter,
     web_rtc::{connection::ConnectionConfig, web_socket_server::WebSocketServer},
 };
-use flmodules::{
+use danu_modules::{
     network::{
         broker::{BrokerNetwork, NetworkIn, NetworkOut},
         network_start,
@@ -11,7 +11,7 @@ use flmodules::{
     },
     timer::Timer,
 };
-use flmodules::{nodeconfig::NodeConfig, router::messages::NetworkWrapper};
+use danu_modules::{nodeconfig::NodeConfig, router::messages::NetworkWrapper};
 
 const URL: &str = "ws://127.0.0.1:8765";
 const MODULE_NAME: &str = "LIBC_WASM";
@@ -24,7 +24,7 @@ const ACK: &str = "Got reply";
 /// returns once the wasm node acknowledges the reply. Fails after 60 seconds.
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    start_logging_filter(vec!["fl", "test_webrtc_libc"]);
+    start_logging_filter(vec!["danu", "test_webrtc_libc"]);
 
     log::info!("Starting signalling server");
     start_signal_server().await;
@@ -102,11 +102,11 @@ mod tests {
     use super::*;
     use std::sync::mpsc::Receiver;
 
-    use flarch::{start_logging_filter_level, tasks::wait_ms};
+    use danu_arch::{start_logging_filter_level, tasks::wait_ms};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 10)]
     async fn test_two_nodes() -> anyhow::Result<()> {
-        start_logging_filter_level(vec!["fl", "webrtc_test_libc"], log::LevelFilter::Info);
+        start_logging_filter_level(vec!["danu", "webrtc_test_libc"], log::LevelFilter::Info);
 
         log::info!("Starting signalling server");
         start_signal_server().await;

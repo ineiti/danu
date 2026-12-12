@@ -3,11 +3,11 @@ use std::collections::HashMap;
 use crate::{Fledger, FledgerState};
 use anyhow::anyhow;
 use clap::Subcommand;
-use flcrypto::{
+use danu_crypto::{
     access::Condition,
     signer::{SignerTrait, VerifierTrait},
 };
-use flmodules::{
+use danu_modules::{
     dht_storage::{broker::DHTStorage, core::Cuckoo},
     flo::{blob::BlobAccess, realm::RealmID, realm_view::RealmView},
 };

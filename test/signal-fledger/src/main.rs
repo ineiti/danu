@@ -1,15 +1,15 @@
-use flarch::{
+use danu_arch::{
     data_storage::{DataStorage, DataStorageTemp},
     start_logging_filter_level,
     tasks::wait_ms,
     web_rtc::{connection::ConnectionConfig, web_socket_server::WebSocketServer},
 };
-use flmodules::network::signal::{SignalConfig, SignalServer};
-use flnode::node::Node;
+use danu_modules::network::signal::{SignalConfig, SignalServer};
+use danu_node::node::Node;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    start_logging_filter_level(vec!["signal", "fl"], log::LevelFilter::Info);
+    start_logging_filter_level(vec!["signal", "danu"], log::LevelFilter::Info);
 
     let wss = WebSocketServer::new(8765).await?;
     let mut signal_server = SignalServer::start(

@@ -1,7 +1,7 @@
 use clap::{Parser, ValueEnum};
 
-use flarch::{start_logging_filter, web_rtc::connection::ConnectionConfig};
-use flmodules::{nodeconfig::NodeConfig, timer::Timer};
+use danu_arch::{start_logging_filter, web_rtc::connection::ConnectionConfig};
+use danu_modules::{nodeconfig::NodeConfig, timer::Timer};
 
 use examples_ping_pong_shared::{
     common::{NodeList, PingPongIn, PingPongOut},
@@ -25,12 +25,12 @@ enum Code {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    start_logging_filter(vec!["fl", "libc"]);
+    start_logging_filter(vec!["danu", "libc"]);
     let args = Args::parse();
 
     let nc = NodeConfig::new();
     let name = nc.info.name.clone();
-    let net = flmodules::network::network_start(
+    let net = danu_modules::network::network_start(
         nc.clone(),
         ConnectionConfig::from_signal(URL),
         &mut Timer::start().await?,

@@ -1,6 +1,6 @@
 [package]
 name = "fledger"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2021"
 authors = ["Linus Gasser <linus@gasser.blue>"]
 description = "The fledger server as a CLI"
@@ -12,10 +12,10 @@ keywords = ["network", "signalling", "webrtc"]
 categories = ["network-programming"]
 
 [dependencies]
-flarch = { path = "../../flarch", version = "0.10" }
-flmodules = { path = "../../flmodules", version = "0.10" }
-flnode = { path = "../../flnode", version = "0.10" }
-flcrypto = { path = "../../flcrypto", version = "0.10" }
+danu-arch = { path = "../../danu-arch", version = "0.11" }
+danu-modules = { path = "../../danu-modules", version = "0.11" }
+danu-node = { path = "../../danu-node", version = "0.11" }
+danu-crypto = { path = "../../danu-crypto", version = "0.11" }
 
 anyhow = {version = "1", features = ["backtrace"]}
 clap = "4"

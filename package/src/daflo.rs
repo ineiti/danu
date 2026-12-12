@@ -1,6 +1,6 @@
 //! wasm_bindgen compatible versions of FloWrappers.
 
-use flmodules::flo::{blob, flo};
+use danu_modules::flo::{blob, flo};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::wasm_bindgen;
 

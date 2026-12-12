@@ -696,6 +696,144 @@ dependencies = [
 ]
 
 [[package]]
+name = "danu-arch"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "btparse",
+ "bytes",
+ "chrono",
+ "danu-macro",
+ "enum-display",
+ "env_logger",
+ "futures",
+ "js-sys",
+ "log",
+ "rand 0.10.5",
+ "regex",
+ "rmp-serde",
+ "rtc",
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_json",
+ "serde_with",
+ "serde_yaml",
+ "sha2",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "wasmtimer",
+ "web-sys",
+ "webrtc",
+]
+
+[[package]]
+name = "danu-crypto"
+version = "0.11.0"
+dependencies = [
+ "aes-gcm",
+ "anyhow",
+ "argon2",
+ "async-recursion",
+ "base64 0.23.1",
+ "bytes",
+ "danu-arch",
+ "danu-macro",
+ "danu-wasm",
+ "ed25519-dalek",
+ "enum_dispatch",
+ "getrandom 0.4.4",
+ "hkdf",
+ "js-sys",
+ "rand 0.10.5",
+ "rmp-serde",
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_yaml",
+ "sha2",
+ "thiserror 2.0.21",
+ "wasm-bindgen",
+ "x25519-dalek",
+]
+
+[[package]]
+name = "danu-macro"
+version = "0.11.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "danu-modules"
+version = "0.11.0"
+dependencies = [
+ "aes-gcm",
+ "anyhow",
+ "async-recursion",
+ "async-trait",
+ "bimap",
+ "bitflags 2.13.2",
+ "bytes",
+ "danu-arch",
+ "danu-crypto",
+ "danu-macro",
+ "danu-wasm",
+ "ed25519-compact",
+ "futures",
+ "getrandom 0.2.17",
+ "itertools",
+ "js-sys",
+ "log",
+ "names",
+ "rand 0.10.5",
+ "regex",
+ "reqwest",
+ "rmp-serde",
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_derive",
+ "serde_json",
+ "serde_with",
+ "serde_yaml",
+ "sha2",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "danu-node"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "danu-arch",
+ "danu-crypto",
+ "danu-modules",
+ "log",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "danu-wasm"
+version = "0.11.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "darling"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -734,15 +872,6 @@ name = "data-encoding"
 version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
-
-[[package]]
-name = "dawasm"
-version = "0.10.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
 
 [[package]]
 name = "der"
@@ -998,146 +1127,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
-name = "flarch"
-version = "0.10.1"
-dependencies = [
- "anyhow",
- "async-trait",
- "btparse",
- "bytes",
- "chrono",
- "enum-display",
- "env_logger",
- "flmacro",
- "futures",
- "js-sys",
- "log",
- "rand 0.10.5",
- "regex",
- "rmp-serde",
- "rtc",
- "serde",
- "serde-wasm-bindgen",
- "serde_json",
- "serde_with",
- "serde_yaml",
- "sha2",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm-bindgen-test",
- "wasmtimer",
- "web-sys",
- "webrtc",
-]
-
-[[package]]
-name = "flcrypto"
-version = "0.10.0"
-dependencies = [
- "aes-gcm",
- "anyhow",
- "argon2",
- "async-recursion",
- "base64 0.23.1",
- "bytes",
- "dawasm",
- "ed25519-dalek",
- "enum_dispatch",
- "flarch",
- "flmacro",
- "getrandom 0.4.4",
- "hkdf",
- "js-sys",
- "rand 0.10.5",
- "rmp-serde",
- "serde",
- "serde-wasm-bindgen",
- "serde_yaml",
- "sha2",
- "thiserror 2.0.21",
- "wasm-bindgen",
- "x25519-dalek",
-]
-
-[[package]]
 name = "fledger-node"
 version = "0.0.0"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
+ "danu-arch",
+ "danu-node",
  "femme",
- "flarch",
- "flnode",
  "log",
  "wasm-bindgen",
  "wasm-bindgen-futures",
-]
-
-[[package]]
-name = "flmacro"
-version = "0.10.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "flmodules"
-version = "0.10.0"
-dependencies = [
- "aes-gcm",
- "anyhow",
- "async-recursion",
- "async-trait",
- "bimap",
- "bitflags 2.13.2",
- "bytes",
- "dawasm",
- "ed25519-compact",
- "flarch",
- "flcrypto",
- "flmacro",
- "futures",
- "getrandom 0.2.17",
- "itertools",
- "js-sys",
- "log",
- "names",
- "rand 0.10.5",
- "regex",
- "reqwest",
- "rmp-serde",
- "serde",
- "serde-wasm-bindgen",
- "serde_derive",
- "serde_json",
- "serde_with",
- "serde_yaml",
- "sha2",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "flnode"
-version = "0.10.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "flarch",
- "flcrypto",
- "flmodules",
- "log",
- "serde_json",
- "serde_yaml",
- "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]

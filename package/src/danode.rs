@@ -1,11 +1,11 @@
 //! DaNode is the basic class for the typescript library.
 
-use flarch::add_translator;
-use flarch::broker::serialize_to_json;
-use flarch::data_storage::DataStorageIndexedDB;
-use flmodules::dht_storage::broker::DHTStorageIn;
-use flmodules::flo::realm::WasmRealmID;
-use flmodules::timer::Timer;
+use danu_arch::add_translator;
+use danu_arch::broker::serialize_to_json;
+use danu_arch::data_storage::DataStorageIndexedDB;
+use danu_modules::dht_storage::broker::DHTStorageIn;
+use danu_modules::flo::realm::WasmRealmID;
+use danu_modules::timer::Timer;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 use web_sys::ReadableStream;

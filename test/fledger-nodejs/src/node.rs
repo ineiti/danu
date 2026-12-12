@@ -1,9 +1,9 @@
-use flarch::{
+use danu_arch::{
     data_storage::{DataStorage, DataStorageNode},
     tasks::wait_ms,
     web_rtc::connection::ConnectionConfig,
 };
-use flnode::node::Node;
+use danu_node::node::Node;
 use wasm_bindgen::prelude::*;
 
 #[cfg(not(feature = "local"))]

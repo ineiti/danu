@@ -61,9 +61,9 @@ signalling server
 
 ## Bugs
 - when opening fledger in more than one tab, it bugs
-- flmodules/web_proxy has horrible error handling - too many `expect`s
+- danu-modules/web_proxy has horrible error handling - too many `expect`s
   - show an error if no nodes are connected
-- flarch/webrtc errors - perhaps not necessary to fix if matchbox works:
+- danu-arch/webrtc errors - perhaps not necessary to fix if matchbox works:
   - Find why the network stalls after some time
   - Doesn't work in EPFL network
 
@@ -102,7 +102,7 @@ There has been lots of work throughout the last 6 months
     - add NeighborMessage which is not forwarded
     - DHTRouterIn::Broadcast sends to all active nodes a NeighborMessage
     - The answer is also a NeighborMessage
-- flbrowser
+- danu-browser
   - add editing of new pages
   - show cuckoo pages on the bottom
 - FLSignal
@@ -125,7 +125,7 @@ There has been lots of work throughout the last 6 months
   - Make different updates for data change and for rules change
   - Clean up the mess - it's still too much stuff calling criss-cross each other
   - Removed Rules and ACE
-- Test in `flmodules/test/webpage.rs`:
+- Test in `danu-modules/test/webpage.rs`:
   - complete, including cuckoos, limited memory.
 - Make the following tests work again:
   - `make cargo_test`
@@ -133,10 +133,10 @@ There has been lots of work throughout the last 6 months
   - `test/webrtc-libc-wasm`
 - Where are the Verifiers stored? In the DHT, like others
 - Store all necessary data for verification in the Flo itself
-- flnode/src/node.rs changes:
+- danu-node/src/node.rs changes:
   - instead of calling `update`, use the `template` version with a tap and a watcher
   - add the timer as an argument to the brokers which need it and remove the `add_timer` method
-- rewrite the flmodules/src/\*/broker.rs :
+- rewrite the danu-modules/src/\*/broker.rs :
   - move dht_storage way of broker.rs/message.rs to other brokers, too
 - Look at all TODOs
 - make all tests pass again
@@ -151,9 +151,9 @@ There has been lots of work throughout the last 6 months
     -    19 add_translator_o_ti
     -    4 add_translator_o_to
   - use `add_translator_link`
-- unify `flmodules/*/broker.rs`:
+- unify `danu-modules/*/broker.rs`:
   - make sure no trailing `.into()` for the messages are left
-- unify `flmodules/*/broker.rs`:
+- unify `danu-modules/*/broker.rs`:
   - naming: is it a verb? Subject?
   - rename `(From|To)Router` and `(From|To)*` into `Router(In|Out)` and `*(In|Out)`
   - add `type BrokerSome = Broker<SomeIn, SomeOut>`
@@ -163,7 +163,7 @@ There has been lots of work throughout the last 6 months
     - structure creates broker and `add_handler` the `message` structure
     - `message` structure takes zero or more of: config, DataStorage, `tokio::sync::watch<Stats>` and is a `Subsystem::Handler`
     - `core` does the core business
-- [flmodules::random_connections::messages] 0x6000007c4ab0 Dropping message to unconnected node f88f09414a048f67
+- [danu_modules::random_connections::messages] 0x6000007c4ab0 Dropping message to unconnected node f88f09414a048f67
   - fixed it, but there might still be some random droppings around. Keeping the log for the moment.
 
 2024-09-12:
@@ -180,12 +180,12 @@ There has been lots of work throughout the last 6 months
 - correctly interpret old config data
 
 2022-05-24:
-- DISPLAY: flbrowser displays last ping as descending, but it should increase
+- DISPLAY: danu-browser displays last ping as descending, but it should increase
 - BUG: messages get deleted after restart
 - CLEANUP:
   - move `NodeData` into `Node`
-  - `npm audit fix` in flbrowser
-  - rename `DataStorage` and perhaps move it back to flarch?
+  - `npm audit fix` in danu-browser
+  - rename `DataStorage` and perhaps move it back to danu-arch?
 
 2022-05-22:
 - Finalize usage of broker-modules in `Node` and `Network`:
@@ -196,7 +196,7 @@ There has been lots of work throughout the last 6 months
 
 2022-05-21:
 - cleanup `flutils`:
-  - move `broker` to flmodules
+  - move `broker` to danu-modules
   - move `arch` to `impl`, but rename `impl` to `arch`, and `arch` to `tasks`
 - update READMEs
 
@@ -208,13 +208,13 @@ There has been lots of work throughout the last 6 months
 
 2022-05-16:
 - Finish porting of old fledger code:
-  - Add flnode binary
+  - Add danu-node binary
   - Add webpage
 - update web
 - Add connection-type again
 - ping-timeout now correctly disconnects nodes
 - Reconnection between two browsers doesn't work when quickly reconnecting -> probably difficult to fix
-- Check if it's possible to use flmodules::broker::Async instead of cfgattr -> No
+- Check if it's possible to use danu_modules::broker::Async instead of cfgattr -> No
 
 2022-05-13:
 - added test/fledger-node to test quickly reconnecting between webrtc-wasm
@@ -245,7 +245,7 @@ There has been lots of work throughout the last 6 months
 - Finish fledger-cli
   - Check why gossip module does excessive messaging
 - Add web
-  - check why the flmodules cannot be used with wasm - probably needs the proper #[cfg_attr] annotations
+  - check why the danu-modules cannot be used with wasm - probably needs the proper #[cfg_attr] annotations
 
 2022-04-29:
 - Fix TODO in broker with regard to wrong registration of subsystem
@@ -265,12 +265,12 @@ There has been lots of work throughout the last 6 months
 - Check why it doesn't correctly connect to the signalling server
 
 2022-04-22:
-- flnode/test/gossip_2 doesn't work anymore
+- danu-node/test/gossip_2 doesn't work anymore
 - link timer
 - add module-field in node messages at random
 
 2022-04-21:
-- Added flmodules and flnode crates
+- Added danu-modules and danu-node crates
 - Link it all together
 
 2022-04-15:

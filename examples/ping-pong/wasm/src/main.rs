@@ -4,12 +4,12 @@
 static ALLOC: wee_alloc::WeeAlloc = wee_alloc::WeeAlloc::INIT;
 
 use console_error_panic_hook::set_once as set_panic_hook;
-use flmodules::{nodeconfig::NodeConfig, timer::Timer};
+use danu_modules::{nodeconfig::NodeConfig, timer::Timer};
 use tokio::select;
 use ybc::TileCtx::{Ancestor, Child, Parent};
 use yew::prelude::*;
 
-use flarch::{broker::Broker, tasks::now, web_rtc::connection::ConnectionConfig};
+use danu_arch::{broker::Broker, tasks::now, web_rtc::connection::ConnectionConfig};
 
 use examples_ping_pong_shared::{
     common::{NodeList, PingPongIn, PingPongOut},
@@ -50,7 +50,7 @@ impl Component for App {
                 let pp_imp = self.pp_imp;
                 wasm_bindgen_futures::spawn_local(async move {
                     let id = config.info.get_id();
-                    let net = flmodules::network::network_start(
+                    let net = danu_modules::network::network_start(
                         config,
                         ConnectionConfig::from_signal(examples_ping_pong_shared::handler::URL),
                         &mut Timer::start().await.expect("Start timer"),
@@ -140,7 +140,7 @@ impl Component for App {
                         <ybc::Title
                             classes={classes!("has-text-white")}
                             size={ybc::HeaderSize::Is4}>
-                            {"flmodules::network Ping-Pong Example"}
+                            {"danu_modules::network Ping-Pong Example"}
                         </ybc::Title>
                     </ybc::NavbarItem>
                 }}
@@ -157,7 +157,7 @@ impl Component for App {
                         <ybc::Tile ctx={Parent} size={ybc::TileSize::Twelve}>
                             <ybc::Tile ctx={Parent}>
                                 <ybc::Tile ctx={Child} classes={classes!("content")}>
-                                <h1>{"flmodules::network example"}</h1>
+                                <h1>{"danu_modules::network example"}</h1>
                                 <h2>{"Running "}{pp_imp}</h2>
                                 <h2>{"Ping-pong logs for "}{&self.config.info.name}</h2>
                                 <pre>{logs}</pre>

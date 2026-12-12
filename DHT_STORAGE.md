@@ -8,7 +8,7 @@ A first use-case is to store and retrieve webpages from fledger:
 3. Your webpage is served from your node while it's online, or from other people's nodes when you're offline
 
 How the Flos are stored, synchronized and replicated is described in the
-[dht_storage module](./flmodules/src/dht_storage/README.md).
+[dht_storage module](./danu-modules/src/dht_storage/README.md).
 
 In a future version, fledger will also track how long you're online and how many other pages
 you're serving.
@@ -49,7 +49,7 @@ fledger page print <realm> <path> [file]
 
 A page is protected by a write condition on the `Verifier` of the node's `Signer`.
 The browser keeps this signer in its `localStorage`, and the CLI in its configuration
-directory (`./flnode` by default).
+directory (`./danu-node` by default).
 If you lose it, you can't modify your pages anymore.
 
 ## Technical details

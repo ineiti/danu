@@ -5,8 +5,8 @@ edition = "2021"
 
 [dependencies]
 examples-ping-pong-shared = { path = "../shared" }
-flmodules = { path = "../../../flmodules", version = "0.10" }
-flarch = { path = "../../../flarch", features = ["node"], version = "0.10" }
+danu-modules = { path = "../../../danu-modules", version = "0.11" }
+danu-arch = { path = "../../../danu-arch", features = ["node"], version = "0.11" }
 
 console_error_panic_hook = "0.1.7"
 log = "0.4"

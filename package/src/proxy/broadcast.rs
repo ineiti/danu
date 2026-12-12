@@ -1,6 +1,6 @@
 //! Implements the broadcast channel to communicate between tabs.
 
-use flarch::{
+use danu_arch::{
     broker::{Broker, SubsystemHandler},
     platform_async_trait,
 };
@@ -184,7 +184,7 @@ impl TabID {
 pub mod tests {
     use std::collections::HashMap;
 
-    use flarch::broker::Broker;
+    use danu_arch::broker::Broker;
     use tokio::sync::mpsc::UnboundedReceiver;
 
     use super::*;

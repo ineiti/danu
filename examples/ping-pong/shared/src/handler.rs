@@ -1,9 +1,9 @@
-use flarch::{
+use danu_arch::{
     broker::{Broker, SubsystemHandler},
     nodeids::{NodeID, U256},
     platform_async_trait,
 };
-use flmodules::{
+use danu_modules::{
     network::broker::{BrokerNetwork, NetworkIn, NetworkOut},
     nodeconfig::NodeInfo,
     router::messages::NetworkWrapper,
@@ -18,7 +18,7 @@ use crate::{
 /// This only runs on localhost.
 pub const URL: &str = "ws://localhost:8765";
 
-/// The PingPong structure is a simple implementation showing how to use the flmodules::network
+/// The PingPong structure is a simple implementation showing how to use the danu_modules::network
 /// module and the Broker to create a request/reply system for multiple
 /// nodes.
 /// To use the PingPong structure, it can be called from a libc binary or a
@@ -126,10 +126,10 @@ impl SubsystemHandler<PingPongIn, PingPongOut> for PingPong {
 mod tests {
     use std::time::Duration;
 
-    use flarch::{broker::Destination, start_logging};
-    use flmodules::network::broker::NetworkOut;
-    use flmodules::nodeconfig::NodeConfig;
-    use flmodules::testing::network_simul::{NetworkSimul, RouterNode};
+    use danu_arch::{broker::Destination, start_logging};
+    use danu_modules::network::broker::NetworkOut;
+    use danu_modules::nodeconfig::NodeConfig;
+    use danu_modules::testing::network_simul::{NetworkSimul, RouterNode};
 
     use super::*;
 

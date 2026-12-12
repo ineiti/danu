@@ -4,17 +4,17 @@ use std::str::FromStr;
 use std::time::Duration;
 use tokio_stream::StreamExt;
 
-use flarch::{
+use danu_arch::{
     nodeids::U256,
     start_logging_filter,
     tasks::{wait_ms, Interval},
     web_rtc::connection::ConnectionConfig,
 };
-use flmodules::{
+use danu_modules::{
     network::broker::{NetworkIn, NetworkOut},
     timer::Timer,
 };
-use flmodules::{nodeconfig::NodeConfig, router::messages::NetworkWrapper};
+use danu_modules::{nodeconfig::NodeConfig, router::messages::NetworkWrapper};
 
 #[derive(Parser, Debug)]
 struct Args {
@@ -40,7 +40,7 @@ enum Message {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    start_logging_filter(vec!["fl", "ping"]);
+    start_logging_filter(vec!["danu", "ping"]);
     let args = Args::parse();
 
     match args.action {
@@ -56,7 +56,7 @@ async fn ping() -> anyhow::Result<()> {
     let nc = NodeConfig::new();
     log::info!("Our node-ID is {:?}", nc.info.get_id());
     // Connect to the signalling server and wait for connection requests.
-    let mut net = flmodules::network::network_webrtc_start(
+    let mut net = danu_modules::network::network_webrtc_start(
         nc.clone(),
         ConnectionConfig::from_signal("ws://localhost:8765"),
         &mut Timer::start().await?,
@@ -94,7 +94,7 @@ async fn server() -> anyhow::Result<()> {
     // Create a random node-configuration. It uses serde for easy serialization.
     let nc = NodeConfig::new();
     // Connect to the signalling server and wait for connection requests.
-    let mut net = flmodules::network::network_webrtc_start(
+    let mut net = danu_modules::network::network_webrtc_start(
         nc.clone(),
         ConnectionConfig::from_signal("ws://localhost:8765"),
         &mut Timer::start().await?,
@@ -114,7 +114,7 @@ async fn client(server_id: &str) -> anyhow::Result<()> {
     // Create a random node-configuration. It uses serde for easy serialization.
     let nc = NodeConfig::new();
     // Connect to the signalling server and wait for connection requests.
-    let mut net = flmodules::network::network_webrtc_start(
+    let mut net = danu_modules::network::network_webrtc_start(
         nc.clone(),
         ConnectionConfig::from_signal("ws://localhost:8765"),
         &mut Timer::start().await?,

@@ -15,10 +15,10 @@ local = []
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-flnode = { path = "../flnode" }
-flarch = { path = "../flarch" }
-flmodules = { path = "../flmodules" }
-flcrypto = { path = "../flcrypto" }
+danu-node = { path = "../danu-node" }
+danu-arch = { path = "../danu-arch" }
+danu-modules = { path = "../danu-modules" }
+danu-crypto = { path = "../danu-crypto" }
 
 anyhow = "1.0.105"
 async-trait = "0.1.92"
@@ -56,7 +56,7 @@ opt-level = 's'
 lto = true
 codegen-units = 1
 
-# Used by the code that flarch's platform_async_trait and #[wasm_bindgen] on
+# Used by the code that danu-arch's platform_async_trait and #[wasm_bindgen] on
 # async functions generate.
 [package.metadata.cargo-machete]
 ignored = ["async-trait", "wasm-bindgen-futures"]

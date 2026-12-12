@@ -1,0 +1,25 @@
+[package]
+name = "danu-wasm-test"
+version = "0.1.0"
+edition = "2021"
+authors = ["Linus Gasser <linus@gasser.blue>"]
+description = "node-based wasm-pack tests for the danu-wasm proc macros"
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow = "1"
+danu-wasm = { path = "../../danu-wasm" }
+danu-arch = { path = "../../danu-arch" }
+wasm-bindgen = { version = "0.2", features = ["serde-serialize"] }
+wasm-bindgen-futures = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde-wasm-bindgen = "0.6"
+js-sys = "*"
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+# Used by the code that the danu-wasm macros generate.
+[package.metadata.cargo-machete]
+ignored = ["danu-arch", "js-sys", "serde-wasm-bindgen", "wasm-bindgen-futures"]

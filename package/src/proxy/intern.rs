@@ -3,18 +3,18 @@
 
 use std::collections::HashMap;
 
-use flarch::{
+use danu_arch::{
     add_translator,
     broker::{Broker, SubsystemHandler},
     data_storage::{DataStorage, DataStorageIndexedDB},
     platform_async_trait,
     web_rtc::connection::{ConnectionConfig, HostLogin},
 };
-use flmodules::{
+use danu_modules::{
     dht_router::broker::DHTRouterOut, dht_storage::broker::DHTStorageOut,
     network::broker::NetworkOut, nodeconfig::NodeConfig, Modules,
 };
-use flnode::node;
+use danu_node::node;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use web_sys::window;

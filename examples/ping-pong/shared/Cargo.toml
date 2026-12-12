@@ -3,8 +3,8 @@ edition = "2021"
 name = "examples-ping-pong-shared"
 
 [dependencies]
-flmodules = {path = "../../../flmodules", version = "0.10"}
-flarch = {path = "../../../flarch", version = "0.10"}
+danu-modules = {path = "../../../danu-modules", version = "0.11"}
+danu-arch = {path = "../../../danu-arch", version = "0.11"}
 
 anyhow = {version = "1", features = ["backtrace"]}
 async-trait = "0.1"
@@ -14,9 +14,9 @@ tokio = "1"
 tokio-stream = "0.1"
 
 [dev-dependencies]
-flmodules = {path = "../../../flmodules", version = "0.10", features = ["testing"]}
+danu-modules = {path = "../../../danu-modules", version = "0.11", features = ["testing"]}
 tokio = {version = "1", features = ["rt-multi-thread"]}
 
-# Used by the code that flarch's platform_async_trait generates.
+# Used by the code that danu-arch's platform_async_trait generates.
 [package.metadata.cargo-machete]
 ignored = ["async-trait"]

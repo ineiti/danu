@@ -17,7 +17,7 @@ Commands:
   stats   Prints the statistics of the different modules and then quits
 
 Options:
-  -c, --config <CONFIG>          Path to the configuration directory [default: ./flnode]
+  -c, --config <CONFIG>          Path to the configuration directory [default: ./danu-node]
   -n, --name <NAME>              Set the name of the node - reverts to a random value if not given
   -s, --signal-url <SIGNAL_URL>  Signalling server URL [default: wss://signal.fledg.re]
       --disable-turn-stun        Disables all stun and turn servers for local tests

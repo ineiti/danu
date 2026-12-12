@@ -1,12 +1,12 @@
 CLIs := fledger flsignal
 CLI_PATHS := $(patsubst %,cli/%,$(CLIs))
-CARGOS := $(CLI_PATHS) flarch flbrowser flcrypto flmacro \
-			flmodules flnode test/{signal-fledger,fledger-nodejs,webrtc-libc-wasm/{libc,wasm}} \
+CARGOS := $(CLI_PATHS) danu-arch danu-browser danu-crypto danu-macro \
+			danu-modules danu-node test/{signal-fledger,fledger-nodejs,webrtc-libc-wasm/{libc,wasm}} \
 			examples/ping-pong/{shared,libc,wasm}
-CARGO_LOCKS := . test test/{fledger-nodejs,webrtc-libc-wasm/wasm} flbrowser examples examples/ping-pong/wasm
+CARGO_LOCKS := . test test/{fledger-nodejs,webrtc-libc-wasm/wasm} danu-browser examples examples/ping-pong/wasm
 
 MAKE_TESTS := examples/ping-pong test/webrtc-libc-wasm
-CRATES := flcrypto flmacro flarch flmodules flnode
+CRATES := danu-crypto danu-macro danu-arch danu-modules danu-node
 SHELL := /bin/bash
 PKILL = @/bin/ps aux | grep "$1" | egrep -v "(grep|vscode|rust-analyzer)" | awk '{print $$2}' | xargs -r kill
 PUBLISH = --token $$CARGO_REGISTRY_TOKEN
@@ -28,20 +28,20 @@ cargo_test:
 	  ( cd $$c && cargo test ) || exit 1; \
 	done
 
-# The wasm packages: flarch's browser tests, the danu npm package with its
-# TypeScript and browser tests, and the dawasm smoke test. The browser tests
+# The wasm packages: danu-arch's browser tests, the danu npm package with its
+# TypeScript and browser tests, and the danu-wasm smoke test. The browser tests
 # need Chrome.
-wasm_test: flarch_test package_test dawasm_test
+wasm_test: arch_test package_test danu_wasm_test
 
-flarch_test:
-	cd flarch && wasm-pack test --headless --chrome
+arch_test:
+	cd danu-arch && wasm-pack test --headless --chrome
 
 package_test:
 	cd package && npm ci && make build && npm test
 	cd package && wasm-pack test --headless --chrome
 
-dawasm_test:
-	cd test/dawasm && make run
+danu_wasm_test:
+	cd test/danu-wasm && make run
 
 make_test:
 	echo "Tests which need to be inspected manually. But still run them in github workflows."
@@ -88,7 +88,7 @@ publish:
 	cargo-workspaces workspaces publish ${PUBLISH} --publish-as-is
 
 update_version:
-	echo "pub const VERSION_STRING: &str = \"$$( date +%Y-%m-%d_%H:%M )::$$( git rev-parse --short HEAD )\";" > flnode/src/version.rs
+	echo "pub const VERSION_STRING: &str = \"$$( date +%Y-%m-%d_%H:%M )::$$( git rev-parse --short HEAD )\";" > danu-node/src/version.rs
 
 kill:
 	$(call PKILL,flsignal)
@@ -106,15 +106,15 @@ build_cli_release: CARGO_FLAGS = --release
 build_cli_release: build_cli
 
 build_web_release:
-	cd flbrowser && trunk build --release
+	cd danu-browser && trunk build --release
 
 build_web:
-	cd flbrowser && trunk build
+	cd danu-browser && trunk build
 
 build_servers: build_cli build_web
 
 build_local_web:
-	cd flbrowser && trunk build --features local
+	cd danu-browser && trunk build --features local
 
 build_local: build_local_web build_cli
 
@@ -130,7 +130,7 @@ node_2:
 	cd cli && $(call FLEDGER,2)
 
 serve_local: kill build_local_web serve_two
-	cd flbrowser && RUST_BACKTRACE=1 trunk serve --features local -w . -w ../flmodules &
+	cd danu-browser && RUST_BACKTRACE=1 trunk serve --features local -w . -w ../danu-modules &
 	sleep 2
 	open http://localhost:8080
 

@@ -2,13 +2,13 @@ use std::time::Duration;
 use tokio::select;
 use tokio_stream::StreamExt;
 
-use flarch::{
+use danu_arch::{
     broker::Broker,
     nodeids::NodeID,
     tasks::{spawn_local, Interval},
 };
-use flmodules::nodeconfig::NodeInfo;
-use flmodules::{
+use danu_modules::nodeconfig::NodeInfo;
+use danu_modules::{
     network::broker::{BrokerNetwork, NetworkIn, NetworkOut},
     router::messages::NetworkWrapper,
 };

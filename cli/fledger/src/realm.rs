@@ -1,6 +1,6 @@
 use clap::Subcommand;
-use flcrypto::{access::Condition, signer::SignerTrait};
-use flmodules::{
+use danu_crypto::{access::Condition, signer::SignerTrait};
+use danu_modules::{
     dht_storage::core::RealmConfig,
     flo::{realm::Realm, realm_view::RealmViewBuilder},
 };

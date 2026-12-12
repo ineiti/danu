@@ -5,8 +5,8 @@ name = "examples-ping-pong-libc"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-flarch = {path = "../../../flarch", version = "0.10"}
-flmodules = {path = "../../../flmodules", version = "0.10"}
+danu-arch = {path = "../../../danu-arch", version = "0.11"}
+danu-modules = {path = "../../../danu-modules", version = "0.11"}
 examples-ping-pong-shared = {path = "../shared"}
 
 anyhow = {version = "1", features = ["backtrace"]}
