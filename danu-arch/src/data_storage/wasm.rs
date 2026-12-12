@@ -434,6 +434,23 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn local_storage_migrates_old_entries() {
+        let rnd = js_sys::Math::random().to_string().replace('.', "");
+        let (old, new) = (format!("fledger{rnd}"), format!("danu{rnd}"));
+        let mut legacy = DataStorageLocal::new(&old);
+        legacy.set("nodeConfig", "keys").unwrap();
+        legacy.set("both", "old").unwrap();
+        DataStorageLocal::new(&new).set("both", "new").unwrap();
+
+        let storage = DataStorageLocal::new_migrate(&new, &old);
+        assert_eq!(storage.get("nodeConfig").unwrap(), "keys");
+        assert_eq!(storage.get("both").unwrap(), "new");
+        assert_eq!(legacy.get("nodeConfig").unwrap(), "");
+        // An entry existing under both names keeps the old one untouched.
+        assert_eq!(legacy.get("both").unwrap(), "old");
+    }
+
+    #[wasm_bindgen_test]
     async fn sets_and_removes_reach_indexeddb() {
         let name = db_name();
         let mut storage = DataStorageIndexedDB::new(&name).await.unwrap();
