@@ -19,7 +19,7 @@ use realm::{RealmCommands, RealmHandler};
 mod page;
 mod realm;
 
-/// Fledger node CLI binary
+/// Danu node CLI binary
 #[derive(Parser, Debug, Clone)]
 #[command(author, version, about, long_about = None)]
 pub struct Args {
@@ -98,7 +98,7 @@ enum Commands {
     Stats {},
 }
 
-struct Fledger {
+struct Danu {
     node: Node,
     ds: DHTStorage,
     dr: DHTRouter,
@@ -138,10 +138,10 @@ async fn main() -> anyhow::Result<()> {
     };
     log::debug!("Connecting to websocket at {:?}", cc);
     let node = Node::start_network(Box::new(storage), node_config, cc).await?;
-    Fledger::run(node, args).await
+    Danu::run(node, args).await
 }
 
-pub enum FledgerState {
+pub enum DanuState {
     Connected(usize),
     DHTAvailable,
     Sync(usize),
@@ -149,12 +149,12 @@ pub enum FledgerState {
     Forever,
 }
 
-impl Fledger {
+impl Danu {
     async fn run(node: Node, args: Args) -> anyhow::Result<()> {
         let nc = &node.node_config.info;
         log::info!("Started node {}: {}", nc.get_id(), nc.name);
 
-        let mut f = Fledger {
+        let mut f = Danu {
             ds: node.dht_storage.as_ref().unwrap().clone(),
             dr: node.dht_router.as_ref().unwrap().clone(),
             node,
@@ -169,21 +169,21 @@ impl Fledger {
                 Commands::Stats {} => todo!(),
                 Commands::Page { command } => Page::run(f, command).await,
             },
-            None => f.loop_node(FledgerState::Forever).await,
+            None => f.loop_node(DanuState::Forever).await,
         }
     }
 
-    pub async fn loop_node(&mut self, state: FledgerState) -> anyhow::Result<()> {
+    pub async fn loop_node(&mut self, state: DanuState) -> anyhow::Result<()> {
         let mut count: usize = 0;
         self.node
             .broker_net
             .emit_msg_in(NetworkIn::WSUpdateListRequest)?;
         match state {
-            FledgerState::Connected(i) => log::info!("Waiting for {i} connected nodes"),
-            FledgerState::DHTAvailable => log::info!("Waiting for a DHT to be available"),
-            FledgerState::Sync(_) => log::info!("Synching with neighbours"),
-            FledgerState::Duration(i) => log::info!("Just hanging around {i} seconds"),
-            FledgerState::Forever => log::info!("Looping forever"),
+            DanuState::Connected(i) => log::info!("Waiting for {i} connected nodes"),
+            DanuState::DHTAvailable => log::info!("Waiting for a DHT to be available"),
+            DanuState::Sync(_) => log::info!("Synching with neighbours"),
+            DanuState::Duration(i) => log::info!("Just hanging around {i} seconds"),
+            DanuState::Forever => log::info!("Looping forever"),
         }
 
         let mut stats = self.dr.stats.borrow().clone();
@@ -193,9 +193,9 @@ impl Fledger {
             wait_ms(1000).await;
 
             if match state {
-                FledgerState::Connected(i) => self.dr.stats.borrow().active >= i,
-                FledgerState::DHTAvailable => !self.ds.stats.borrow().realm_stats.is_empty(),
-                FledgerState::Sync(i) => {
+                DanuState::Connected(i) => self.dr.stats.borrow().active >= i,
+                DanuState::DHTAvailable => !self.ds.stats.borrow().realm_stats.is_empty(),
+                DanuState::Sync(i) => {
                     if self.dr.stats.borrow().active == 0
                         || self.ds.stats.borrow().realm_stats.is_empty()
                     {
@@ -206,8 +206,8 @@ impl Fledger {
                     }
                     count > i
                 }
-                FledgerState::Duration(i) => count >= i,
-                FledgerState::Forever => {
+                DanuState::Duration(i) => count >= i,
+                DanuState::Forever => {
                     self.log(count as u32).await?;
                     false
                 }

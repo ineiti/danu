@@ -67,7 +67,7 @@ use danu_arch::{
 pub type BrokerSignal = Broker<SignalIn, SignalOut>;
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
-pub struct FledgerConfig {
+pub struct DanuConfig {
     pub system_realm: Option<RealmID>,
 }
 
@@ -246,7 +246,7 @@ impl SignalServer {
         self.challenges.remove_by_left(&challenge);
         msgs.append(&mut self.send_msg_node(
             index,
-            WSSignalMessageToNode::SystemConfig(FledgerConfig {
+            WSSignalMessageToNode::SystemConfig(DanuConfig {
                 system_realm: self.config.system_realm.clone(),
             }),
         ));
@@ -352,7 +352,7 @@ pub enum WSSignalMessageToNode {
     /// Information for setting up a WebRTC connection
     PeerSetup(PeerInfo),
     /// General configuration for the system
-    SystemConfig(FledgerConfig),
+    SystemConfig(DanuConfig),
     /// An error occured in the signalling server
     Error(String),
 }

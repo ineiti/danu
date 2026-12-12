@@ -137,8 +137,8 @@ impl Intern {
                 )));
                 out
             }
-            WSSignalMessageToNode::SystemConfig(fledger_config) => {
-                vec![NetworkOut::SystemConfig(fledger_config)].into_vec()
+            WSSignalMessageToNode::SystemConfig(danu_config) => {
+                vec![NetworkOut::SystemConfig(danu_config)].into_vec()
             }
             WSSignalMessageToNode::Error(e) => vec![InternOut::Network(NetworkOut::Error(e))],
         }

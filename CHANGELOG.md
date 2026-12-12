@@ -72,6 +72,8 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - crates `flarch`, `flcrypto`, `flmacro`, `flmodules`, `flnode`, `flbrowser`
     and `dawasm` are now `danu-arch`, `danu-crypto`, `danu-macro`,
     `danu-modules`, `danu-node`, `danu-browser` and `danu-wasm` (0.11)
+  - `FledgerState`, `FledgerConfig` and `FledgerMessage` are now `DanuState`,
+    `DanuConfig` and `DanuMessage`
   - FloV2 hash domains and `danu_crypto::Condition` hashes use `ican.li.danu.*`
   - all `FLO_TYPE`s use `ican.li.danu.*`; Flos converted from FloV1 keep their
     old type, accepted through `FloContent::LEGACY_FLO_TYPE`

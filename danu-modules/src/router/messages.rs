@@ -1,7 +1,7 @@
 use danu_arch::nodeids::{NodeID, NodeIDs};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
-use crate::{network::signal::FledgerConfig, nodeconfig::NodeInfo};
+use crate::{network::signal::DanuConfig, nodeconfig::NodeInfo};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct NetworkWrapper {
@@ -22,7 +22,7 @@ pub enum RouterOut {
     NetworkWrapperFromNetwork(NodeID, NetworkWrapper),
     Disconnected(NodeID),
     Connected(NodeID),
-    SystemConfig(FledgerConfig),
+    SystemConfig(DanuConfig),
 }
 
 impl NetworkWrapper {

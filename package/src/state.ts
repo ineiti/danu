@@ -20,7 +20,7 @@ export interface StateUpdateMsg {
   state: State;
 }
 
-export class FledgerState {
+export class DanuState {
   // Public signals — subscribe with effect() from @preact/signals-core
   readonly $signalConnected: Signal<boolean> = signal(false);
   readonly $nodes_connected_dht: Signal<State["nodes_connected_dht"]> = signal(
@@ -61,8 +61,8 @@ export class FledgerState {
   static async create(
     stream: ReadableStream<StateUpdateMsg>,
     state: State,
-  ): Promise<FledgerState> {
-    const instance = new FledgerState();
+  ): Promise<DanuState> {
+    const instance = new DanuState();
     instance.$nodes_connected_dht.value = state.nodes_connected_dht;
     instance.$nodes_online.value = state.nodes_online;
     instance.$realm_ids.value = state.realm_ids;
@@ -106,7 +106,7 @@ export class FledgerState {
       }
       // ReceivedFlo and SystemRealm are intentionally not handled here:
       // ReceivedFlo is consumed by RealmObserver streams.
-      // SystemRealm is informational and not reflected in FledgerState.
+      // SystemRealm is informational and not reflected in DanuState.
     }
   }
 }

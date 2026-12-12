@@ -38,7 +38,7 @@ use crate::{
     timer::Timer,
 };
 
-use super::signal::FledgerConfig;
+use super::signal::DanuConfig;
 
 pub type BrokerNetwork = Broker<NetworkIn, NetworkOut>;
 
@@ -87,7 +87,7 @@ pub enum NetworkOut {
     /// A node has been disconnected.
     Disconnected(NodeID),
     /// Configuration from the signalling server
-    SystemConfig(FledgerConfig),
+    SystemConfig(DanuConfig),
     /// A fatal error happened
     Error(String),
 }

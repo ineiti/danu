@@ -5,7 +5,7 @@ use danu_modules::{
     flo::{realm::Realm, realm_view::RealmViewBuilder},
 };
 
-use crate::{Fledger, FledgerState};
+use crate::{Danu, DanuState};
 
 #[derive(Subcommand, Debug, Clone)]
 pub enum RealmCommands {
@@ -29,7 +29,7 @@ pub enum RealmCommands {
 pub struct RealmHandler {}
 
 impl RealmHandler {
-    pub async fn run(f: Fledger, command: RealmCommands) -> anyhow::Result<()> {
+    pub async fn run(f: Danu, command: RealmCommands) -> anyhow::Result<()> {
         match command {
             RealmCommands::List => Self::list_realms(f).await,
             RealmCommands::Create {
@@ -42,13 +42,13 @@ impl RealmHandler {
     }
 
     async fn realm_create(
-        mut f: Fledger,
+        mut f: Danu,
         name: String,
         max_space: Option<u64>,
         max_flo_size: Option<u32>,
         cond_pass: bool,
     ) -> anyhow::Result<()> {
-        f.loop_node(crate::FledgerState::Connected(1)).await?;
+        f.loop_node(crate::DanuState::Connected(1)).await?;
 
         let config = RealmConfig {
             max_space: max_space.unwrap_or(1000000),
@@ -78,13 +78,13 @@ impl RealmHandler {
             .build()
             .await?;
 
-        f.loop_node(FledgerState::Sync(3)).await?;
+        f.loop_node(DanuState::Sync(3)).await?;
 
         Self::list_realms(f).await
     }
 
-    async fn list_realms(mut f: Fledger) -> anyhow::Result<()> {
-        f.loop_node(FledgerState::Sync(5)).await?;
+    async fn list_realms(mut f: Danu) -> anyhow::Result<()> {
+        f.loop_node(DanuState::Sync(5)).await?;
         let rids = f.ds.get_realm_ids().await?;
         if rids.is_empty() {
             println!("No realms found.");
@@ -119,12 +119,12 @@ const INDEX_HTML: &str = r##"
 <!DOCTYPE html>
 <html>
   <head>
-    <title>Fledger</title>
+    <title>Danu</title>
   </head>
 <body>
-<h1>Fledger</h1>
+<h1>Danu</h1>
 
-Fast, Fun, Fair Ledger, or Fledger puts the <strong>FUN</strong> back in blockchain!
+Fast, Fun, Fair Ledger, or Danu puts the <strong>FUN</strong> back in blockchain!
 </body>
 </html>
     "##;

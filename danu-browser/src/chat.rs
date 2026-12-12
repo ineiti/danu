@@ -92,7 +92,7 @@ impl Chat {
                 .get(&msg.src)
                 .map(|ni| ni.name.clone())
                 .unwrap_or(msg.src.to_string());
-            msgs.push(FledgerMessage {
+            msgs.push(DanuMessage {
                 our_message: our_id == msg.src,
                 from,
                 text: msg.msg.clone(),
@@ -116,14 +116,14 @@ impl Chat {
 }
 
 #[derive(Clone, Debug)]
-pub struct FledgerMessage {
+pub struct DanuMessage {
     from: String,
     date: String,
     text: String,
     our_message: bool,
 }
 
-impl Display for FledgerMessage {
+impl Display for DanuMessage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,

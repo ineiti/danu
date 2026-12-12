@@ -17,7 +17,7 @@ use danu_modules::{
         flo::FloID,
         realm::{self, RealmID},
     },
-    network::{broker::NetworkOut, signal::FledgerConfig},
+    network::{broker::NetworkOut, signal::DanuConfig},
     nodeconfig::{self, NodeInfo},
 };
 use danu_node::node::Node;
@@ -35,7 +35,7 @@ pub struct NodeConfig {
 #[derive(Tsify, Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[tsify(into_wasm_abi, from_wasm_abi)]
 pub struct State {
-    pub config: Option<FledgerConfig>,
+    pub config: Option<DanuConfig>,
     pub node_info: nodeconfig::NodeInfo,
     pub realm_ids: Vec<realm::RealmID>,
     pub nodes_connected_dht: Vec<NodeID>,

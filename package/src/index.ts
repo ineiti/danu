@@ -10,5 +10,5 @@ export {
   initSync,
 } from "../pkg/danu.js";
 export { default as initWasm, default } from "../pkg/danu.js";
-export { FledgerState } from "./state.js";
+export { DanuState } from "./state.js";
 export type { StateUpdateMsg, StateUpdateTS } from "./state.js";

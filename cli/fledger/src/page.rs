@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{Fledger, FledgerState};
+use crate::{Danu, DanuState};
 use anyhow::anyhow;
 use clap::Subcommand;
 use danu_crypto::{
@@ -13,7 +13,7 @@ use danu_modules::{
 };
 
 pub struct Page {
-    f: Fledger,
+    f: Danu,
     ds: DHTStorage,
     realms: HashMap<RealmID, RealmView>,
 }
@@ -64,8 +64,8 @@ pub enum ModifyCommands {
 }
 
 impl Page {
-    pub async fn run(mut f: Fledger, cmd: PageCommands) -> anyhow::Result<()> {
-        f.loop_node(FledgerState::DHTAvailable).await?;
+    pub async fn run(mut f: Danu, cmd: PageCommands) -> anyhow::Result<()> {
+        f.loop_node(DanuState::DHTAvailable).await?;
 
         let mut ds = f.node.dht_storage.as_ref().unwrap().clone();
         let mut realms = HashMap::new();
@@ -124,7 +124,7 @@ impl Page {
             if parts.is_empty() {
                 return Err(anyhow!("Cannot work with empty path"));
             }
-            self.f.loop_node(FledgerState::Connected(2)).await?;
+            self.f.loop_node(DanuState::Connected(2)).await?;
             let signer = self.f.node.crypto_storage.get_signer();
             let mut rv = self.get_rv(&realm)?;
             let parent_id = if parts.is_empty() {
@@ -151,7 +151,7 @@ impl Page {
                 .await?;
             log::info!("Created new page {new_page}");
         }
-        self.f.loop_node(FledgerState::Sync(3)).await?;
+        self.f.loop_node(DanuState::Sync(3)).await?;
         Ok(())
     }
 
@@ -164,7 +164,7 @@ impl Page {
         let rv = self.get_rv(&realm)?;
         let page = rv.get_page_from_path(&path)?;
         let signer = self.f.node.crypto_storage.get_signer();
-        self.f.loop_node(FledgerState::Connected(2)).await?;
+        self.f.loop_node(DanuState::Connected(2)).await?;
         let cond = self.ds.convert(page.cond(), &rv.realm.realm_id()).await;
         if !cond.can_sign(&[&signer.get_id()]) {
             return Err(anyhow!("Our signer is not allowed to modify this page!"));
@@ -198,7 +198,7 @@ impl Page {
                 self.ds.store_flo(new_page.into())?;
             }
         }
-        self.f.loop_node(FledgerState::Sync(5)).await?;
+        self.f.loop_node(DanuState::Sync(5)).await?;
         Ok(())
     }
 
