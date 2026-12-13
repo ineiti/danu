@@ -11,6 +11,11 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
 ## [Unreleased]
 
 ### Added
+- danu-arch
+  - a TURN server can have several URLs after its login, separated by commas, each `turn:` or
+    `turns:` with an optional `?transport=udp|tcp`, e.g.
+    `user:pass@turn:domain:3478,turn:domain:3478?transport=tcp`. The default TURN server is
+    also reached over TCP, for networks which block UDP
 - broker
   - added ReadableStream 'taps'
 - flarch

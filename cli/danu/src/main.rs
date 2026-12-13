@@ -49,8 +49,10 @@ pub struct Args {
     stun_url: String,
 
     /// Turn server - by default points to danu's open Turn server.
-    /// username:password@turn:domain:port
-    #[arg(long, default_value = "something:something@turn:web.fledg.re:3478")]
+    /// username:password@turn:domain:port, with more URLs of the same server
+    /// separated by commas, each `turn:` or `turns:` with an optional
+    /// `?transport=udp|tcp`
+    #[arg(long, default_value = "something:something@turn:web.fledg.re:3478,turn:web.fledg.re:3478?transport=tcp")]
     turn_url: String,
 
     /// Disables all stun and turn servers for local tests

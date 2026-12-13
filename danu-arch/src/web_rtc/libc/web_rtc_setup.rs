@@ -32,7 +32,7 @@ use crate::{
 
 fn get_ice_server(host: IceServer) -> RTCIceServer {
     let mut server = RTCIceServer {
-        urls: vec![host.urls],
+        urls: host.urls,
         ..Default::default()
     };
     if let Some(user) = host.username {
@@ -603,6 +603,32 @@ mod test {
                 );
             }
             anyhow::Ok(())
+        })
+        .await?
+    }
+
+    /// TURN URLs over UDP, TCP, and TLS are all accepted.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn libc_accepts_turn_transports() -> anyhow::Result<()> {
+        let cfg = ConnectionConfig::new(
+            "".into(),
+            None,
+            Some(crate::web_rtc::connection::HostLogin::from_login_url(
+                "u:p@turn:localhost:3478,turn:localhost:3478?transport=tcp,turns:localhost:5349?transport=tcp",
+            )?),
+        );
+        let mut a = WebRTCConnectionSetupLibc::new_box(cfg).await?;
+        let (mut a_tap, _) = a.get_tap_out().await?;
+        a.emit_msg_in(WebRTCInput::Setup(PeerMessage::Init))?;
+        timeout(Duration::from_secs(10), async {
+            loop {
+                match a_tap.recv().await {
+                    Some(WebRTCOutput::Setup(_)) => return anyhow::Ok(()),
+                    Some(WebRTCOutput::Error(e)) => anyhow::bail!("setup failed: {e}"),
+                    None => anyhow::bail!("broker closed"),
+                    _ => {}
+                }
+            }
         })
         .await?
     }

@@ -12,9 +12,9 @@ pub struct ConnectionConfig {
     pub turn_server: Option<HostLogin>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct IceServer {
-    pub urls: String,
+    pub urls: Vec<String>,
     pub username: Option<String>,
     pub credential: Option<String>,
 }
@@ -58,18 +58,18 @@ impl ConnectionConfig {
         let username = host.login.clone().map(|l| l.user);
         let credential = host.login.clone().map(|l| l.pass);
         IceServer {
-            urls: host.url,
+            urls: host.urls,
             username,
             credential,
         }
     }
 }
 
-/// A URL with an optional username/password.
+/// The URLs of one server with an optional username/password.
 #[derive(Debug, Clone)]
 pub struct HostLogin {
-    /// The URL for the host
-    pub url: String,
+    /// The URLs for the host, e.g. one per transport
+    pub urls: Vec<String>,
     /// An optional username/password to authenticate to the host
     pub login: Option<Login>,
 }
@@ -77,26 +77,35 @@ pub struct HostLogin {
 impl HostLogin {
     pub fn from_url(url: &str) -> Self {
         Self {
-            url: url.into(),
+            urls: vec![url.into()],
             login: None,
         }
     }
 
+    /// Parses `user:pass@url[,url...]`, where every url is
+    /// `turn[s]:domain:port[?transport=udp|tcp]`, so one TURN server can be
+    /// reached over UDP, TCP, and TLS.
     pub fn from_login_url(url: &str) -> anyhow::Result<Self> {
-        let re =
-            Regex::new(r"^(?P<user>[^:]+):(?P<pass>[^@]+)@turn:(?P<domain>[^:]+):(?P<port>\d+)$")?;
-        if let Some(caps) = re.captures(url) {
-            let user = caps.name("user").unwrap().as_str().to_string();
-            let pass = caps.name("pass").unwrap().as_str().to_string();
-            let domain = caps.name("domain").unwrap().as_str().to_string();
-            let port = caps.name("port").unwrap().as_str().to_string();
-            Ok(Self {
-                url: format!("turn:{}:{}", domain, port),
-                login: Some(Login { user, pass }),
+        let login = Regex::new(r"^(?P<user>[^:@]+):(?P<pass>[^@]+)@(?P<urls>.+)$")?;
+        let turn = Regex::new(r"^turns?:[^:,?]+:\d+(\?transport=(udp|tcp))?$")?;
+        let caps = login
+            .captures(url)
+            .ok_or_else(|| anyhow::anyhow!("Invalid URL format, need user:pass@turn:domain:port"))?;
+        let urls = caps["urls"]
+            .split(',')
+            .map(|u| {
+                turn.is_match(u)
+                    .then(|| u.to_string())
+                    .ok_or_else(|| anyhow::anyhow!("Invalid TURN URL: '{u}'"))
             })
-        } else {
-            Err(anyhow::anyhow!("Invalid URL format"))
-        }
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        Ok(Self {
+            urls,
+            login: Some(Login {
+                user: caps["user"].to_string(),
+                pass: caps["pass"].to_string(),
+            }),
+        })
     }
 }
 
@@ -117,7 +126,7 @@ mod tests {
     fn test_from_login_url_valid() {
         let url = "user:pass@turn:example.com:3478";
         let host_login = HostLogin::from_login_url(url).unwrap();
-        assert_eq!(host_login.url, "turn:example.com:3478");
+        assert_eq!(host_login.urls, vec!["turn:example.com:3478"]);
         assert_eq!(
             host_login.login,
             Some(Login {
@@ -125,6 +134,51 @@ mod tests {
                 pass: "pass".into()
             })
         );
+    }
+
+    #[test]
+    fn test_from_login_url_several_transports() {
+        let url = "user:pass@turn:example.com:3478,turn:example.com:3478?transport=tcp,turns:example.com:5349?transport=tcp";
+        let host_login = HostLogin::from_login_url(url).unwrap();
+        assert_eq!(
+            host_login.urls,
+            vec![
+                "turn:example.com:3478",
+                "turn:example.com:3478?transport=tcp",
+                "turns:example.com:5349?transport=tcp"
+            ]
+        );
+        assert_eq!(host_login.login.unwrap().user, "user");
+    }
+
+    #[test]
+    fn test_from_login_url_rejects_bad_urls() {
+        for url in [
+            "user:pass@turn:example.com:3478,",
+            "user:pass@turn:example.com:3478,stun:example.com:3478",
+            "user:pass@turn:example.com:3478?transport=sctp",
+            "user:pass@turn:example.com:3478?foo=bar",
+        ] {
+            assert!(HostLogin::from_login_url(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn test_servers_give_all_turn_urls() {
+        let cfg = ConnectionConfig::new(
+            "".into(),
+            Some(HostLogin::from_url("stun:stun.example.com:3478")),
+            Some(HostLogin::from_login_url("u:p@turn:t.com:3478,turn:t.com:3478?transport=tcp").unwrap()),
+        );
+        let servers = cfg.servers();
+        assert_eq!(servers[0].urls, vec!["stun:stun.example.com:3478"]);
+        assert_eq!(servers[0].username, None);
+        assert_eq!(
+            servers[1].urls,
+            vec!["turn:t.com:3478", "turn:t.com:3478?transport=tcp"]
+        );
+        assert_eq!(servers[1].username.as_deref(), Some("u"));
+        assert_eq!(servers[1].credential.as_deref(), Some("p"));
     }
 
     #[test]

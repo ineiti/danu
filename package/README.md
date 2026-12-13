@@ -26,6 +26,8 @@ initialize();
 
 // Start a node with the default signalling server and an IndexedDB storage,
 // or use DaNode.from_config(storage_name, signal_server, stun_server, turn_server)
+// with turn_server as "user:pass@turn:domain:port,turn:domain:port?transport=tcp"
+// (more URLs of the same server after commas, `turn:` or `turns:`)
 const node = await DaNode.from_default();
 
 // Optional: show a status bar in the div with the given id

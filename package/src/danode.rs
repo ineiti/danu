@@ -152,7 +152,7 @@ impl Default for NetConf {
             storage_name: "danu".into(),
             signal_server: "wss://signal.fledg.re".into(),
             stun_server: Some("stun:stun.l.google.com:19302".into()),
-            turn_server: Some("something:something@turn:web.fledg.re:3478".into()),
+            turn_server: Some("something:something@turn:web.fledg.re:3478,turn:web.fledg.re:3478?transport=tcp".into()),
         };
 
         #[cfg(feature = "local")]
