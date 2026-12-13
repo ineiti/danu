@@ -105,18 +105,31 @@ pub type WebRTCSpawner = Box<
 >;
 
 #[derive(PartialEq, Debug, Clone, Copy, Serialize, Deserialize)]
-/// How the current connection is being setup.
+/// The type of one end of the candidate pair a connection uses.
 pub enum ConnType {
-    /// No usable state from the subsystem
+    /// No pair selected yet, or no usable state from the subsystem
     Unknown,
-    /// Direct connection to the host
+    /// An address of the node itself (ICE `host`)
     Host,
-    /// Got connection details from a STUN server
+    /// The address the other node saw the checks come from (ICE `prflx`)
     STUNPeer,
-    /// Got connection details from a STUN server
+    /// The address a STUN server saw (ICE `srflx`)
     STUNServer,
-    /// Connection going through a TURN server, so no direct node-to-node connection
+    /// An address of a TURN server, which relays the traffic (ICE `relay`)
     TURN,
+}
+
+impl ConnType {
+    /// The `ConnType` of an ICE candidate type: `host`, `srflx`, `prflx` or `relay`.
+    pub fn from_candidate_type(typ: &str) -> Self {
+        match typ {
+            "host" => ConnType::Host,
+            "srflx" => ConnType::STUNServer,
+            "prflx" => ConnType::STUNPeer,
+            "relay" => ConnType::TURN,
+            _ => ConnType::Unknown,
+        }
+    }
 }
 
 #[derive(PartialEq, Debug, Clone, Copy, Serialize, Deserialize)]

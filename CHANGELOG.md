@@ -52,6 +52,10 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
 
 ### Fixed
 - danu-arch
+  - the connection type (Host, STUNServer, STUNPeer, TURN) is that of the candidate pair the
+    connection uses, read from the selected pair of the WebRTC stats, for the local and the
+    remote end; it used to be the type of whichever candidate the browser listed last, and
+    native nodes reported `Unknown`. danu.li shows both ends, e.g. `TURN → Host`
   - libc websocket server, which made the signalling server stop answering: connections
     are kept by their id instead of their position in a list, so a failed handshake or a
     closed connection no longer sends messages to the wrong node or drops them. Handshakes

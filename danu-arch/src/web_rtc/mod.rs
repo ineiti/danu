@@ -33,6 +33,7 @@ use self::{
 pub mod connection;
 pub mod messages;
 pub mod node_connection;
+pub mod stats;
 pub mod websocket;
 
 #[cfg(target_family = "windows")]

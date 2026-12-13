@@ -14,10 +14,11 @@ use crate::broker::{Broker, SubsystemHandler};
 use crate::web_rtc::{
     connection::ConnectionConfig,
     messages::{
-        ConnType, ConnectionStateMap, DataChannelState, IceConnectionState, IceGatheringState,
+        ConnectionStateMap, DataChannelState, IceConnectionState, IceGatheringState,
         PeerMessage, SetupError, SignalingState, WebRTCInput, WebRTCOutput, WebRTCSpawner,
     },
     node_connection::Direction,
+    stats::selected_conn_types,
 };
 
 pub struct WebRTCConnectionSetup {
@@ -338,20 +339,14 @@ impl WebRTCConnectionSetup {
             .unwrap()
             .into();
 
-        // conn_stats.for_each(&mut |v, k| log_1(&format!("- {:?}: {:?}", k, v).into()));
-        let mut type_remote = ConnType::Unknown;
-        conn_stats.for_each(&mut |k, _v| {
-            let s = format!("{:?}", k);
-            if s.contains("candidateType\":\"srflx") {
-                type_remote = ConnType::STUNServer;
-            } else if s.contains("candidateType\":\"prflx") {
-                type_remote = ConnType::STUNPeer;
-            } else if s.contains("candidateType\":\"relay") {
-                type_remote = ConnType::TURN;
-            } else if s.contains("candidateType\":\"host") {
-                type_remote = ConnType::Host;
+        // The values of the report are the W3C stats dictionaries.
+        let mut stats = vec![];
+        conn_stats.for_each(&mut |value, _key| {
+            if let Ok(v) = serde_wasm_bindgen::from_value::<serde_json::Value>(value) {
+                stats.push(v);
             }
         });
+        let (type_local, type_remote) = selected_conn_types(&stats);
 
         let signaling = match self.rp_conn.signaling_state() {
             RtcSignalingState::Stable => SignalingState::Stable,
@@ -399,7 +394,7 @@ impl WebRTCConnectionSetup {
             tx_bytes: 0,
             rx_bytes: 0,
             type_remote,
-            type_local: type_remote,
+            type_local,
         })
     }
 }
@@ -478,4 +473,79 @@ impl SubsystemHandler<WebRTCInput, WebRTCOutput> for WebRTCConnection {
 
 pub fn web_rtc_spawner(config: ConnectionConfig) -> WebRTCSpawner {
     Box::new(move || Box::new(Box::pin(WebRTCConnection::new_box(config.clone()))))
+}
+
+#[cfg(test)]
+mod test {
+    use tokio::sync::mpsc::UnboundedReceiver;
+    use wasm_bindgen_test::*;
+
+    use super::*;
+    use crate::web_rtc::messages::ConnType;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    type WBroker = Broker<WebRTCInput, WebRTCOutput>;
+
+    /// Forwards setup messages between the two brokers until both are connected.
+    async fn connect(
+        a: &mut WBroker,
+        a_tap: &mut UnboundedReceiver<WebRTCOutput>,
+        b: &mut WBroker,
+        b_tap: &mut UnboundedReceiver<WebRTCOutput>,
+    ) -> anyhow::Result<()> {
+        a.emit_msg_in(WebRTCInput::Setup(PeerMessage::Init))?;
+        let (mut a_conn, mut b_conn) = (false, false);
+        while !(a_conn && b_conn) {
+            tokio::select! {
+                Some(msg) = a_tap.recv() => match msg {
+                    WebRTCOutput::Setup(pm) => b.emit_msg_in(WebRTCInput::Setup(pm))?,
+                    WebRTCOutput::Connected => a_conn = true,
+                    _ => {}
+                },
+                Some(msg) = b_tap.recv() => match msg {
+                    WebRTCOutput::Setup(pm) => a.emit_msg_in(WebRTCInput::Setup(pm))?,
+                    WebRTCOutput::Connected => b_conn = true,
+                    _ => {}
+                },
+            }
+        }
+        Ok(())
+    }
+
+    async fn state(broker: &mut WBroker, tap: &mut UnboundedReceiver<WebRTCOutput>) -> ConnectionStateMap {
+        broker.emit_msg_in(WebRTCInput::UpdateState).unwrap();
+        loop {
+            if let Some(WebRTCOutput::State(s)) = tap.recv().await {
+                return s;
+            }
+        }
+    }
+
+    /// Two peers in one page without STUN or TURN connect over host
+    /// candidates, and both report the selected pair so.
+    #[wasm_bindgen_test]
+    async fn wasm_reports_the_selected_pair() {
+        let cfg = ConnectionConfig::from_signal("");
+        let mut a = WebRTCConnection::new_box(cfg.clone()).await.unwrap();
+        let mut b = WebRTCConnection::new_box(cfg).await.unwrap();
+        let (mut a_tap, _) = a.get_tap_out().await.unwrap();
+        let (mut b_tap, _) = b.get_tap_out().await.unwrap();
+        connect(&mut a, &mut a_tap, &mut b, &mut b_tap).await.unwrap();
+
+        // Chrome caches the stats for a moment, so the selected pair can show
+        // up a little after the data channel opened.
+        for (broker, tap) in [(&mut a, &mut a_tap), (&mut b, &mut b_tap)] {
+            let mut types = (ConnType::Unknown, ConnType::Unknown);
+            for _ in 0..40 {
+                let s = state(broker, tap).await;
+                types = (s.type_local, s.type_remote);
+                if types != (ConnType::Unknown, ConnType::Unknown) {
+                    break;
+                }
+                crate::tasks::wait_ms(50).await;
+            }
+            assert_eq!((ConnType::Host, ConnType::Host), types);
+        }
+    }
 }

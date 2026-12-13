@@ -412,13 +412,16 @@ impl Values {
             .states
             .iter()
             .map(|s| {
+                // The candidate types of the pair in use: this node's end,
+                // then the other node's end.
                 format!(
-                    "{} - {:?}",
+                    "{} - {:?} → {:?}",
                     self.nodes_info
                         .get(s.0)
                         .map(|ni| ni.name.to_string())
                         .unwrap_or(format!("{}", s.0)),
-                    s.1.s.type_local
+                    s.1.s.type_local,
+                    s.1.s.type_remote
                 )
             })
             .sorted()

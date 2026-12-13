@@ -12,7 +12,7 @@ use webrtc::{
         PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler,
         RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceConnectionState, RTCIceServer,
         RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSessionDescription,
-        SettingEngineBuilder,
+        RTCStatsReportEntry, SettingEngineBuilder, StatsSelector,
     },
 };
 
@@ -26,6 +26,7 @@ use crate::{
             SignalingState, WebRTCInput, WebRTCOutput, WebRTCSpawner,
         },
         node_connection::Direction,
+        stats::selected_conn_types,
     },
 };
 
@@ -325,6 +326,27 @@ impl WebRTCConnectionSetupLibc {
         Ok(())
     }
 
+    /// The types of the candidates of the selected pair, from the W3C stats
+    /// webrtc-rs serializes with the browsers' names.
+    async fn conn_types(&self) -> (ConnType, ConnType) {
+        let report = self
+            .connection
+            .get_stats(std::time::Instant::now(), StatsSelector::None)
+            .await;
+        let stats = report
+            .iter()
+            .filter_map(|entry| match entry {
+                RTCStatsReportEntry::Transport(s) => serde_json::to_value(s).ok(),
+                RTCStatsReportEntry::IceCandidatePair(s) => serde_json::to_value(s).ok(),
+                RTCStatsReportEntry::LocalCandidate(s) | RTCStatsReportEntry::RemoteCandidate(s) => {
+                    serde_json::to_value(s).ok()
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        selected_conn_types(&stats)
+    }
+
     /// Return some statistics of the connection
     async fn get_state(&self) -> anyhow::Result<ConnectionStateMap> {
         let (conn_state, ice_state) = self.handler.states();
@@ -352,9 +374,10 @@ impl WebRTCConnectionSetupLibc {
             | RTCIceConnectionState::Closed => DataChannelState::Closed,
             _ => DataChannelState::Closing,
         });
+        let (type_local, type_remote) = self.conn_types().await;
         Ok(ConnectionStateMap {
-            type_local: ConnType::Unknown,
-            type_remote: ConnType::Unknown,
+            type_local,
+            type_remote,
             signaling,
             ice_gathering: crate::web_rtc::messages::IceGatheringState::New,
             ice_connection: crate::web_rtc::messages::IceConnectionState::New,
@@ -548,6 +571,40 @@ mod test {
         b.emit_msg_in(WebRTCInput::Text("pong".into()))?;
         expect_text(a_tap, "pong").await;
         Ok(())
+    }
+
+    async fn expect_state(tap: &mut UnboundedReceiver<WebRTCOutput>) -> ConnectionStateMap {
+        loop {
+            if let Some(WebRTCOutput::State(s)) = tap.recv().await {
+                return s;
+            }
+        }
+    }
+
+    /// Two nodes on this machine without STUN or TURN connect over host
+    /// candidates, and both report so.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn libc_reports_the_selected_pair() -> anyhow::Result<()> {
+        let cfg = ConnectionConfig::from_signal("");
+        let mut a = WebRTCConnectionSetupLibc::new_box(cfg.clone()).await?;
+        let mut b = WebRTCConnectionSetupLibc::new_box(cfg).await?;
+        let (mut a_tap, _) = a.get_tap_out().await?;
+        let (mut b_tap, _) = b.get_tap_out().await?;
+
+        timeout(Duration::from_secs(20), async {
+            connect(&mut a, &mut a_tap, &mut b, &mut b_tap).await?;
+            exchange(&mut a, &mut a_tap, &mut b, &mut b_tap).await?;
+            for (broker, tap) in [(&mut a, &mut a_tap), (&mut b, &mut b_tap)] {
+                broker.emit_msg_in(WebRTCInput::UpdateState)?;
+                let state = expect_state(tap).await;
+                assert_eq!(
+                    (ConnType::Host, ConnType::Host),
+                    (state.type_local, state.type_remote)
+                );
+            }
+            anyhow::Ok(())
+        })
+        .await?
     }
 
     #[tokio::test(flavor = "multi_thread")]
