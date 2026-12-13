@@ -17,12 +17,22 @@ Commands:
   stats   Prints the statistics of the different modules and then quits
 
 Options:
-  -c, --config <CONFIG>          Path to the configuration directory [default: ./danu-node]
+  -c, --config <CONFIG>          Path to the configuration directory [default: ./danu-config]
   -n, --name <NAME>              Set the name of the node - reverts to a random value if not given
-  -s, --signal-url <SIGNAL_URL>  Signalling server URL [default: wss://signal.fledg.re]
+  -s, --signal-url <SIGNAL_URL>  Signalling server URL [default: wss://signal.danu.li]
+      --stun-url <STUN_URL>      Stun server [default: stun:stun.l.google.com:19302]
+      --turn-url <TURN_URL>      Turn server: username:password@turn:domain:port, with more URLs
+                                 of the same server separated by commas, each `turn:` or `turns:`
+                                 with an optional `?transport=udp|tcp`
+                                 [default: something:something@turn:danu.li:3478,turn:danu.li:3478?transport=tcp]
       --disable-turn-stun        Disables all stun and turn servers for local tests
+  -v, --verbose...               Increase logging verbosity
+  -q, --quiet...                 Decrease logging verbosity
   -h, --help                     Print help
 ```
+
+A configuration directory `./flnode` from fledger is moved to `./danu-config` on start, and its
+`fledger_*` files are renamed to `danu_*`.
 
 Run `danu --help` for all options, and `danu <command> --help` for the commands.
 See [DHT_STORAGE.md](../../DHT_STORAGE.md) for how to store webpages.

@@ -1,0 +1,54 @@
+# Container registry for the danu images (registry.danu.li/danu, …/danu-signal, …/web),
+# behind the traefik of docker-compose.signalling.yaml, which provides TLS.
+#
+# Pulling needs no login. Pushing and deleting need the user of the `registry-auth`
+# middleware: traefik asks for it on the `/v2/` ping and on every POST, PUT, PATCH and
+# DELETE; all other GET and HEAD requests go to the registry without a login.
+#
+# Create the user and paste the output into the `basicauth.users` label below (the sed
+# doubles each `$`, as docker compose requires):
+#
+#   docker run --rm --entrypoint htpasswd httpd:2 -Bbn <user> <password> | head -1 | sed -e 's/\$/$$/g'
+#   docker compose -f docker-compose.registry.yaml up -d
+#   docker login registry.danu.li
+#
+# Then add the same user and password as REGISTRY_USER / REGISTRY_PASSWORD secrets to the CI.
+services:
+  registry:
+    image: registry:2
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "4"
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+    volumes:
+      - ./data/registry:/var/lib/registry
+    labels:
+      - "traefik.enable=true"
+      # TODO: replace with the output of the htpasswd command above
+      - "traefik.http.middlewares.registry-auth.basicauth.users=user:$$2y$$05$$replace-me"
+      - "traefik.http.middlewares.registry-auth.basicauth.realm=danu registry"
+      # TODO: change URL in both rules
+      - "traefik.http.routers.registry-write.rule=Host(`registry.example.com`) && (Path(`/v2/`) || Method(`POST`) || Method(`PUT`) || Method(`PATCH`) || Method(`DELETE`))"
+      - "traefik.http.routers.registry-write.priority=100"
+      - "traefik.http.routers.registry-write.middlewares=registry-auth"
+      - "traefik.http.routers.registry-write.entrypoints=websecure"
+      - "traefik.http.routers.registry-write.tls.certresolver=myresolver"
+      - "traefik.http.routers.registry-write.service=registry"
+      - "traefik.http.routers.registry-read.rule=Host(`registry.example.com`)"
+      - "traefik.http.routers.registry-read.priority=10"
+      - "traefik.http.routers.registry-read.entrypoints=websecure"
+      - "traefik.http.routers.registry-read.tls.certresolver=myresolver"
+      - "traefik.http.routers.registry-read.service=registry"
+      - "traefik.http.services.registry.loadbalancer.server.port=5000"
+      - "traefik.docker.network=traefik_traefik"
+    networks:
+      - traefik
+
+networks:
+  traefik:
+    name: traefik_traefik
+    external: true

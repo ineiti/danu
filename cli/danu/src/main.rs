@@ -41,7 +41,7 @@ pub struct Args {
     uptime_sec: Option<usize>,
 
     /// Signalling server URL
-    #[arg(short, long, default_value = "wss://signal.fledg.re")]
+    #[arg(short, long, default_value = "wss://signal.danu.li")]
     signal_url: String,
 
     /// Stun server - by default points to Google's
@@ -52,7 +52,7 @@ pub struct Args {
     /// username:password@turn:domain:port, with more URLs of the same server
     /// separated by commas, each `turn:` or `turns:` with an optional
     /// `?transport=udp|tcp`
-    #[arg(long, default_value = "something:something@turn:web.fledg.re:3478,turn:web.fledg.re:3478?transport=tcp")]
+    #[arg(long, default_value = "something:something@turn:danu.li:3478,turn:danu.li:3478?transport=tcp")]
     turn_url: String,
 
     /// Disables all stun and turn servers for local tests

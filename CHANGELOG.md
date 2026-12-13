@@ -18,7 +18,7 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
     also reached over TCP, for networks which block UDP
 - broker
   - added ReadableStream 'taps'
-- flarch
+- danu-arch
   - IndexedDB storage
 - forgejo
   - Added workflows file for forgejo. Don't forget to add the following to the runner:
@@ -26,14 +26,14 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   labels:                                                                                                                                                            
     - ubuntu-latest:docker://ghcr.io/catthehacker/ubuntu:act-22.04                                                                                                   
 ```
-- flcrypto
+- danu-crypto
   - `Encryptor` / `Decryptor` with X25519 ECDH and AES256-GCM encryption
   - `EncryptorArgon` / `DecryptorArgon` — password-recoverable key pair derived via Argon2id
   - `EncryptorID` — dedicated identity type for encryptors, distinct from `KeyPairID`
   - `EncryptorSlots` — newtype struct over `HashMap<EncryptorID, Bytes>` with `encrypt`,
     `decrypt`, `contains`, `add_encryptor`, `remove` methods
   - `Argon2KdfParams` with `testing()` helper for fast tests
-- flmodules::flo
+- danu-modules::flo
   - `EncryptedData` / `FloEncrypted` — AES256-GCM encrypted Flo with one slot per
     authorized decryptor, unencrypted `clear` field, and nonce-prepended `ciphertext`
   - `AccountKeys` / `FloKeys` — the keys Flo of a `FloAuth`: the `AccountSecrets` of an Auth,
@@ -46,14 +46,14 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - the closest node and two replicas store a Flo even when their realm is full
 
 ### Removed
-- flmodules::flo
+- danu-modules::flo
   - `FloEncryptionBox` / `EncryptionBox` (slots now inline in `FloEncrypted`)
   - `FlAccount` / `FloAccount` (replaced by the keys Flo of a `FloAuth`)
 - package
   - clean npm package for front-end development
   - use BroadcastChannel to allow for multiple tabs
 - frontend
-  - the unused TypeScript frontend: flbrowser stays the web UI
+  - the unused TypeScript frontend: danu-browser stays the web UI
 
 ### Fixed
 - danu-arch
@@ -67,16 +67,16 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
     run in their own task with a 10 s timeout, sends time out after 5 s, closed connections
     are removed, and a client's Close is answered so the client doesn't reconnect.
   - libc websocket client: the read task stops when the stream ends instead of spinning
-- flarch
+- danu-arch
   - wasm IndexedDB storage: sets and removes go through one write queue, so no lock is
     held across an await, and writes queued during a drain are not delayed
   - wasm WebRTC: the data channel is an `Rc<RefCell>` instead of an `Arc<Mutex>`
 - package
-  - the wasm build: use the `FloID` and `RealmID` classes of flmodules instead of
+  - the wasm build: use the `FloID` and `RealmID` classes of danu-modules instead of
     defining them a second time
-- cli/fledger
+- cli/danu
   - better following of updates and display of realms
-- flcrypto
+- danu-crypto
   - Badge cycles and the `NotAvailable` panic
   - signatures bind the Auth and Badge versions
 - dht_storage
@@ -98,9 +98,14 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
     `danu-modules`, `danu-node`, `danu-browser` and `danu-wasm` (0.11)
   - `FledgerState`, `FledgerConfig` and `FledgerMessage` are now `DanuState`,
     `DanuConfig` and `DanuMessage`
-  - binaries `fledger` and `flsignal` are now `danu` and `danu-signal`, the
-    Docker images `fledgre/danu` and `fledgre/danu-signal`; the default
+  - binaries `fledger` and `flsignal` are now `danu` and `danu-signal`; the default
     configuration directory `./flnode` is moved to `./danu-config` on start
+  - Docker images are in the registry `registry.danu.li` (`danu`, `danu-signal`, `web`)
+    instead of `fledgre/*` on Docker Hub; CI needs the secrets `REGISTRY_USER` and
+    `REGISTRY_PASSWORD`. `examples/docker-compose/docker-compose.registry.yaml` runs it behind
+    traefik: pulls need no login, pushes and deletes do
+  - default servers: signalling `wss://signal.danu.li`, TURN `turn:danu.li:3478`, web UI
+    `https://danu.li`, instead of `signal.fledg.re` and `web.fledg.re`
   - the npm package `@fledger/danu` is now `@danu/danu`
   - FloV2 hash domains and `flcrypto::Condition` hashes use `ican.li.danu.*`
   - all `FLO_TYPE`s use `ican.li.danu.*`; Flos converted from FloV1 keep their
@@ -117,9 +122,9 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
     ed25519-dalek / x25519-dalek 3, aes-gcm 0.11, argon2 0.6, syn 3 and webrtc 0.21;
     held back: serde_yaml 0.8 (stored format), reqwest 0.12 (TLS provider),
     yew 0.20 (ybc)
-  - flarch: libc WebRTC ported to the webrtc 0.20+ API (event handler per peer
+  - danu-arch: libc WebRTC ported to the webrtc 0.20+ API (event handler per peer
     connection, polled data channel), with a libc↔libc connect/send/reset test
-  - flcrypto test checks that keys, signatures and ciphertexts stored with
+  - danu-crypto test checks that keys, signatures and ciphertexts stored with
     the previous crates still load, verify and decrypt
 
 ## [0.10.0] - 2025-11-11

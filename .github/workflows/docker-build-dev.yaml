@@ -44,29 +44,29 @@ jobs:
       - name: Docker push signal
         uses: mr-smithers-excellent/docker-build-push@v6
         with:
-          image: fledgre/danu-signal
-          registry: docker.io
+          image: danu-signal
+          registry: registry.danu.li
           dockerfile: Dockerfile.danu-signal
-          username: ${{ secrets.DOCKERHUB_NAME }}
-          password: ${{ secrets.DOCKERHUB }}
+          username: ${{ secrets.REGISTRY_USER }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
           tags: dev
 
       - name: Docker push danu
         uses: mr-smithers-excellent/docker-build-push@v6
         with:
-          image: fledgre/danu
-          registry: docker.io
+          image: danu
+          registry: registry.danu.li
           dockerfile: Dockerfile.danu
-          username: ${{ secrets.DOCKERHUB_NAME }}
-          password: ${{ secrets.DOCKERHUB }}
+          username: ${{ secrets.REGISTRY_USER }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
           tags: dev
 
       - name: Docker push web
         uses: mr-smithers-excellent/docker-build-push@v6
         with:
-          image: fledgre/web
-          registry: docker.io
+          image: web
+          registry: registry.danu.li
           dockerfile: Dockerfile.web
-          username: ${{ secrets.DOCKERHUB_NAME }}
-          password: ${{ secrets.DOCKERHUB }}
+          username: ${{ secrets.REGISTRY_USER }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
           tags: dev

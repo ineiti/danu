@@ -139,8 +139,8 @@ create_local_realm:
 
 docker_dev:
 	for cli in ${CLIs}; do \
-		docker build --target $$cli --platform linux/amd64 -t fledgre/$$cli:dev . -f Dockerfile.dev --progress plain; \
-		docker push fledgre/$$cli:dev; \
+		docker build --target $$cli --platform linux/amd64 -t registry.danu.li/$$cli:dev . -f Dockerfile.dev --progress plain; \
+		docker push registry.danu.li/$$cli:dev; \
 	done
 
 clean:

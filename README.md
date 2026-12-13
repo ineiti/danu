@@ -68,7 +68,7 @@ of the network code:
 
 - [Decentralized modules](./danu-modules/) - modules that are usable for decentralized projects
 - [danu-node](./danu-node) - a generic implementation of a danu node, mostly connecting all
-  _flmodules_ together and with the network
+  _danu-modules_ together and with the network
 - [danu-arch](./danu-arch) - architecture dependant implementations for some async tools
 - [danu-macro](./danu-macro) - macro for easier definitions of `async_trait(?Send)`
 - [danu-crypto](./danu-crypto) - signers, verifiers, N-of-T conditions and encryption
@@ -95,14 +95,14 @@ These are the actual implementations of the WebRTC and Websocket for wasm and li
 The following next steps are in the pipeline:
 - Create storage nodes that can serve data
 - Create a minimum consensus for people to try it out in the browser at
-https://web.fledg.re
+https://danu.li
 - Create a nicer display of the chat, perhaps with markdown display of messages
 - Add WASM smart contracts
 - Add sharding to have more than one worker chain
 
 # Running it
 
-The simplest way to run it is to go to https://web.fledg.re and follow the
+The simplest way to run it is to go to https://danu.li and follow the
 instructions.
 
 ## Running it on a server

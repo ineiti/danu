@@ -1,4 +1,4 @@
-# FlArch
+# danu-arch
 
 The Danu Arch module holds common methods that are used by libc and wasm
 implementation.

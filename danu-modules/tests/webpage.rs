@@ -138,12 +138,12 @@ async fn page_full() -> anyhow::Result<()> {
         max_flo_size: 4e3 as u32,
     })
     .root_http(
-        "fledger".to_string(),
+        "danu".to_string(),
         INDEX_HTML.to_string(),
         None,
         wallet_root.get_badge_cond(),
     )
-    .root_tag("fledger".to_string(), None, wallet_root.get_badge_cond());
+    .root_tag("danu".to_string(), None, wallet_root.get_badge_cond());
     let rv_root = rv_builder.build().await?;
     let root_page = rv_root.get_root_page().expect("Getting root page");
     let root_tag = rv_root.get_root_tag().expect("Getting root tag");
@@ -204,12 +204,12 @@ const INDEX_HTML: &str = r##"
 <!DOCTYPE html>
 <html>
   <head>
-    <title>Fledger</title>
+    <title>Danu</title>
   </head>
 <body>
-<h1>Fledger</h1>
+<h1>Danu</h1>
 
-Fast, Fun, Fair Ledger, or Fledger puts the <strong>FUN</strong> back in blockchain!
+Danu, a river of data flowing between browsers.
 </body>
 </html>
     "##;

@@ -7,7 +7,7 @@ use danu_node::node::Node;
 use wasm_bindgen::prelude::*;
 
 #[cfg(not(feature = "local"))]
-const URL: &str = "wss://signal.fledg.re";
+const URL: &str = "wss://signal.danu.li";
 
 #[cfg(feature = "local")]
 const URL: &str = "ws://localhost:8765";

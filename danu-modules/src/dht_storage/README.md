@@ -12,7 +12,7 @@ Before the DHT-Storage system can be used, it needs to be initialized with a Rea
 You can find an example of how to set it up in [webpage.rs](../../tests/webpage.rs).
 For instructions how to set it up on the CLI, you can have a look at 
 [danu](../../../cli/danu/README.md).
-If you want to use it in the browser, go to [fledg.re](https://web.fledg.re) and follow
+If you want to use it in the browser, go to [danu.li](https://danu.li) and follow
 the instructions there.
 
 # Elements

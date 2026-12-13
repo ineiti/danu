@@ -38,9 +38,9 @@ struct NetConf<'a> {
 
 #[cfg(not(feature = "local"))]
 const NETWORK_CONFIG: NetConf = NetConf {
-    signal_server: "wss://signal.fledg.re",
+    signal_server: "wss://signal.danu.li",
     stun_server: Some("stun:stun.l.google.com:19302"),
-    turn_server: Some("something:something@turn:web.fledg.re:3478,turn:web.fledg.re:3478?transport=tcp"),
+    turn_server: Some("something:something@turn:danu.li:3478,turn:danu.li:3478?transport=tcp"),
 };
 
 #[cfg(feature = "local")]

@@ -40,12 +40,12 @@ async fn dht_large() -> anyhow::Result<()> {
         max_flo_size: 10e3 as u32,
     })
     .root_http(
-        "fledger".to_string(),
+        "danu".to_string(),
         "a".repeat(html_size),
         None,
         Condition::Pass,
     )
-    .root_tag("fledger".to_string(), None, Condition::Pass);
+    .root_tag("danu".to_string(), None, Condition::Pass);
     let mut rv_root = rv_builder.build().await?;
     let root_page = rv_root.get_root_page().expect("Getting root page").clone();
     let root_tag = rv_root.get_root_tag().expect("Getting root tag");

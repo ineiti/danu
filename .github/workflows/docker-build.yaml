@@ -46,31 +46,31 @@ jobs:
       - name: Docker build signal
         uses: mr-smithers-excellent/docker-build-push@v6
         with:
-          image: fledgre/danu-signal
-          registry: docker.io
+          image: danu-signal
+          registry: registry.danu.li
           dockerfile: Dockerfile.danu-signal
-          username: ${{ secrets.DOCKERHUB_NAME }}
-          password: ${{ secrets.DOCKERHUB }}
+          username: ${{ secrets.REGISTRY_USER }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
           tags: latest
 
       - name: Docker build danu
         uses: mr-smithers-excellent/docker-build-push@v6
         with:
-          image: fledgre/danu
-          registry: docker.io
+          image: danu
+          registry: registry.danu.li
           dockerfile: Dockerfile.danu
-          username: ${{ secrets.DOCKERHUB_NAME }}
-          password: ${{ secrets.DOCKERHUB }}
+          username: ${{ secrets.REGISTRY_USER }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
           tags: latest
 
       - name: Docker build web
         uses: mr-smithers-excellent/docker-build-push@v6
         with:
-          image: fledgre/web
-          registry: docker.io
+          image: web
+          registry: registry.danu.li
           dockerfile: Dockerfile.web
-          username: ${{ secrets.DOCKERHUB_NAME }}
-          password: ${{ secrets.DOCKERHUB }}
+          username: ${{ secrets.REGISTRY_USER }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
           tags: latest
 
   deploy:
@@ -78,10 +78,10 @@ jobs:
     needs: docker
 
     steps:
-      - name: Update signal.fledg.re
+      - name: Update signal.danu.li
         uses: appleboy/ssh-action@v1
         with:
-          host: signal.fledg.re
+          host: signal.danu.li
           username: ${{ secrets.SSH_USERNAME }}
           key: ${{ secrets.SSH_KEY }}
           script: |

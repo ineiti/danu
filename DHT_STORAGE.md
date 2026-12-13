@@ -23,7 +23,7 @@ A realm has a root page, and every page is a `FloBlobPage` with a path and an
 
 ## In the browser
 
-Go to [Danu Web](https://web.fledg.re) to connect as a node.
+Go to [Danu Web](https://danu.li) to connect as a node.
 The home page of the realm is shown, with its parent and children pages.
 In the _Store webpage_ module you can:
 
