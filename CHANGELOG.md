@@ -75,6 +75,9 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - missing Flos are fetched from one neighbour only
 
 ### Changed
+- danu-browser
+  - while starting up, the values are checked every 100 ms and the start-up states
+    advance as far as they can, instead of one state per second
 - renaming to danu (breaking: the FloV2 network needs a reset)
   - crates `flarch`, `flcrypto`, `flmacro`, `flmodules`, `flnode`, `flbrowser`
     and `dawasm` are now `danu-arch`, `danu-crypto`, `danu-macro`,

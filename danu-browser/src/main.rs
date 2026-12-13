@@ -18,7 +18,7 @@ use web_sys::{HtmlButtonElement, HtmlDivElement, HtmlElement};
 
 use danu_arch::{
     data_storage::DataStorageLocal,
-    tasks::{spawn_local_nosend, wait_ms},
+    tasks::{now, spawn_local_nosend, wait_ms},
     web_rtc::connection::{ConnectionConfig, HostLogin},
 };
 use danu_node::{node::Node, stat::NetStats};
@@ -49,6 +49,11 @@ const NETWORK_CONFIG: NetConf = NetConf {
     stun_server: None,
     turn_server: None,
 };
+
+/// How often the network is asked for updates, and the values are updated once the node is idle.
+const TICK_MS: i64 = 1000;
+/// How often the values are checked while starting up.
+const STARTUP_POLL_MS: i64 = 100;
 
 pub fn main() {
     console_error_panic_hook::set_once();
@@ -160,19 +165,48 @@ impl WebState {
         };
 
         spawn_local_nosend(async move {
+            let mut last_tick: Option<i64> = None;
             loop {
-                let values = ws.webn.get_values().await;
+                // The network requests and the page updates run once per second, but while
+                // starting up, the values and the state are checked more often, so the
+                // first nodes show up as soon as they are connected.
+                if last_tick.is_none_or(|t| now() - t >= TICK_MS) {
+                    last_tick = Some(now());
+                    ws.webn.tick().await;
+                }
+                let values = ws.webn.get_values();
                 ws.web.udpate_values(&values);
                 ws.values = Some(values);
-                ws.check_state().await;
+                ws.check_state_all().await;
+                let wait = if ws.starting_up() {
+                    STARTUP_POLL_MS
+                } else {
+                    TICK_MS
+                };
                 tokio::select! {
-                    _ = wait_ms(1000) => {},
+                    _ = wait_ms(wait as u64) => {},
                     Ok(btn) = ws.rx.recv() => {ws.clicked(btn).await;}
                 }
             }
         });
 
         Ok(txc)
+    }
+
+    /// Whether the node is still connecting or loading the first page.
+    fn starting_up(&self) -> bool {
+        !matches!(self.state, StateEnum::Idle)
+    }
+
+    /// Advances the state as far as the current values allow, instead of one step per tick.
+    async fn check_state_all(&mut self) {
+        loop {
+            let before = std::mem::discriminant(&self.state);
+            self.check_state().await;
+            if std::mem::discriminant(&self.state) == before {
+                return;
+            }
+        }
     }
 
     async fn check_state(&mut self) {
@@ -321,7 +355,8 @@ impl WebNode {
         })
     }
 
-    pub async fn get_values(&mut self) -> Values {
+    /// Called once per second: asks the network for updates and updates the pages.
+    pub async fn tick(&mut self) {
         self.counter += 1;
         if self.counter < 10 || self.counter.is_multiple_of(30) {
             if let Err(e) = self.dht_storage.sync() {
@@ -335,6 +370,10 @@ impl WebNode {
             self.update_realms(realms).await;
         }
         self.update_pages().await;
+    }
+
+    /// Reads the current values of the node, without any network requests.
+    pub fn get_values(&mut self) -> Values {
         self.stats = self.node.stat.as_ref().unwrap().borrow().clone();
         Values::new(&self.node)
     }
