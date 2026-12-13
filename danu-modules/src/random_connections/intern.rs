@@ -194,12 +194,17 @@ impl Intern {
         vec![]
     }
 
+    /// Sends the current storage to the stats watchers.
+    fn publish(&mut self) {
+        if let Some(tx) = self.tx.as_ref() {
+            if tx.send(self.storage.clone()).is_err() {
+                self.tx = None;
+            }
+        }
+    }
+
     fn update(&mut self) -> Vec<InternOut> {
-        self.tx.clone().map(|tx| {
-            tx.send(self.storage.clone())
-                .is_err()
-                .then(|| self.tx = None)
-        });
+        self.publish();
         self.connected_msg()
     }
 
@@ -213,13 +218,17 @@ impl Intern {
 #[platform_async_trait()]
 impl SubsystemHandler<InternIn, InternOut> for Intern {
     async fn messages(&mut self, msgs: Vec<InternIn>) -> Vec<InternOut> {
-        msgs.into_iter()
+        let out = msgs
+            .into_iter()
             .flat_map(|msg| match msg {
                 InternIn::Tick => self.msg_tick(),
                 InternIn::Random(random_in) => self.msg_rand(random_in),
                 InternIn::Network(network_out) => self.msg_net(network_out),
             })
-            .collect()
+            .collect();
+        // Publish right away, so new and connected nodes are visible before the next tick.
+        self.publish();
+        out
     }
 }
 

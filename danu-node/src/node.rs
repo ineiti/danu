@@ -235,12 +235,18 @@ impl Node {
         Err(NodeError::Missing("Random".into()).into())
     }
 
-    /// Returns a list of known nodes from the local storage
+    /// Returns the known nodes: the ones from the gossip storage, and the ones
+    /// sent by the signalling server, which are available before any gossip with
+    /// the other nodes happened.
     pub fn nodes_info_all(&self) -> anyhow::Result<HashMap<NodeID, NodeInfo>> {
         if let Some(g) = self.gossip.as_ref() {
             let events = g.events(Category::NodeInfo);
 
-            let mut nodeinfos = HashMap::new();
+            let mut nodeinfos = self
+                .stat
+                .as_ref()
+                .map(|s| s.borrow().node_infos.clone())
+                .unwrap_or_default();
             for ni in events {
                 // For some reason I cannot get it to work the from_str in a .iter().map()
                 match NodeInfo::decode(&ni.msg) {
@@ -310,6 +316,7 @@ mod tests {
     use danu_arch::{
         broker::Broker, data_storage::DataStorageTemp, start_logging, start_logging_filter_level,
     };
+    use danu_modules::network::broker::NetworkOut;
     use danu_modules::gossip_events::{
         broker::GossipIn,
         core::{Category, Event},
@@ -358,6 +365,30 @@ mod tests {
             .events(Category::TextMessage);
         assert_eq!(1, events.len());
         assert_eq!(&event, events.first().unwrap());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_nodes_online_from_signal_list() -> anyhow::Result<()> {
+        start_logging_filter_level(vec![], log::LevelFilter::Info);
+
+        let mut broker_net = Broker::new();
+        let node = Node::start(
+            Box::new(DataStorageTemp::new()),
+            NodeConfig::new(),
+            broker_net.clone(),
+            Timer::start().await?.broker,
+        )
+        .await?;
+
+        // The NodeInfo comes from the signalling server, before any gossip with the node.
+        let other = NodeConfig::new().info;
+        broker_net
+            .settle_msg_out(NetworkOut::NodeListFromWS(vec![other.clone()]))
+            .await?;
+
+        assert!(node.nodes_info_all()?.contains_key(&other.get_id()));
+        assert_eq!(vec![other], node.nodes_online()?);
         Ok(())
     }
 
