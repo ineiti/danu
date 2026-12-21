@@ -27,7 +27,7 @@ jobs:
             cargo-build
 
       - name: Install devbox
-        run: curl -fsSL https://get.jetify.com/devbox | bash
+        run: curl -fsSL https://get.jetify.com/devbox | bash -s -- -f
 
       - name: Update build tag
         run: devbox run -- make update_version

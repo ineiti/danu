@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install devbox
-        run: curl -fsSL https://get.jetify.com/devbox | bash
+        run: curl -fsSL https://get.jetify.com/devbox | bash -s -- -f
 
       - name: Publish new crates, if any
         run: devbox run -- make publish

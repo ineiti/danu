@@ -32,7 +32,7 @@ jobs:
             cargo-build
 
       - name: Install devbox
-        run: curl -fsSL https://get.jetify.com/devbox | bash
+        run: curl -fsSL https://get.jetify.com/devbox | bash -s -- -f
 
       - name: Run cargo_build
         run: devbox run -- make cargo_build
@@ -63,7 +63,7 @@ jobs:
             cargo-build
 
       - name: Install devbox
-        run: curl -fsSL https://get.jetify.com/devbox | bash
+        run: curl -fsSL https://get.jetify.com/devbox | bash -s -- -f
 
       - name: Run cargo_test
         run: devbox run -- make cargo_test
@@ -97,7 +97,7 @@ jobs:
             cargo-build
 
       - name: Install devbox
-        run: curl -fsSL https://get.jetify.com/devbox | bash
+        run: curl -fsSL https://get.jetify.com/devbox | bash -s -- -f
 
       - name: Run wasm_test
         run: devbox run -- make wasm_test
@@ -128,7 +128,7 @@ jobs:
             cargo-build
 
       - name: Install devbox
-        run: curl -fsSL https://get.jetify.com/devbox | bash
+        run: curl -fsSL https://get.jetify.com/devbox | bash -s -- -f
 
       - name: Run make_test
         run: devbox run -- make make_test || true
