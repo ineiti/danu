@@ -85,6 +85,8 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
 - dht_storage
   - only verified Flos received from the network are returned
   - missing Flos are fetched from one neighbour only
+  - a Flo stored as a replica is saved; it was only kept in memory, so a restart brought back
+    the older version
 
 ### Changed
 - danu-browser

@@ -812,7 +812,8 @@ impl Messages {
             )))
         }
 
-        if !ret.is_empty() {
+        // A replica is stored without sending anything, but must be saved too.
+        if new_flo || !ret.is_empty() {
             self.save();
             ret.push(self.get_stats());
         }
@@ -1762,6 +1763,26 @@ mod tests {
             assert!(a.read_flo(&f.global_id()).is_some());
             assert!(replicas(&out).is_empty());
             assert!(routed_stores(&out).is_empty());
+            Ok(())
+        }
+
+        /// A replica produces no messages, but must be saved all the same.
+        #[test]
+        fn replica_is_saved() -> anyhow::Result<()> {
+            let fr = realm()?;
+            let (v0, v1) = versions(&fr)?;
+            let (mut a, _) = node(&fr, std::slice::from_ref(&v0));
+            a.msg_dht_router(DHTRouterOut::NodeList(vec![NodeID::rnd()]));
+            let out = a.msg_neighbour(NodeID::rnd(), MessageNeighbour::StoreReplica(v1.clone()));
+            assert!(replicas(&out).is_empty());
+            assert!(routed_stores(&out).is_empty());
+            assert_eq!(Some(v1.version()), a.read_flo(&v1.global_id()).map(|(f, _)| f.version()));
+
+            let reloaded = Messages::new(a.ds.clone(), a.config.clone());
+            assert_eq!(
+                Some(v1.version()),
+                reloaded.read_flo(&v1.global_id()).map(|(f, _)| f.version())
+            );
             Ok(())
         }
 
