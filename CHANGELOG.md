@@ -87,6 +87,8 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - missing Flos are fetched from one neighbour only
   - a Flo stored as a replica is saved; it was only kept in memory, so a restart brought back
     the older version
+  - Flos offered again by a sync, which are already stored, are skipped without the warning
+    "Not storing flo … which doesn't verify"
 
 ### Changed
 - danu-browser

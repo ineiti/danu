@@ -375,6 +375,19 @@ impl RealmStorage {
             .is_some_and(|fs| fs.flo.version() >= flo.version())
     }
 
+    /// Returns true if the stored Flo with this ID wins against `flo`: it has
+    /// a higher version, or the same version and a hash which isn't higher.
+    /// Such a Flo is never stored, whether it verifies or not.
+    pub fn is_outdated(&self, flo: &Flo) -> bool {
+        self.flos.get(&flo.flo_id()).is_some_and(|fs| {
+            match fs.flo.version().cmp(&flo.version()) {
+                std::cmp::Ordering::Greater => true,
+                std::cmp::Ordering::Equal => fs.flo.hash() <= flo.hash(),
+                std::cmp::Ordering::Less => false,
+            }
+        })
+    }
+
     /// Stores `flo` if it verifies, see [RealmStorage::upsert_flo_with].
     pub fn upsert_flo(&mut self, flo: Flo) -> bool {
         self.upsert_flo_with(flo, &[])
@@ -426,6 +439,10 @@ impl RealmStorage {
             return false;
         }
 
+        // A sync offers the Flos a neighbour has, also those stored here.
+        if self.is_outdated(&flo) {
+            return false;
+        }
         if !self.accepts(&flo, candidates) {
             log::warn!("Not storing flo {} which doesn't verify", flo.flo_id());
             return false;
@@ -1358,6 +1375,45 @@ mod tests {
         let fork = fork.update_admin_signers(c_w.clone(), c_a.to_link(), &[&s_w])?;
         assert!(!storage.upsert_flo(fork.flo().clone()));
         assert_eq!(Some(fw_a.flo().clone()), stored(&storage, &fw));
+        Ok(())
+    }
+
+    #[test]
+    fn outdated_flos() -> anyhow::Result<()> {
+        let realm = FloRealm::new(
+            "name",
+            Condition::Fail.to_link(),
+            RealmConfig {
+                max_space: 1e6 as u64,
+                max_flo_size: 1e6 as u32,
+            },
+        )?;
+        let new_storage = || RealmStorage::new(DHTConfig::default(U256::from_str("00").unwrap()), realm.clone());
+        let signer = SignerEd25519::new();
+        let cond = Condition::Verifier(signer.verifier());
+        let fw = FloBlob::from_type(realm.realm_id(), cond.to_link(), Blob::new("test"))?;
+        let fw1 = fw.edit_data_signers(cond.clone(), |b| b.set_path("1".into()), &[&signer])?;
+        let fw2 = fw1.edit_data_signers(cond.clone(), |b| b.set_path("2".into()), &[&signer])?;
+
+        let mut storage = new_storage()?;
+        assert!(!storage.is_outdated(fw1.flo()), "not stored");
+        assert!(storage.upsert_flo(fw1.flo().clone()));
+        assert!(storage.is_outdated(fw1.flo()), "the same Flo");
+        assert!(storage.is_outdated(fw.flo()), "an older version");
+        assert!(!storage.is_outdated(fw2.flo()), "a newer version");
+
+        // Of two Flos with the same version, the one with the lower hash wins.
+        let other = fw.edit_data_signers(cond, |b| b.set_path("other".into()), &[&signer])?;
+        let (low, high) = if other.flo().hash() < fw1.flo().hash() {
+            (other.flo().clone(), fw1.flo().clone())
+        } else {
+            (fw1.flo().clone(), other.flo().clone())
+        };
+        let mut storage = new_storage()?;
+        assert!(storage.upsert_flo(high.clone()));
+        assert!(!storage.is_outdated(&low), "the same version with a lower hash");
+        assert!(storage.upsert_flo(low));
+        assert!(storage.is_outdated(&high), "the same version with a higher hash");
         Ok(())
     }
 
