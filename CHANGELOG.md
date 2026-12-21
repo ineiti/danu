@@ -56,6 +56,9 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - the unused TypeScript frontend: danu-browser stays the web UI
 
 ### Fixed
+- danu-modules
+  - a `CryptoStorage` stored by fledger, which has no `decryptors`, keeps its signers; it used
+    to fail to load, so danu created a new key and stored it over the old one
 - danu-arch
   - the connection type (Host, STUNServer, STUNPeer, TURN) is that of the candidate pair the
     connection uses, read from the selected pair of the WebRTC stats, for the local and the

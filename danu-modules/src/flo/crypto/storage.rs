@@ -13,6 +13,8 @@ pub struct CryptoStorage {
     ds: Option<Box<dyn DataStorage + Send>>,
     realm_id: RealmID,
     pub signers: Vec<Signer>,
+    /// Missing in a `CryptoStorage` stored by fledger.
+    #[serde(default)]
     pub decryptors: Vec<Decryptor>,
 }
 
@@ -64,7 +66,7 @@ impl CryptoStorage {
 mod tests {
     use super::*;
     use danu_arch::data_storage::DataStorageTemp;
-    use danu_crypto::encryptor::DecryptorTrait;
+    use danu_crypto::{encryptor::DecryptorTrait, signer::SignerTrait};
 
     fn make_storage() -> CryptoStorage {
         CryptoStorage::new(Box::new(DataStorageTemp::new()))
@@ -85,6 +87,36 @@ mod tests {
         let dec2 = cs.add_decryptor();
         assert_ne!(dec1.get_id(), dec2.get_id());
         assert_eq!(cs.decryptors.len(), 2);
+    }
+
+    /// The `CryptoStorage` as fledger stored it, before `decryptors` existed.
+    #[derive(Serialize)]
+    struct FledgerCryptoStorage {
+        realm_id: RealmID,
+        signers: Vec<Signer>,
+    }
+
+    #[test]
+    fn keeps_fledger_signers() {
+        let signer = SignerEd25519::new();
+        let id = signer.get_id();
+        let fledger = serde_yaml::to_string(&FledgerCryptoStorage {
+            realm_id: RealmID::rnd(),
+            signers: vec![signer],
+        })
+        .unwrap();
+        let mut ds = DataStorageTemp::new();
+        ds.set(STORAGE_NAME, &fledger).unwrap();
+
+        let mut cs = CryptoStorage::new(ds.clone_box());
+        assert_eq!(id, cs.get_signer().get_id());
+        assert!(cs.decryptors.is_empty());
+
+        // A new decryptor is stored next to the old signer.
+        cs.get_decryptor();
+        let mut reloaded = CryptoStorage::new(ds.clone_box());
+        assert_eq!(id, reloaded.get_signer().get_id());
+        assert_eq!(1, reloaded.decryptors.len());
     }
 
     #[test]
