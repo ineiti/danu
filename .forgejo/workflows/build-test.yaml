@@ -1,3 +1,5 @@
+# devbox runs with `env -u GITHUB_TOKEN`: devbox gives $GITHUB_TOKEN to nix as a github.com
+# token, but on Forgejo it holds the Forgejo token, and GitHub refuses it with HTTP 401.
 name: Testing web_rtc
 on:
   pull_request:
@@ -35,7 +37,7 @@ jobs:
         run: curl -fsSL https://get.jetify.com/devbox | bash -s -- -f
 
       - name: Run cargo_build
-        run: devbox run -- make cargo_build
+        run: env -u GITHUB_TOKEN devbox run -- make cargo_build
 
   cargo_test:
     runs-on: ubuntu-latest
@@ -66,10 +68,10 @@ jobs:
         run: curl -fsSL https://get.jetify.com/devbox | bash -s -- -f
 
       - name: Run cargo_test
-        run: devbox run -- make cargo_test
+        run: env -u GITHUB_TOKEN devbox run -- make cargo_test
 
       - name: Test publishing
-        run: devbox run -- make publish_dry
+        run: env -u GITHUB_TOKEN devbox run -- make publish_dry
 
   wasm_test:
     runs-on: ubuntu-latest
@@ -100,7 +102,7 @@ jobs:
         run: curl -fsSL https://get.jetify.com/devbox | bash -s -- -f
 
       - name: Run wasm_test
-        run: devbox run -- make wasm_test
+        run: env -u GITHUB_TOKEN devbox run -- make wasm_test
 
   make_test:
     runs-on: ubuntu-latest
@@ -131,4 +133,4 @@ jobs:
         run: curl -fsSL https://get.jetify.com/devbox | bash -s -- -f
 
       - name: Run make_test
-        run: devbox run -- make make_test || true
+        run: env -u GITHUB_TOKEN devbox run -- make make_test || true

@@ -1,3 +1,5 @@
+# devbox runs with `env -u GITHUB_TOKEN`: devbox gives $GITHUB_TOKEN to nix as a github.com
+# token, but on Forgejo it holds the Forgejo token, and GitHub refuses it with HTTP 401.
 name: Cargo Publish
 
 on:
@@ -16,6 +18,6 @@ jobs:
         run: curl -fsSL https://get.jetify.com/devbox | bash -s -- -f
 
       - name: Publish new crates, if any
-        run: devbox run -- make publish
+        run: env -u GITHUB_TOKEN devbox run -- make publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

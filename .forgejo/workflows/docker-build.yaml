@@ -1,3 +1,5 @@
+# devbox runs with `env -u GITHUB_TOKEN`: devbox gives $GITHUB_TOKEN to nix as a github.com
+# token, but on Forgejo it holds the Forgejo token, and GitHub refuses it with HTTP 401.
 name: Docker Build
 on:
   push:
@@ -30,10 +32,10 @@ jobs:
         run: curl -fsSL https://get.jetify.com/devbox | bash -s -- -f
 
       - name: Update build tag
-        run: devbox run -- make update_version
+        run: env -u GITHUB_TOKEN devbox run -- make update_version
 
       - name: Build servers
-        run: devbox run -- make build_cli_release build_web_release
+        run: env -u GITHUB_TOKEN devbox run -- make build_cli_release build_web_release
 
       - name: Log in to registry.danu.li
         uses: docker/login-action@v3
