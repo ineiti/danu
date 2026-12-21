@@ -80,16 +80,10 @@ impl Kademlia {
         }
     }
 
+    /// Removes a disconnected node, also from the root bucket, where all
+    /// nodes are as long as there are few of them.
     pub fn node_disconnected(&mut self, id: &NodeID) {
-        if let Some(bucket) = self
-            .buckets
-            .get_mut(KNode::get_depth(&self.config.root, id))
-        {
-            bucket.remove_node(id);
-            if self.root_bucket.status() == BucketStatus::Wanting {
-                self.rebalance_wanting();
-            }
-        };
+        self.remove_node(id);
     }
 
     pub fn remove_node(&mut self, id: &NodeID) {
@@ -791,6 +785,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// With few nodes all of them are in the root bucket, and a disconnected
+    /// one must be removed from there.
+    #[test]
+    fn disconnected_from_root_bucket() {
+        let root = U256::from_str("00").expect("NodeID init");
+        let mut kademlia = Kademlia::new(root_config(root));
+        let (a, b) = (U256::from_str("80").unwrap(), U256::from_str("40").unwrap());
+        kademlia.add_nodes_active(vec![a, b]);
+        assert_eq!(2, kademlia.active_nodes().len());
+
+        kademlia.node_disconnected(&a);
+        assert_eq!(vec![b], kademlia.active_nodes());
     }
 
     fn tick_len(kademlia: &mut Kademlia, ping: usize, deleted: usize) -> TickIDs {

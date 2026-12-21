@@ -89,6 +89,10 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
     the older version
   - Flos offered again by a sync, which are already stored, are skipped without the warning
     "Not storing flo … which doesn't verify"
+- dht_router
+  - a disconnected node is removed also from the root bucket, and the router sends the new
+    node list when a node disconnects or stops answering, so dht_storage doesn't keep syncing
+    with it
 
 ### Changed
 - danu-browser

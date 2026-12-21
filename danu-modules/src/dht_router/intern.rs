@@ -123,9 +123,7 @@ impl Intern {
             None => vec![],
         };
         if self.core.node_active(&from) {
-            out.push(InternOut::DHTRouter(DHTRouterOut::NodeList(
-                self.core.active_nodes(),
-            )));
+            out.push(self.node_list());
         }
         out
     }
@@ -190,6 +188,7 @@ impl Intern {
             }
             RouterOut::Disconnected(id) => {
                 self.core.node_disconnected(&id);
+                return vec![self.node_list()];
             }
             RouterOut::Connected(id) => {
                 self.core.add_node(id);
@@ -208,9 +207,15 @@ impl Intern {
             .add_nodes(infos.iter().map(|i| i.get_id()).collect());
     }
 
+    /// The active nodes, for the modules using this router.
+    fn node_list(&self) -> InternOut {
+        InternOut::DHTRouter(DHTRouterOut::NodeList(self.core.active_nodes()))
+    }
+
     // One second passes - and return messages for nodes to ping.
     fn tick(&mut self) -> Vec<InternOut> {
         let ping_delete = self.core.tick();
+        let node_list = (!ping_delete.deleted.is_empty()).then(|| self.node_list());
         // if !ping_delete.deleted.is_empty() {
         //     log::info!(
         //         "{} deleted {} nodes",
@@ -228,6 +233,7 @@ impl Intern {
                     .iter()
                     .map(|id| ModuleMessage::ConnectedIDsRequest.wrapper_network(*id)),
             )
+            .chain(node_list)
             .collect()
     }
 
@@ -494,6 +500,57 @@ mod hop_tests {
                 _ => None,
             })
             .collect()
+    }
+
+    fn node_lists(out: &[InternOut]) -> Vec<Vec<NodeID>> {
+        out.iter()
+            .filter_map(|o| match o {
+                InternOut::DHTRouter(DHTRouterOut::NodeList(nodes)) => Some(nodes.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// dht_storage only learns about the nodes through NodeList, so a
+    /// disconnect must send it, too.
+    #[tokio::test]
+    async fn disconnect_sends_node_list() {
+        let (a, b) = (U256::from_str("80").unwrap(), U256::from_str("40").unwrap());
+        let mut i = intern("00", &["80", "40"]);
+        for id in [a, b] {
+            i.messages(vec![InternIn::Network(RouterOut::NetworkWrapperFromNetwork(
+                id,
+                NetworkWrapper::wrap_yaml(MODULE_NAME, &ModuleMessage::Pong).unwrap(),
+            ))])
+            .await;
+        }
+        assert_eq!(2, i.core.active_nodes().len());
+
+        let out = i
+            .messages(vec![InternIn::Network(RouterOut::Disconnected(a))])
+            .await;
+        assert_eq!(vec![vec![b]], node_lists(&out));
+    }
+
+    /// A node which stops answering pings is removed by the tick, which
+    /// must send the NodeList as well.
+    #[tokio::test]
+    async fn tick_removal_sends_node_list() {
+        let (a, b) = (U256::from_str("80").unwrap(), U256::from_str("40").unwrap());
+        let mut i = intern("00", &["80", "40"]);
+        let pong = |id| {
+            InternIn::Network(RouterOut::NetworkWrapperFromNetwork(
+                id,
+                NetworkWrapper::wrap_yaml(MODULE_NAME, &ModuleMessage::Pong).unwrap(),
+            ))
+        };
+        i.messages(vec![pong(a), pong(b)]).await;
+        let mut lists = vec![];
+        for _ in 0..10 {
+            lists.extend(node_lists(&i.messages(vec![InternIn::Tick, pong(b)]).await));
+        }
+        assert_eq!(vec![b], i.core.active_nodes());
+        assert!(lists.iter().any(|l| l == &vec![b]), "{lists:?}");
     }
 
     #[tokio::test]
