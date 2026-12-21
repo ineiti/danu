@@ -3,11 +3,11 @@
 dev: build
 
 build:
-	wasm-pack build --target web --out-name danu --out-dir pkg --scope danu --features local
+	wasm-pack build --target web --out-name danu --out-dir pkg --scope ineiti --features local
 	npm run build:ts
 
 build-release:
-	wasm-pack build --target web --out-name danu --out-dir pkg --scope danu --release
+	wasm-pack build --target web --out-name danu --out-dir pkg --scope ineiti --release
 	npm run build:ts
 
 clean:

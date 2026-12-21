@@ -44,7 +44,7 @@ As of December 2026, danu has:
 - data storage using distributed hash tables, with replicas of often-read data
 - a cryptographic layer with "N out of T" conditions, Auths (`FloAuth`) whose members
   can change, and data encrypted to one or more Auths (`FloEncrypted`)
-- the `@danu/danu` npm package to use danu from TypeScript in the browser
+- the `@ineiti/danu` npm package to use danu from TypeScript in the browser
 
 The code is written in a way that it can run in a wasm environment on
 browser or node, as well as in a libc environment.
@@ -81,7 +81,7 @@ The following components are available that are used to create the danu binaries
   - [Signalling server](./cli/danu-signal) - the signalling server for the WebRTC connections
   - [Danu node](./cli/danu) - a danu node implementation for the command line
 - [Browser implementation](./danu-browser) - web-frontend using the wasm-implementation
-- [npm package](./package) - the `@danu/danu` wasm library for TypeScript
+- [npm package](./package) - the `@ineiti/danu` wasm library for TypeScript
 
 ### Implementations and Tests
 

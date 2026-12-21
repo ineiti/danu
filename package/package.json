@@ -1,5 +1,5 @@
 {
-  "name": "@danu/danu",
+  "name": "@ineiti/danu",
   "version": "0.1.0",
   "description": "Browser library for Danu network",
   "type": "module",

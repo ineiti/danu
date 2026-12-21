@@ -109,7 +109,7 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
     traefik: pulls need no login, pushes and deletes do
   - default servers: signalling `wss://signal.danu.li`, TURN `turn:danu.li:3478`, web UI
     `https://danu.li`, instead of `signal.fledg.re` and `web.fledg.re`
-  - the npm package `@fledger/danu` is now `@danu/danu`
+  - the npm package `@fledger/danu` is now `@ineiti/danu` (`@danu` is taken on npm)
   - FloV2 hash domains and `flcrypto::Condition` hashes use `ican.li.danu.*`
   - all `FLO_TYPE`s use `ican.li.danu.*`; Flos converted from FloV1 keep their
     old type, accepted through `FloContent::LEGACY_FLO_TYPE`

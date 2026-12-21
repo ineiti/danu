@@ -1,4 +1,4 @@
-# @danu/danu
+# @ineiti/danu
 
 Browser library for Danu network, compiled to WebAssembly.
 
@@ -11,14 +11,14 @@ npm install file:../package
 
 When published:
 ```bash
-npm install @danu/danu
+npm install @ineiti/danu
 ```
 
 ## Usage
 
 ```typescript
 import { effect } from "@preact/signals-core";
-import init, { DaNode, DanuState, initialize } from "@danu/danu";
+import init, { DaNode, DanuState, initialize } from "@ineiti/danu";
 
 // Initialize the wasm module, logging and panic hooks
 await init();
