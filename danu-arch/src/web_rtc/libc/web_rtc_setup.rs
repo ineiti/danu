@@ -10,7 +10,7 @@ use webrtc::{
     data_channel::{DataChannel, DataChannelEvent},
     peer_connection::{
         PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler,
-        RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceConnectionState, RTCIceServer,
+        RTCConfigurationBuilder, RTCIceCandidate, RTCIceCandidateInit, RTCIceConnectionState, RTCIceServer,
         RTCPeerConnectionIceEvent, RTCPeerConnectionState, RTCSessionDescription,
         RTCStatsReportEntry, SettingEngineBuilder, StatsSelector,
     },
@@ -326,9 +326,14 @@ impl WebRTCConnectionSetupLibc {
         Ok(())
     }
 
-    /// The types of the candidates of the selected pair, from the W3C stats
-    /// webrtc-rs serializes with the browsers' names.
+    /// The types of the candidates of the selected pair. The ICE transport
+    /// knows all of them; the W3C stats of webrtc-rs 0.21 miss a remote
+    /// candidate learned from a connectivity check (`prflx`), so they are
+    /// only the fallback.
     async fn conn_types(&self) -> (ConnType, ConnType) {
+        if let Some(types) = self.selected_pair_types().await {
+            return types;
+        }
         let report = self
             .connection
             .get_stats(std::time::Instant::now(), StatsSelector::None)
@@ -345,6 +350,13 @@ impl WebRTCConnectionSetupLibc {
             })
             .collect::<Vec<_>>();
         selected_conn_types(&stats)
+    }
+
+    async fn selected_pair_types(&self) -> Option<(ConnType, ConnType)> {
+        let ice = self.connection.sctp().await?.transport().ice_transport();
+        let pair = ice.get_selected_candidate_pair().await.ok()??;
+        let typ = |c: &RTCIceCandidate| ConnType::from_candidate_type(&c.typ.to_string());
+        Some((typ(pair.local()), typ(pair.remote())))
     }
 
     /// Return some statistics of the connection
@@ -581,8 +593,8 @@ mod test {
         }
     }
 
-    /// Two nodes on this machine without STUN or TURN connect over host
-    /// candidates, and both report so.
+    /// Two nodes on this machine without STUN or TURN connect over their
+    /// own addresses, and both report the selected pair.
     #[tokio::test(flavor = "multi_thread")]
     async fn libc_reports_the_selected_pair() -> anyhow::Result<()> {
         let cfg = ConnectionConfig::from_signal("");
@@ -597,9 +609,13 @@ mod test {
             for (broker, tap) in [(&mut a, &mut a_tap), (&mut b, &mut b_tap)] {
                 broker.emit_msg_in(WebRTCInput::UpdateState)?;
                 let state = expect_state(tap).await;
-                assert_eq!(
-                    (ConnType::Host, ConnType::Host),
-                    (state.type_local, state.type_remote)
+                // The remote is `prflx` when its check arrives before its
+                // candidate is signalled.
+                assert_eq!(ConnType::Host, state.type_local);
+                assert!(
+                    matches!(state.type_remote, ConnType::Host | ConnType::STUNPeer),
+                    "remote: {:?}",
+                    state.type_remote
                 );
             }
             anyhow::Ok(())
