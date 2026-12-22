@@ -31,7 +31,7 @@
 //!   two endpoints using a server that forwards traffic in both directions
 //!
 //! Here is a
-//! [docker-compose.signalling.yaml](https://codeberg.org/ineiti/danu/tree/0.7.0/examples/docker-compose/docker-compose.signalling.yaml)
+//! [docker-compose.signalling.yaml](https://github.com/ineiti/danu/tree/0.7.0/examples/docker-compose/docker-compose.signalling.yaml)
 //! ready to run the `danu-signal` and [coturn](https://github.com/coturn/coturn).
 //!
 //! For a more in-depth presentation, including some pitfalls, I liked this article:
@@ -100,9 +100,9 @@
 //! ```
 //!
 //! You can find this code and more examples in the examples directory here:
-//! <https://codeberg.org/ineiti/danu/tree/0.7.0/examples>
+//! <https://github.com/ineiti/danu/tree/0.7.0/examples>
 //! Other examples include a full example with a shared code, a libc and a wasm implementation:
-//! [Ping-Pong](https://codeberg.org/ineiti/danu/tree/0.7.0/examples/ping-pong).
+//! [Ping-Pong](https://github.com/ineiti/danu/tree/0.7.0/examples/ping-pong).
 //!
 //! ## Features
 //!
@@ -149,7 +149,7 @@
 //! Only the `danu_browser` and `danu-cli` depend on the `danu_modules::network` crate with the
 //! appropriate feature set.
 //!
-//! You can find an example in the [ping-pong](https://codeberg.org/ineiti/danu/tree/0.7.0/examples/ping-pong/) directory.
+//! You can find an example in the [ping-pong](https://github.com/ineiti/danu/tree/0.7.0/examples/ping-pong/) directory.
 //!
 //! ## libc
 //!

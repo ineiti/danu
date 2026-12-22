@@ -1,5 +1,9 @@
 # Danu - the fast, fun, easy ledger
 
+> **Development continues on GitHub: <https://github.com/ineiti/danu>.**
+> The copy on codeberg.org is not updated anymore: Codeberg asks not to use its runners for
+> LLM-assisted development, which this project relies on.
+
 Danu's main goal is to create a web3 experience in the browser without the
 need for proxies.
 Once the code starts in your browser, it will connect to other browsers,
@@ -113,7 +117,7 @@ If you want to use docker, you can download the `docker-compose.yaml` file and u
 run two nodes on your server:
 
 ```bash
-curl https://codeberg.org/ineiti/danu/raw/branch/main/examples/docker-compose/docker-compose.danu-node.yaml
+curl -o docker-compose.yaml https://raw.githubusercontent.com/ineiti/danu/main/examples/docker-compose/docker-compose.danu.yaml
 docker compose up -d
 ```
 

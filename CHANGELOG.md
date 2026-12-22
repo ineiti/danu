@@ -20,12 +20,6 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - added ReadableStream 'taps'
 - danu-arch
   - IndexedDB storage
-- forgejo
-  - Added workflows file for forgejo. Don't forget to add the following to the runner:
-```yaml
-  labels:                                                                                                                                                            
-    - ubuntu-latest:docker://ghcr.io/catthehacker/ubuntu:act-22.04                                                                                                   
-```
 - danu-crypto
   - `Encryptor` / `Decryptor` with X25519 ECDH and AES256-GCM encryption
   - `EncryptorArgon` / `DecryptorArgon` — password-recoverable key pair derived via Argon2id
@@ -46,6 +40,9 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - the closest node and two replicas store a Flo even when their realm is full
 
 ### Removed
+- forgejo
+  - the Forgejo workflows, added in this release: development is back on
+    https://github.com/ineiti/danu, and the repository URLs point there
 - danu-modules::flo
   - `FloEncryptionBox` / `EncryptionBox` (slots now inline in `FloEncrypted`)
   - `FlAccount` / `FloAccount` (replaced by the keys Flo of a `FloAuth`)

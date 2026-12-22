@@ -8,7 +8,7 @@
   "license": "AGPLv3",
   "repository": {
     "type": "git",
-    "url": "https://codeberg.org/ineiti/danu"
+    "url": "https://github.com/ineiti/danu"
   },
   "files": [
     "wasm_bg.wasm",
