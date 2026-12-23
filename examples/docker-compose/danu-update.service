@@ -1,0 +1,20 @@
+# Pulls the images of the docker compose project in WorkingDirectory and
+# recreates the containers whose image changed. Started by danu-update.timer.
+#
+# Install:
+#   cp danu-update.service danu-update.timer /etc/systemd/system/
+#   # set WorkingDirectory to the directory of your docker-compose.yaml
+#   systemctl daemon-reload
+#   systemctl enable --now danu-update.timer
+#
+# Check: systemctl list-timers danu-update.timer; journalctl -u danu-update
+[Unit]
+Description=Pull new danu images and restart the changed containers
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root
+ExecStart=/usr/bin/docker compose pull --quiet
+ExecStart=/usr/bin/docker compose up --detach

@@ -1,0 +1,11 @@
+# Runs danu-update.service every 10 minutes; see there for the installation.
+[Unit]
+Description=Pull new danu images every 10 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+RandomizedDelaySec=1min
+
+[Install]
+WantedBy=timers.target

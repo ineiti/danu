@@ -1,8 +1,11 @@
 name: Docker Build
+# A release tag publishes the images as :latest and as :<tag>; the servers pull
+# :latest by themselves (examples/docker-compose/danu-update.*).
 on:
   push:
-    branches:
-      - main
+    tags:
+      - '*'
+  workflow_dispatch: {}
 
 jobs:
   docker:
@@ -51,7 +54,7 @@ jobs:
           dockerfile: Dockerfile.danu-signal
           username: ${{ secrets.REGISTRY_USER }}
           password: ${{ secrets.REGISTRY_PASSWORD }}
-          tags: latest
+          tags: latest,${{ github.ref_name }}
 
       - name: Docker build danu
         uses: mr-smithers-excellent/docker-build-push@v6
@@ -61,7 +64,7 @@ jobs:
           dockerfile: Dockerfile.danu
           username: ${{ secrets.REGISTRY_USER }}
           password: ${{ secrets.REGISTRY_PASSWORD }}
-          tags: latest
+          tags: latest,${{ github.ref_name }}
 
       - name: Docker build web
         uses: mr-smithers-excellent/docker-build-push@v6
@@ -71,20 +74,5 @@ jobs:
           dockerfile: Dockerfile.web
           username: ${{ secrets.REGISTRY_USER }}
           password: ${{ secrets.REGISTRY_PASSWORD }}
-          tags: latest
+          tags: latest,${{ github.ref_name }}
 
-  deploy:
-    runs-on: ubuntu-latest
-    needs: docker
-
-    steps:
-      - name: Update signal.danu.li
-        uses: appleboy/ssh-action@v1
-        with:
-          host: signal.danu.li
-          username: ${{ secrets.SSH_USERNAME }}
-          key: ${{ secrets.SSH_KEY }}
-          script: |
-            docker-compose pull -q
-            docker-compose down
-            docker-compose up -d

@@ -1,6 +1,10 @@
 name: Docker Build Dev
+# Every push to main publishes the images as :dev.
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - main
+  workflow_dispatch: {}
 
 jobs:
   docker:

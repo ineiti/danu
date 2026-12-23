@@ -12,7 +12,7 @@ Code: every step says what to check before and after.
 | Images | `registry.danu.li/danu`, `registry.danu.li/danu-signal`, `registry.danu.li/web` |
 | Pull (GET/HEAD) | anonymous, no login |
 | Push, delete | basic auth with one user |
-| CI secrets | `REGISTRY_USER`, `REGISTRY_PASSWORD` (Codeberg/Forgejo and GitHub) |
+| CI secrets | `REGISTRY_USER`, `REGISTRY_PASSWORD` (GitHub) |
 | TLS | Let's Encrypt through the Traefik already running on the server |
 | Storage | a volume holding `/var/lib/registry` (back it up like the other data) |
 
@@ -184,14 +184,34 @@ The config path is `/etc/docker/registry/config.yml` in `registry:2` and
 
 ## 3. Connect the CI and the danu services
 
-1. Add `REGISTRY_USER` and `REGISTRY_PASSWORD` as secrets in Codeberg/Forgejo (repository
-   settings → Actions → Secrets) and on GitHub. The workflows in `.forgejo/workflows/` and
-   `.github/workflows/` log in to `registry.danu.li` with them.
-2. Fill the registry: re-run the "Docker Build" workflow, or push from a machine with
+1. Add `REGISTRY_USER` and `REGISTRY_PASSWORD` as secrets on GitHub (repository settings →
+   Secrets and variables → Actions). The workflows in `.github/workflows/` log in to
+   `registry.danu.li` with them:
+   - "Docker Build Dev" runs on every push to `main` and publishes `:dev`;
+   - "Docker Build" runs on a release tag and publishes `:latest` and `:<tag>`.
+2. Fill the registry: run one of the two workflows, or push from a machine with
    `docker login registry.danu.li` (`make` targets in the repository root build the images).
 3. Only then point the server's danu compose file to `registry.danu.li/danu-signal:latest`,
    `registry.danu.li/danu:latest` and `registry.danu.li/web:latest`, and run
    `docker compose pull && docker compose up -d`. Pulling needs no login.
+4. Let the server update itself: install [danu-update.service](danu-update.service) and
+   [danu-update.timer](danu-update.timer) (see the comments at their top). Every 10 minutes
+   they pull the images and recreate only the containers whose image changed. The CI needs no
+   access to the server.
 
 Before the first start of danu images over an existing fledger installation, back up its
 configuration volumes: the danu node renames the old `fledger_*` files on start.
+
+If a proxy in front of the registry runs CrowdSec, whitelist the registry's `401` and `404`
+answers: a push gets a `401` on every blob upload and a `404` for every blob the registry
+doesn't have yet, which the brute-force and probing scenarios ban. As a parser in
+`/etc/crowdsec/parsers/s02-enrich/`:
+
+```yaml
+name: local/registry-danu-whitelist
+description: "docker push gets a 401 on every blob upload and a 404 for every blob and manifest the registry lacks"
+whitelist:
+  reason: "registry.danu.li auth challenge and existence checks"
+  expression:
+    - evt.Meta.target_fqdn == 'registry.danu.li' && evt.Meta.http_status in ['401', '404'] && evt.Meta.http_path startsWith '/v2/'
+```
