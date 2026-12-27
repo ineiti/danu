@@ -1,0 +1,32 @@
+# Traefik for the signalling server and the web frontend, with certificates from Let's Encrypt.
+# Load it after the services and their *.traefik.yaml overrides, e.g. with a `.env` holding
+#   COMPOSE_FILE=docker-compose.signalling.yaml:docker-compose.signalling.traefik.yaml:docker-compose.web.yaml:docker-compose.web.traefik.yaml:docker-compose.traefik.yaml
+# Leave this file out if a traefik with the network `traefik_traefik` already runs.
+services:
+  traefik:
+    image: "traefik:v3"
+    container_name: "traefik"
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.websecure.address=:443"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.web.http.redirections.entrypoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entrypoint.scheme=https"
+      - "--certificatesresolvers.myresolver.acme.tlschallenge=true"
+      # TODO: change email
+      - "--certificatesresolvers.myresolver.acme.email=admin@example.com"
+      - "--certificatesresolvers.myresolver.acme.storage=/letsencrypt/acme.json"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      - "./data/letsencrypt:/letsencrypt"
+    networks:
+      - traefik
+    restart: unless-stopped
+
+networks:
+  traefik:
+    name: traefik_traefik

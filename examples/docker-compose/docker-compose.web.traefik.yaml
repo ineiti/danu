@@ -1,0 +1,19 @@
+# Serves the web frontend of docker-compose.web.yaml as https:// through traefik
+# (docker-compose.traefik.yaml, or any traefik on the network `traefik_traefik`).
+services:
+  web:
+    labels:
+      - "traefik.enable=true"
+      # TODO: change URL
+      - "traefik.http.routers.web.rule=Host(`web.example.com`)"
+      - "traefik.http.routers.web.entrypoints=websecure"
+      - "traefik.http.routers.web.tls.certresolver=myresolver"
+      - "traefik.http.routers.web.service=web"
+      - "traefik.http.services.web.loadbalancer.server.port=80"
+      - "traefik.docker.network=traefik_traefik"
+    networks:
+      - traefik
+
+networks:
+  traefik:
+    name: traefik_traefik

@@ -123,6 +123,15 @@ docker compose up -d
 
 It will initialize the servers, connect to the network, and start participating in sharing the data.
 
+To run your own signalling server and web frontend, [examples/docker-compose](examples/docker-compose)
+has `docker-compose.signalling.yaml` and `docker-compose.web.yaml`. To serve them through traefik
+with Let's Encrypt certificates, add `docker-compose.signalling.traefik.yaml`,
+`docker-compose.web.traefik.yaml` and `docker-compose.traefik.yaml`, e.g. with a `.env`:
+
+```bash
+COMPOSE_FILE=docker-compose.signalling.yaml:docker-compose.signalling.traefik.yaml:docker-compose.web.yaml:docker-compose.web.traefik.yaml:docker-compose.traefik.yaml
+```
+
 ### Using Devbox
 
 Supposing you have [devbox](https://www.jetify.com/devbox/docs/installing_devbox/) installed, you can run:

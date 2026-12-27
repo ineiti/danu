@@ -1,5 +1,5 @@
 # Container registry for the danu images (registry.danu.li/danu, …/danu-signal, …/web),
-# behind the traefik of docker-compose.signalling.yaml, which provides TLS.
+# behind the traefik of docker-compose.traefik.yaml, which provides TLS.
 #
 # Pulling needs no login. Pushing and deleting need the user of the `registry-auth`
 # middleware: traefik asks for it on the `/v2/` ping and on every POST, PUT, PATCH and

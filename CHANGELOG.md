@@ -118,8 +118,10 @@ See [WIP.md](./WIP.md) for current work and bugs to fix
   - every push to `main` publishes the Docker images as `:dev`, a release tag as `:latest` and
     `:<tag>`. The CI no longer deploys over ssh: the servers pull `:latest` themselves with
     `examples/docker-compose/danu-update.{service,timer}`
-  - `examples/docker-compose/docker-compose.web.yaml` serves the web frontend behind the traefik of
-    `docker-compose.signalling.yaml`
+  - `examples/docker-compose/docker-compose.web.yaml` serves the web frontend
+  - the example compose files only run danu: the traefik labels are in
+    `docker-compose.{signalling,web}.traefik.yaml`, traefik itself (now v3, without the insecure
+    dashboard on port 8080) in `docker-compose.traefik.yaml`
   - default servers: signalling `wss://signal.danu.li`, TURN `turn:danu.li:3478`, web UI
     `https://danu.li`, instead of `signal.fledg.re` and `web.fledg.re`
   - the npm package `@fledger/danu` is now `@ineiti/danu` (`@danu` is taken on npm)

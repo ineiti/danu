@@ -1,7 +1,5 @@
-# The web frontend: nginx serving danu-browser (Dockerfile.web), behind the traefik of
-# docker-compose.signalling.yaml. To run both, put next to them a `.env` with
-#   COMPOSE_FILE=docker-compose.signalling.yaml:docker-compose.web.yaml
-# and use plain `docker compose up -d`.
+# The web frontend: nginx serving danu-browser (Dockerfile.web) on port 80. Put it behind a
+# proxy for https://, e.g. with docker-compose.web.traefik.yaml.
 services:
   web:
     image: registry.danu.li/web:latest
@@ -11,19 +9,3 @@ services:
         max-size: "10m"
         max-file: "4"
     restart: unless-stopped
-    labels:
-      - "traefik.enable=true"
-      # TODO: change URL
-      - "traefik.http.routers.web.rule=Host(`web.example.com`)"
-      - "traefik.http.routers.web.entrypoints=websecure"
-      - "traefik.http.routers.web.tls.certresolver=myresolver"
-      - "traefik.http.services.web.loadbalancer.server.port=80"
-      - "traefik.docker.network=traefik_traefik"
-      - "traefik.http.routers.web.service=web"
-    networks:
-      - traefik
-
-networks:
-  traefik:
-    external: true
-    name: traefik_traefik

@@ -43,7 +43,7 @@ dig +short registry.danu.li                          # must give the server's IP
 
 - Swarm with a `proxy` overlay network and `abra`: follow **A. Coop Cloud**.
 - A `traefik` container from docker-compose (network `traefik_traefik`, as in
-  `docker-compose.signalling.yaml`): follow **B. docker-compose**.
+  `docker-compose.traefik.yaml`): follow **B. docker-compose**.
 - Don't install a second Traefik next to an existing one: both would want ports 80 and 443.
 
 Note which Traefik version runs (`docker inspect <traefik> --format '{{.Config.Image}}'`). The
@@ -128,7 +128,7 @@ So use `container-registry` and change its compose file locally.
 ## B. docker-compose
 
 `docker-compose.registry.yaml` in this directory is the complete setup for the Traefik of
-`docker-compose.signalling.yaml` (network `traefik_traefik`, entrypoint `websecure`, cert
+`docker-compose.traefik.yaml` (network `traefik_traefik`, entrypoint `websecure`, cert
 resolver `myresolver`).
 
 1. Copy it to its own directory on the server, e.g. `~/registry/docker-compose.yaml`.

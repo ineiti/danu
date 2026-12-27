@@ -1,0 +1,19 @@
+# Serves the signalling server of docker-compose.signalling.yaml as wss:// through traefik
+# (docker-compose.traefik.yaml, or any traefik on the network `traefik_traefik`).
+services:
+  signal:
+    labels:
+      - "traefik.enable=true"
+      # TODO: change URL
+      - "traefik.http.routers.signal.rule=Host(`signal.example.com`)"
+      - "traefik.http.routers.signal.entrypoints=websecure"
+      - "traefik.http.routers.signal.tls.certresolver=myresolver"
+      - "traefik.http.routers.signal.service=signal"
+      - "traefik.http.services.signal.loadbalancer.server.port=8765"
+      - "traefik.docker.network=traefik_traefik"
+    networks:
+      - traefik
+
+networks:
+  traefik:
+    name: traefik_traefik

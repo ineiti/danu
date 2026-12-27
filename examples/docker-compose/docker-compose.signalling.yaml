@@ -1,5 +1,6 @@
-version: "3.0"
-
+# The signalling server and the TURN server. The signalling server listens on port 8765 (plain
+# websocket); put it behind a proxy for wss://, e.g. with docker-compose.signalling.traefik.yaml.
+# coturn uses the host network and reads turnserver.conf.
 services:
   signal:
     image: registry.danu.li/danu-signal:latest
@@ -12,17 +13,6 @@ services:
     volumes:
       - ./stats/csv:/stats
     command: -v
-    labels:
-      - "traefik.enable=true"
-      # TODO: change URL
-      - "traefik.http.routers.signal.rule=Host(`signal.example.com`)"
-      - "traefik.http.routers.signal.entrypoints=websecure"
-      - "traefik.http.routers.signal.tls.certresolver=myresolver"
-      - "traefik.http.services.signal.loadbalancer.server.port=8765"
-      - "traefik.docker.network=traefik_traefik"
-      - "traefik.http.routers.signal.service=signal"
-    networks:
-      - traefik
 
   coturn:
     image: coturn/coturn
@@ -34,34 +24,3 @@ services:
         max-file: "4"
     volumes:
       - ./turnserver.conf:/etc/coturn/turnserver.conf
-
-  traefik:
-    image: "traefik:v2.2"
-    container_name: "traefik"
-    command:
-      - "--api.insecure=true"
-      - "--providers.docker=true"
-      - "--providers.docker.exposedbydefault=false"
-      - "--entrypoints.websecure.address=:443"
-      - "--entrypoints.web.address=:80"
-      - "--entryPoints.web.http.redirections.entryPoint.to=websecure"
-      - "--entryPoints.web.http.redirections.entryPoint.scheme=https"
-      - "--certificatesresolvers.myresolver.acme.tlschallenge=true"
-      # TODO: change email
-      - "--certificatesresolvers.myresolver.acme.email=admin@example.com"
-      - "--certificatesresolvers.myresolver.acme.storage=/letsencrypt/acme.json"
-    ports:
-      - "80:80"
-      - "443:443"
-      - "8080:8080"
-    volumes:
-      - "/var/run/docker.sock:/var/run/docker.sock:ro"
-      - "./data/letsencrypt:/letsencrypt"
-    networks:
-      - traefik
-    restart: unless-stopped
-
-networks:
-  traefik:
-    external:
-      name: traefik_traefik
