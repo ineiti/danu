@@ -10,4 +10,7 @@ WORKDIR /danu
 COPY --from=0 danu-signal /danu/danu-signal
 COPY --from=0 /etc/ssl /etc/ssl
 
+# Websocket port of the signalling server, fixed in cli/danu-signal
+EXPOSE 8765
+
 ENTRYPOINT ["/danu/danu-signal"]
